@@ -1116,6 +1116,11 @@ if (!mintTicket) {
     check('signed with HMAC-SHA256 over "v1." + payload', sig === expect);
     check('two tickets in one second differ', (await mintTicket(secret, 'owner-1234-abcd', 1_000_000)) !== t);
     check('subprotocol-safe characters only', /^[A-Za-z0-9._-]+$/.test(t));
+    check('no Mainstay named when none is set', claims.s === undefined);
+    const m = await mintTicket(secret, 'owner-1234-abcd', 1_000_000, 'm3');
+    const mc = JSON.parse(Buffer.from(m.split('.')[1], 'base64url').toString('utf8'));
+    check('names its Mainstay (s) for the M platform', mc.s === 'm3' && mc.a === 'tuner', JSON.stringify(mc));
+    check('a Mainstay that is not a slug is left out', JSON.parse(Buffer.from((await mintTicket(secret, 'owner-1234-abcd', 1_000_000, 'Not A Slug')).split('.')[1], 'base64url').toString('utf8')).s === undefined);
 }
 
 console.log(fails === 0 ? '\nALL PASS' : '\n' + fails + ' FAILURE(S)');

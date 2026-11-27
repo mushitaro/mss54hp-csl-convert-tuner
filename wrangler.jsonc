@@ -54,7 +54,11 @@
     // account). Handed to the tab by /api/bridge/ticket so the client carries no build-time URL.
     // Remove it and the ticket endpoint answers `bridge_unavailable` — the switch for turning the
     // feature off for everyone without a code change. BRIDGE_TICKET_SECRET is a Pages secret, never here.
+    //
+    // M_MAINSTAY: the Mainstay this deployment serves on the M platform (m3, operator 2026-11-27). The
+    // ticket names it (`s`), so that the platform can check the tab's ticket with m3's relay-tab key.
     "vars": {
-        "BRIDGE_TAB_URL": "wss://matrix-mcp.tsunagi.app/tab"
+        "BRIDGE_TAB_URL": "wss://matrix-mcp.tsunagi.app/tab",
+        "M_MAINSTAY": "m3"
     }
 }
