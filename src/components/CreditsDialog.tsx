@@ -36,9 +36,9 @@ import { readSupporters } from '@/lib/supporters';
  * reads as a bibliography honours no one, and this is the one screen in the app whose whole purpose
  * is to honour someone.
  *
- * The supporters — people who bought MILE for this tool on MESH and agreed to be named — are in the
+ * The supporters — people who brewed MOROMI for this tool on MESH and agreed to be named — are in the
  * colophon, not among the entries: the entries record whose work this rests on, the colophon where
- * the work goes and who carries it. Names only, most MILE first, never a figure. They are written
+ * the work goes and who carries it. Names only, most MOROMI first, never a figure. They are written
  * into the page at build time (scripts/inject-supporters.mjs), so reading them costs no request and
  * production still makes only its update check; a dev server has none and shows only the MESH line.
  *
@@ -86,7 +86,7 @@ const TEXT = {
         meshTail: 'に。',
         supportersLead: 'このツールを支えてくださっている方々',
         supportersOthers: 'ほか、名前を出さずに支えてくださっている方々',
-        supportersAsOf: (date: string) => `${date} 時点・MILE の多い順`,
+        supportersAsOf: (date: string) => `${date} 時点・MOROMI の多い順`,
     },
     en: {
         title: 'CREDITS',
@@ -125,7 +125,7 @@ const TEXT = {
         meshTail: '.',
         supportersLead: 'Carried by',
         supportersOthers: '…and others who chose not to be named',
-        supportersAsOf: (date: string) => `As of ${date}, most MILE first`,
+        supportersAsOf: (date: string) => `As of ${date}, most MOROMI first`,
     },
 };
 

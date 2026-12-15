@@ -1,9 +1,9 @@
 /**
- * WORKS hears that its sign-in has lapsed, goes through the gate again by itself only when that
+ * ACW hears that its sign-in has lapsed, goes through the gate again by itself only when that
  * loses nothing, and otherwise says so — and production behaves exactly as it did.
  *
  * On 2026-10-29 the head unit's sign-in cookies vanished when its clock was put right, and because
- * the service worker answers navigations from its cache, the gate's page never appeared: WORKS ran
+ * the service worker answers navigations from its cache, the gate's page never appeared: ACW ran
  * an old build in silence, its update check got 401 and returned, and RELOAD reloaded the old build.
  * What has to hold now, and how each breaks silently:
  *
@@ -139,8 +139,10 @@ console.log('\n[a 401 is read only behind the gate; the guard is spent before le
     check('gated defaults to false', /useAppUpdate\(pollMs = [^,]+, busy = false, gated = false\)/.test(hook));
 
     const page = readFileSync('src/app/page.tsx', 'utf8');
-    check('the page says it is gated only on WORKS', /useAppUpdate\(undefined, dmeLink\.state !== 'disconnected', isPreviewBuild\)/.test(page));
-    check('lapsed is WORKS-only', /const lapsed = isPreviewBuild && \(lapse !== null \|\| gate\.state === 'expired'\);/.test(page));
+    check('the page says it is gated only on ACW', /useAppUpdate\(undefined, dmeLink\.state !== 'disconnected', isPreviewBuild\)/.test(page));
+    // Open to everyone (2026-12-02), the gate says 'expired' to a stranger too: a lapse needs a sign-in to have lapsed.
+    check('lapsed is ACW-only, and only where somebody was signed in',
+        /const lapsed = isPreviewBuild && \(lapse !== null \|\| \(gate\.state === 'expired' && signedInBefore\(\)\)\);/.test(page));
     check('the trip is counted before the page leaves, and not taken if it cannot be',
         /lapseAction\(\{ \.\.\.facts, guardOpen: repassGuardOpen\(\) \}\) === 'repass' && spendRepass\(\)\) \{\s*location\.assign\(reauthHref\(\)\);/.test(page));
     check('...and never while an update is being taken', /if \(!lapsed \|\| reloading\) return;/.test(page));
@@ -152,7 +154,7 @@ console.log('\n[a 401 is read only behind the gate; the guard is spent before le
     check('SIGN IN goes through the existing reauth, with its confirm', /onClick=\{reauth\}[\s\S]{0,200}title=\{lapseText\.reauthTitle\}/.test(page)
         && /if \(unsavedWork && !confirm\(dialogText\(\)\.reauthUnsaved\)\) return;/.test(page));
     check('...and is drawn only when pressing it is safe', /lapseNotice === 'notice-signin' && reauthAllowed \? \(/.test(page)
-        && /const reauthAllowed = lapsed && online && dmeLink\.state === 'disconnected' && !reloading;/.test(page));
+        && /const reauthAllowed = \(lapsed \|\| neverSignedIn\) && online && dmeLink\.state === 'disconnected' && !reloading;/.test(page));
 }
 
 // --- 5. the words ------------------------------------------------------------------------------

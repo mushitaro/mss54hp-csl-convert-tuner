@@ -75,6 +75,7 @@ import { LogDataTable } from '@/components/LogDataTable';
 import { SessionList, OriginBadge } from '@/components/SessionList';
 import { SessionStorePanel } from '@/components/SessionStorePanel';
 import { reauthHref } from '@/lib/session-sync/owner-sync';
+import { signedInBefore } from '@/lib/session-sync/ownerApi';
 import { lapseAction, repassGuardOpen, spendRepass } from '@/lib/session-sync/sign-in-lapse';
 import { useGateStatus } from '@/hooks/useGateStatus';
 import type { SaveStatus } from '@/lib/session-sync/status';
@@ -105,7 +106,7 @@ import { useEdgeFade } from '@/hooks/useEdgeFade';
 import { useFitScale } from '@/hooks/useFitScale';
 import { HubProgressRing, TRANSFER_PHASE_STYLE } from '@/components/HubProgressRing';
 import { AlertCircle, Download, FileCode, FileSpreadsheet, Zap, Play, Cpu, Trash2, Github, BookOpen, Medal, Shield, Square, Loader2, RotateCcw, RefreshCw, Eraser, PlugZap, Database, Upload, UploadCloud, Gauge, Bot } from 'lucide-react';
-import { PROJECT_REPO_URL } from '@/config/links';
+import { PROJECT_REPO_URL, meshUrl } from '@/config/links';
 import { usePrivacyPolicyUrl } from '@/hooks/usePrivacyPolicyUrl';
 import { isFieldPresent } from '@/lib/field-registry/registry';
 import { LogFilterConfig, InterpolationPoint, LogDataPoint, ProcessedLog } from '@/lib/types';
@@ -391,11 +392,11 @@ export default function Home() {
      gate", the one build on which the check's 401 means anything — see `lapseNotice`. */
   const { updateAvailable, lapse } = useAppUpdate(undefined, dmeLink.state !== 'disconnected', isPreviewBuild);
   const install = useInstallPrompt();
-  /** What this build is CALLED — WORKS, STAGING, '' on production (the `app-label` meta; display only,
+  /** What this build is CALLED — ACW, STAGING, '' on production (the `app-label` meta; display only,
    *  nothing compares it). The badge is on whenever it is not empty. Not `buildLabel`: that name is
    *  the build id (`<count>.<sha>`) the credits and the menu show, from useDiagnosticsPublisher. */
   const variantLabel = useBuildLabel();
-  /** What the FEATURE gate reads: the deployed variant, with the dev server counting as WORKS.
+  /** What the FEATURE gate reads: the deployed variant, with the dev server counting as ACW.
    *  Nothing at runtime overrides it — see usePreviewSurfaces. */
   const featurePreview = usePreviewSurfaces();
   /**
@@ -406,17 +407,17 @@ export default function Home() {
    */
   const syncSurfaces = isPreviewBuild;
   /**
-   * What the badge says: this build's NAME (WORKS, STAGING), DEV under `next dev`, nothing on
+   * What the badge says: this build's NAME (ACW, STAGING), DEV under `next dev`, nothing on
    * production. It names the URL that is open and switches nothing.
    *
-   * The dev server gets one because it BEHAVES as WORKS — the experiments have to be visible where
+   * The dev server gets one because it BEHAVES as ACW — the experiments have to be visible where
    * they are written — and without a badge it would look like the release.
    */
   const badgeLabel = variantLabel || (DEV_VARIANT_IS_PREVIEW ? 'DEV' : '');
-  /** Amber on the builds that are not the release (WORKS, dev); violet on staging, which is. */
+  /** Amber on the builds that are not the release (ACW, dev); violet on staging, which is. */
   const badgeNotRelease = isPreviewBuild || DEV_VARIANT_IS_PREVIEW;
   const online = useOnline();
-  /** Where this browser stands with the owner gate — WORKS only; production and staging have no
+  /** Where this browser stands with the owner gate — ACW only; production and staging have no
    *  gate and ask nothing. Names the SYNC destination, and is one of the two ways the sign-in's
    *  lapse is heard (`lapsed`). */
   const gate = useGateStatus(isPreviewBuild);
@@ -1371,7 +1372,7 @@ export default function Home() {
   const isArchived = currentSession?.status === 'archived';
 
   /** The open session's CO-WORK record. Its surfaces — the CO-WORK tab, DASH's upper area, the marks on the
-   *  log chart, the M menu's line — are WORKS-only (features.ts), and off them nothing is read. It
+   *  log chart, the M menu's line — are ACW-only (features.ts), and off them nothing is read. It
    *  re-reads when SYNC lands (`syncedAt`) or this device writes in it (`notebookAt`). */
   const notebookOn = featureEnabled('cowork', featurePreview);
   const notebook = useNotebook(currentSession?.id ?? null, notebookOn, sessionDb.writeNotebook,
@@ -1463,7 +1464,7 @@ export default function Home() {
     // failed is polling the fallback, and comparing its rate against the fast profile's expectation
     // would report a correct run as a slow one.
     // Narrowed when nothing is running, because the expectation has to describe the run this BUILD
-    // would start. A production build quoting the WORKS list's 4.46 Hz would report its own
+    // would start. A production build quoting the ACW list's 4.46 Hz would report its own
     // correct 4.56 Hz run as faster than possible. Not applied to the live list: that one is what
     // the link actually settled on, already narrowed at START TUNE.
     const exchanges = (dmeLink.state === 'tuning' ? liveExchangesRef.current : null)
@@ -2656,7 +2657,7 @@ export default function Home() {
   };
 
   /**
-   * On opening a session: brings in what the store has of its notebook (WORKS only, best effort),
+   * On opening a session: brings in what the store has of its notebook (ACW only, best effort),
    * then puts the notebook's current plan on the OBSERVE screen — when the screen holds no plan. A
    * plan the assistant set a moment ago, before asking for this session to be opened, is kept.
    */
@@ -2743,7 +2744,7 @@ export default function Home() {
 
   /**
    * The cable goes back when this page goes behind another app, and is taken again when it comes
-   * forward (WORKS builds; 2026-10-28, from a drive). On the head unit TUNER, MONITORING and the
+   * forward (ACW builds; 2026-10-28, from a drive). On the head unit TUNER, MONITORING and the
    * launcher's tachometer all reach the one USB cable, and whichever holds it keeps it while hidden:
    * a backgrounded tab does not let go, so the next one's claim fails ("Unable to claim interface").
    * Released only from idle — never under a log, a read or a write — and taken back only if it was
@@ -4298,7 +4299,7 @@ export default function Home() {
         : dmeLink.state === 'connected' ? ({ read: 'READ', tune: 'START TUNE', write: 'WRITE', writePatch: 'WRITE PATCH' } as const)[idleAction]
           : 'CONNECTION';
       return {
-        app: 'MSS54HP CSL CONVERT /// TUNER — WORKS',
+        app: 'MSS54HP CSL CONVERT /// TUNER — ACW',
         // Which device is answering — with two open, only one is: the name the owner gave it under
         // ASSISTANT, else ナビ for the head unit, else スマホ or PC.
         device: deviceLabel(),
@@ -4383,7 +4384,7 @@ export default function Home() {
       return null;
     },
     disconnect: async () => { await dmeLink.disconnect(); },
-    // MONITORING WORKS in this same window: the launcher's asset links name both builds, so it stays
+    // MONITORING ACW in this same window: the launcher's asset links name both builds, so it stays
     // full screen. Not over a running log or unsaved work; the cable is released first so MONITORING
     // can take it.
     switchRefusal: () => {
@@ -4624,7 +4625,12 @@ export default function Home() {
     },
     mark: (label: string) => markNow(label, 'chat'),
   };
-  const assistantAllowed = isPreviewBuild && featureEnabled('assistantBridge', isPreviewBuild) && previewNoticeAcknowledged();
+  /** The AI switch is on the ACW build for everyone who has seen the first-run notice; the bridge
+   *  itself runs only while the gate says this browser is signed in with the right. The ticket is a
+   *  request to this origin's API, and without a sign-in nothing is sent (ownerApi.ts) — so a
+   *  stranger's press says what ASSISTANT is and who it is for, with the sign-in beside it. */
+  const assistantOffered = isPreviewBuild && featureEnabled('assistantBridge', isPreviewBuild) && previewNoticeAcknowledged();
+  const assistantAllowed = assistantOffered && gate.state === 'active';
   const assistant = useAssistantBridge({
     allowed: assistantAllowed,
     facade: bridgeFacade,
@@ -4632,6 +4638,22 @@ export default function Home() {
   });
   /** Switching on says first what will be sent and where; switching off just switches off. */
   const toggleAssistant = async (next: boolean) => {
+    if (!assistantAllowed) {
+      // Not signed in (or the sign-in lapsed, or the gate cannot say): nothing to switch. The one
+      // place in the app that names MOROMI (MESH plan §2.1), with the way to sign in.
+      const t = dialogText();
+      const lapsedHere = gate.state === 'expired' && signedInBefore();
+      const canSignIn = gate.state === 'expired' && reauthAllowed;
+      const go = await ask({
+        title: t.titleAssistantSignIn, icon: <Bot className="w-3 h-3" />,
+        body: t.assistantSignIn(lapsedHere),
+        link: { href: meshUrl(dialogLang), label: t.assistantSignInMesh },
+        confirmLabel: canSignIn ? t.btnSignIn : t.btnClose,
+        cancelLabel: canSignIn ? t.btnCancel : undefined,
+      });
+      if (go && canSignIn) reauth();
+      return;
+    }
     if (!next) { assistant.setOn(false); return; }
     const t = dialogText();
     const go = await ask({
@@ -5218,7 +5240,7 @@ export default function Home() {
         rows: g.rows
           // ...unless it is ARMED. The gate hides what a build cannot offer, not what is already
           // going into the bytes: the retired RF GATE row belonged to 'rfKorr', so production hid it
-          // while a BASE read off a car patched from WORKS still armed it — WRITE stayed PATCH-ON
+          // while a BASE read off a car patched from ACW still armed it — WRITE stayed PATCH-ON
           // with PATCH off, and the one switch that would clear it was not on screen.
           .filter(r => (r.kind === 'toggle' && r.checked) || featureEnabled(
             r.id.startsWith('cal:') ? 'calibration' : rowFeature[r.id], featurePreview))
@@ -5370,14 +5392,18 @@ export default function Home() {
   const reloading = useUpdateRunning();
 
   /**
-   * Whether the owner gate has stopped letting this browser through — WORKS only.
+   * Whether the owner gate has stopped letting this browser through — ACW only.
    *
    * Heard two ways: the update check's 401 (`lapse`, which also carries whether this device's clock
    * agreed with the gate's), and the gate's own status or a store request's 401 (`gate`). The update
    * check is the one that matters — it comes round every two minutes whatever the owner is doing,
    * and only its answer says anything about the clock.
    */
-  const lapsed = isPreviewBuild && (lapse !== null || gate.state === 'expired');
+  const lapsed = isPreviewBuild && (lapse !== null || (gate.state === 'expired' && signedInBefore()));
+  /** Nobody has signed in on this device, on an open gate: `expired` is also the gate's word for
+   *  that (ownerApi.ts). Not a lapse — nothing is said in the header and nobody is sent to m3 by
+   *  themselves — but the SYNC panel and the AI switch offer the sign-in, under the same rule. */
+  const neverSignedIn = isPreviewBuild && gate.state === 'expired' && !signedInBefore();
   /** The update check's 401 is news about the gate: ask it, so that SYNC says the same thing. */
   const recheckGate = gate.recheck;
   useEffect(() => {
@@ -5409,10 +5435,10 @@ export default function Home() {
    * drive not yet saved is asked about first; everything already saved is on this device and
    * survives the trip.
    *
-   * Nothing depends on this being pressed. A signed-out WORKS build keeps working locally; SYNC, the
+   * Nothing depends on this being pressed. A signed-out ACW build keeps working locally; SYNC, the
    * store's lists and new builds wait for it.
    */
-  const reauthAllowed = lapsed && online && dmeLink.state === 'disconnected' && !reloading;
+  const reauthAllowed = (lapsed || neverSignedIn) && online && dmeLink.state === 'disconnected' && !reloading;
   const unsavedWork = saveStatus.phase === 'ready' || saveStatus.phase === 'logOnly';
   const reauth = useCallback(() => {
     // The rule is checked here as well as at every mount: a handler captured by a render in which it
@@ -6069,14 +6095,14 @@ export default function Home() {
           </h1>
           {/* Which build this is, once you are already inside it. The manifest name only shows on
               the way in — on the home screen and in the task switcher — and with production and
-              WORKS installed side by side, "which one am I looking at" is a question you ask
+              ACW installed side by side, "which one am I looking at" is a question you ask
               after opening one, not before.
 
               Read from a meta tag injected by scripts/brand-preview.mjs rather than compiled in,
               so the name has exactly one definition and production's build is untouched. It is
               `app-label` (the name, from scripts/brand-label.mjs), not `app-variant` (what the
-              build is): the owner build reads WORKS while it stays the variant `preview`. */}
-          {/* ANY non-production build says so, not just WORKS.
+              build is): the owner build reads ACW while it stays the variant `preview`. */}
+          {/* ANY non-production build says so, not just ACW.
               STAGING is the build that needed this most and had it least: it is main, unmodified,
               so it carries none of the code that would mark it — and it looks identical to
               production once it is open, on a phone where the URL is not on screen. The badge is
@@ -6086,7 +6112,7 @@ export default function Home() {
               "this is not the release", violet is "this IS the release, one step early". */}
           {badgeLabel && (
             /* A READOUT on every build, never a control (tsunagi-m-chrome §2): it names the URL that
-               is open. Until 2026-09-30 it was also a WORKS ⇄ AS PRODUCTION switch on WORKS,
+               is open. Until 2026-09-30 it was also a switch on this build between its own name and AS PRODUCTION,
                and that is why it is not one now — closing the experiments did not make the
                development branch the release, yet the mode wore staging's violet and said it was.
                Production's look is read on the staging URL (tsunagi-m-release §10). */
@@ -6103,16 +6129,17 @@ export default function Home() {
               only what goes with it (this device's name, "switch here"). A tint like the badge, no
               outline (tsunagi-m-design: a pill is its fill): sky when the assistant reaches this tab,
               a pulse while it is connecting, amber when another device has it, slate when off. */}
-          {assistantAllowed && (
+          {assistantOffered && (
             <button
               type="button"
               role="switch"
-              aria-checked={assistant.on}
+              aria-checked={assistantAllowed && assistant.on}
               onClick={() => void toggleAssistant(!assistant.on)}
-              title={!assistant.on ? 'ASSISTANT: off — press to switch on'
+              title={!assistantAllowed ? 'ASSISTANT: for those who have bought MOROMI, signed in (an AI feature) — press for how'
+                : !assistant.on ? 'ASSISTANT: off — press to switch on'
                 : assistant.status.state === 'live' ? `ASSISTANT: connected (${deviceLabel()}) — press to switch off`
                   : `ASSISTANT: ${assistant.status.detail ?? assistant.status.state} — press to switch off`}
-              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer ${!assistant.on
+              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer ${!assistantAllowed || !assistant.on
                 ? 'text-slate-500 bg-slate-500/10 hover:text-slate-300'
                 : assistant.status.state === 'live' ? 'text-sky-300 bg-sky-500/15'
                   : assistant.status.state === 'held' ? 'text-amber-300 bg-amber-500/15'
@@ -6281,7 +6308,7 @@ export default function Home() {
               Below 900px nothing changed: this was `min-[900px]:flex`, and the phone's SYNC has
               always been the menu sheet's own row, which still carries the count and the sentence. */}
 
-          {/* The sign-in's lapse — WORKS only, see `lapseNotice`. Said HERE, beside RELOAD and in
+          {/* The sign-in's lapse — ACW only, see `lapseNotice`. Said HERE, beside RELOAD and in
               UPDATE's place, because it is the reason no update can come: on 2026-10-29 the head unit
               went on running an old build, the update check getting 401 and saying nothing. Drawn at
               every width, as an update is, and the version stands down for it on a phone.
@@ -7106,7 +7133,7 @@ export default function Home() {
                        `hidden min-[900px]:block` and not a second render path, so the two layouts
                        cannot drift apart.
 
-                       WORKS only — see `storePanel` on the menu sheet for why — and unstyled, so
+                       ACW only — see `storePanel` on the menu sheet for why — and unstyled, so
                        it takes the component's default shape: the same 10px uppercase label and 3px
                        icon NEW SESSION uses, one control's width to its left. */
                     beforeNew={syncSurfaces ? (
@@ -7644,7 +7671,7 @@ export default function Home() {
              deployment and there is nothing to choose. The panel is titled SESSION SYNC, explains
              the two-step flow, and carries the send itself as `topAction`.
 
-             WORKS only, for the same reason `sync` is: production has no `/api` for this to talk
+             ACW only, for the same reason `sync` is: production has no `/api` for this to talk
              to, so it could only ever report failures. Assembled here rather than imported inside
              the sheet so that one gate stays in one place, and so the trigger's tone comes from the
              same describeSync the header's twin reads. */

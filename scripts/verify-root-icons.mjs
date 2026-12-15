@@ -7,7 +7,7 @@
  *     PNG images of 16, 32 and 48 px (the sizes gen-root-icons writes);
  *   - public/apple-touch-icon.png and -precomposed.png are production's mapping-256 byte for byte;
  *   - brand-preview.mjs and check-branding.mjs name the dev twins for all three root paths;
- *   - WORKS lets the three root paths through its gate without a session (functions/_middleware.ts),
+ *   - ACW lets the three root paths through its gate without a session (functions/_middleware.ts),
  *     when functions/ is in this tree — main does not carry it (release-scope.mjs), and there the
  *     check is skipped and says so.
  *

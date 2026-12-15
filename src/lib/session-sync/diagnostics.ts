@@ -4,8 +4,9 @@ import type { TransferTimingReport } from '@/lib/dme-link/transferTiming';
 import type { LinkEventLogSnapshot } from '@/lib/dme-link/linkEventLog';
 import type { TransportKind } from '@/lib/dme-link/byteTransport';
 import { canSync, gzipJson, gunzipJson, toBase64, fromBase64, call, buildIdentity } from './client';
-import { api, outbox } from './owner-sync';
+import { outbox } from './owner-sync';
 import { previewNoticeAcknowledged } from './preview-notice';
+import { ownerApi, signedInBefore } from './ownerApi';
 
 /**
  * Uploading what the link actually did, so a failure in a car can be read at a desk.
@@ -102,9 +103,13 @@ export type DiagnosticUpload =
     | { ok: false; reason: string };
 
 /**
- * Records that could not be sent yet: offline in a garage, or signed out of WORKS. Kept in
+ * Records that could not be sent yet: offline in a garage, or a sign-in that has lapsed. Kept in
  * IndexedDB (newest twenty) and sent, oldest first, after the next send that works — see owner-sync.
  * A separate database from the sessions', so clearing one can never take the other with it.
+ *
+ * Only on a device where an account was confirmed before (`signedInBefore`). The ACW build is open
+ * to everyone, and the privacy policy says a record made before anyone signed in is never sent
+ * afterwards — so it is not kept for anyone either.
  */
 const pending = outbox('tuner-outbox');
 
@@ -152,13 +157,13 @@ const settled = (status: number) =>
  * Called after any send that worked — a diagnostic or a session — because that is the moment the
  * route is known to be open.
  *
- * Nothing at all before WORKS's notice is confirmed — not even the gate check `flush` opens
+ * Nothing at all before ACW's notice is confirmed — not even the gate check `flush` opens
  * with. What waits keeps waiting, and goes on the first flush after the press (useGateStatus asks
  * again at that moment for exactly this).
  */
 export async function flushDiagnostics(): Promise<number> {
     if (!canSync() || !previewNoticeAcknowledged()) return 0;
-    return pending.flush(async (body) => settled((await api('/api/diagnostics', { method: 'POST', body })).status));
+    return pending.flush(async (body) => settled((await ownerApi('/api/diagnostics', { method: 'POST', body })).status));
 }
 
 /**
@@ -173,7 +178,7 @@ export async function flushDiagnostics(): Promise<number> {
  * send-or-lose uploader would lose. On production and staging nothing is sent and nothing is kept —
  * they have no store, and the production privacy policy says the data stays on the device.
  *
- * Before WORKS's notice is confirmed the record is kept the same way, and not sent: the
+ * Before ACW's notice is confirmed the record is kept the same way, and not sent: the
  * notice says what goes before any of it does (preview-notice.ts). The dialog is modal, so a record
  * that arrives here first would be one filed by no hand — which is why this does not rely on it.
  */
@@ -186,10 +191,15 @@ export async function uploadDiagnostic(record: DiagnosticRecord): Promise<Diagno
         return { ok: false, reason: `could not encode the record: ${e instanceof Error ? e.message : String(e)}` };
     }
     if (!previewNoticeAcknowledged()) {
+        if (!signedInBefore()) return { ok: false, reason: 'not signed in — nothing is sent, and nothing is kept to send later' };
         await pending.add(body);
         return { ok: false, reason: 'kept on this device until the notice in the first-run dialog is confirmed' };
     }
-    const r = await api<{ storedBytes: number }>('/api/diagnostics', { method: 'POST', body });
+    // No request at all unless the gate says this browser is signed in with the right (ownerApi.ts).
+    const r = await ownerApi<{ storedBytes: number }>('/api/diagnostics', { method: 'POST', body });
+    if (r.refused && !signedInBefore()) {
+        return { ok: false, reason: 'not signed in — nothing is sent, and nothing is kept to send later' };
+    }
     if (r.ok) {
         void flushDiagnostics();
         return { ok: true, bytes: r.data?.storedBytes ?? 0 };

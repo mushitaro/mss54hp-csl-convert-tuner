@@ -1,7 +1,7 @@
 /**
  * The desk's side of the experiment notebook (src/lib/notebook/rules.ts): read a session's
  * notebook, its runs and its BINs out of the store, and add a plan, a question, an answer, a
- * finding or a status to it — for when no WORKS tab is open to do it through the assistant.
+ * finding or a status to it — for when no ACW tab is open to do it through the assistant.
  *
  *   npm run notebook -- pull <982 | UUID> [--out DIR] [--parents 3]
  *   npm run notebook -- plan <session> <plan.md | plan.json> [--dry]

@@ -22,9 +22,9 @@
  *     public/apple-touch-icon.png             production mapping-256, as is (tsunagi-m-release §4)
  *     public/apple-touch-icon-precomposed.png the same bytes
  *
- * Production (GitHub Pages) serves these as they are. staging and WORKS swap them for the dev set in
+ * Production (GitHub Pages) serves these as they are. staging and ACW swap them for the dev set in
  * brand-preview.mjs, which copies mapping-dev-favicon.ico and mapping-dev-256.png over the three root
- * paths, and check-branding.mjs reads that back. WORKS also has to let them through its gate without
+ * paths, and check-branding.mjs reads that back. ACW also has to let them through its gate without
  * a session (functions/_middleware.ts `publicPaths`): a reader that asks by name sends no cookie.
  *
  * Re-run it after the icons in public/icons change (tsunagi-m3's `m-icons.mjs --word mapping`).

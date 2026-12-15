@@ -1,7 +1,7 @@
 /**
  * verify:supporters — the CREDITS names are written into the build, in the right place.
  *
- * The names in CREDITS (the people who bought MILE for this tool on MESH and agreed to be named)
+ * The names in CREDITS (the people who brewed MOROMI for this tool on MESH and agreed to be named)
  * are baked into every page by scripts/inject-supporters.mjs — a copy of
  * tsunagi-m3/tools/credits/inject-supporters.mjs — so the app never fetches them and production
  * still makes its one kind of request. This checks the parts that fail quietly:
@@ -35,7 +35,7 @@ try {
 if (project) check('package.json names the MESH line', project === 'dme-mapping', project);
 
 // `build:preview` exists only on the development branch: the release drops it from main's
-// package.json (NOT_FOR_MAIN_SCRIPTS in release-scope.mjs), and main builds no WORKS. Where it
+// package.json (NOT_FOR_MAIN_SCRIPTS in release-scope.mjs), and main builds no ACW. Where it
 // exists it must run the step exactly as `build` does; on main there is nothing to check, and
 // checking anyway failed every release at `ship`'s verify stage.
 for (const name of ['build', 'build:preview'].filter(n => n === 'build' || n in pkg.scripts)) {

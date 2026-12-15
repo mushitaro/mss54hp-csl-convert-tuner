@@ -9,6 +9,7 @@ import { flushDiagnostics } from '@/lib/session-sync/diagnostics';
 import type { SyncStatus } from '@/lib/session-sync/status';
 import type { UploadState } from '@/components/SessionList';
 import type { GateInfo } from '@/hooks/useGateStatus';
+import { signedInBefore } from '@/lib/session-sync/ownerApi';
 
 /**
  * Sending sessions to the deployment's store, and what the controls that do it say.
@@ -160,7 +161,7 @@ export function useSessionSync(input: {
      * greyed "Sync — not set up" row there would describe a feature that build does not contain,
      * and the honest rendering of a feature that does not exist is nothing at all.
      *
-     * Keyed on the WORKS marker, which is also what `canSync` reads: the marker is the one thing
+     * Keyed on the ACW marker, which is also what `canSync` reads: the marker is the one thing
      * that means "this deployment has functions", and there is no token any more to disagree with
      * it.
      */
@@ -170,7 +171,9 @@ export function useSessionSync(input: {
             // happened because there was no network, and it is the one that says what to do
             // about it. Signed out and unreachable outrank it for the same reason.
             : !online ? 'offline'
-                : gate === 'expired' ? 'signedOut'
+                // The gate says `expired` for a lapsed sign-in and for nobody at all (open gate):
+                // only a device that was signed in before has a sign-in that lapsed.
+                : gate === 'expired' ? (signedInBefore() ? 'signedOut' : 'signIn')
                     : gate === 'unknown' ? 'unreachable'
                         : error ? 'error'
                             : pending.length > 0 ? 'ready'

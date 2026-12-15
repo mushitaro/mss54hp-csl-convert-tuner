@@ -11,7 +11,7 @@ import { bridgeHandlers, TOOL_NAMES, type TabFacade } from '@/lib/bridge/tools';
  * the device this exists for is a head unit that cold-boots with every key cycle: an owner who turned
  * it on there should not have to find the switch again before each drive.
  *
- * `allowed` is the WORKS build with its first-run notice confirmed — the same two conditions every
+ * `allowed` is the ACW build with its first-run notice confirmed — the same two conditions every
  * send in this build waits on (`maySend` in session-sync). Not allowed means not even read: the
  * production build writes and reads no key its privacy policy does not name.
  *

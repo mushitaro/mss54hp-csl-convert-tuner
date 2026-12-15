@@ -3,7 +3,7 @@
  *
  *   node scripts/check-branding.mjs <out-dir> <variant>      (preview | staging)
  *
- * The label it expects (WORKS, STAGING) is looked up from the variant in brand-label.mjs, the same
+ * The label it expects (ACW, STAGING) is looked up from the variant in brand-label.mjs, the same
  * table brand-preview.mjs writes from — never derived from it.
  *
  * brand-preview.mjs WRITES the branding; this reads what landed, from the bytes, the way a phone

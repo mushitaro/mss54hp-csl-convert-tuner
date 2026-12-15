@@ -184,9 +184,9 @@ export interface TabFacade {
     disconnectRefusal?(): string | null;
     /** Releases the cable, as disconnecting on the screen does. */
     disconnect?(): Promise<void>;
-    /** Why switching to MONITORING WORKS is refused now (a log, a busy link, unsaved work), or null. */
+    /** Why switching to MONITORING ACW is refused now (a log, a busy link, unsaved work), or null. */
     switchRefusal?(): string | null;
-    /** Releases the cable and opens MONITORING WORKS in this window. */
+    /** Releases the cable and opens MONITORING ACW in this window. */
     switchToMonitoring?(): Promise<void>;
     /** The views this build can show. */
     views(): readonly string[];
@@ -644,11 +644,11 @@ export function bridgeHandlers(f: TabFacade): Record<ToolName, Handler> {
             if (refused) throw new Error(refused);
             if (args.confirmed !== true) throw new Error('Not released. The owner\'s own words asking for it ("切って") are the yes: call again with confirmed: true.');
             await f.disconnect();
-            return { disconnected: true, note: 'The cable is free for MONITORING WORKS or the launcher. tuner_connect takes it back.' };
+            return { disconnected: true, note: 'The cable is free for MONITORING ACW or the launcher. tuner_connect takes it back.' };
         },
 
         tuner_open_monitoring: async (args) => {
-            if (!f.switchToMonitoring || !f.switchRefusal) throw new Error('This build cannot switch to MONITORING WORKS.');
+            if (!f.switchToMonitoring || !f.switchRefusal) throw new Error('This build cannot switch to MONITORING ACW.');
             const refused = f.switchRefusal();
             if (refused) throw new Error(refused);
             if (args.confirmed !== true) throw new Error('Not switched. The owner\'s own words asking for it ("モニタリングにして") are the yes: call again with confirmed: true.');
@@ -657,7 +657,7 @@ export function bridgeHandlers(f: TabFacade): Record<ToolName, Handler> {
             setTimeout(() => { void go(); }, 400);
             return {
                 switching: true,
-                note: 'MONITORING WORKS opens in this window, the cable released first. This connector stops answering; the monitoring-works connector answers once MONITORING\'s ASSISTANT is on, and monitoring_connect takes the cable there.',
+                note: 'MONITORING ACW opens in this window, the cable released first. This connector stops answering; the monitoring-works connector answers once MONITORING\'s ASSISTANT is on, and monitoring_connect takes the cable there.',
             };
         },
 

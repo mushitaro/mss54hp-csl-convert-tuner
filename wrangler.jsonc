@@ -1,6 +1,9 @@
 /**
- * Cloudflare Pages — WORKS: feat/develop, behind the owner gate (functions/_middleware.ts),
- * for MILE buyers and past owners. Published on the public `preview` branch with its source.
+ * Cloudflare Pages — the ACW build (AGENTS Co-WORKS; the variant, project and branch are still
+ * named `preview`): feat/develop, open to everyone. The owner gate (functions/_middleware.ts) lets
+ * every browser through (GATE_MODE below) and puts an owner on a request only when m3 confirms one —
+ * those who have bought MOROMI, and past owners. The AI features need that owner. Published on the
+ * public `preview` branch with its source.
  *
  * Production stays on GitHub Pages at mss54hp-csl-convert-tuner.tsunagi.app, deployed from `main`
  * by .github/workflows/deploy.yml. Nothing here touches that: Pages serves one site per repo and
@@ -49,7 +52,7 @@
         }
     ],
 
-    // Where ASSISTANT's socket goes: TSUNAGI///Matrix's MAPPING WORKS relay (matrix-tsunagi/bridge),
+    // Where ASSISTANT's socket goes: TSUNAGI///Matrix's MAPPING ACW relay (matrix-tsunagi/bridge),
     // on matrix-mcp.tsunagi.app since 2026-10-20 (it was on a workers.dev address under a personal
     // account). Handed to the tab by /api/bridge/ticket so the client carries no build-time URL.
     // Remove it and the ticket endpoint answers `bridge_unavailable` — the switch for turning the
@@ -57,8 +60,14 @@
     //
     // M_MAINSTAY: the Mainstay this deployment serves on the M platform (m3, operator 2026-11-27). The
     // ticket names it (`s`), so that the platform can check the tab's ticket with m3's relay-tab key.
+    //
+    // GATE_MODE: `open` lets everyone use the app with no sign-in (operator, 2026-12-02; MESH plan §3.2).
+    // The API still answers 401 without an owner, the app sends nothing until the gate says `active`
+    // (src/lib/session-sync/ownerApi.ts), and the files that are not ours stay with a signed-in owner
+    // (OWNER_ONLY in functions/_middleware.ts). Take the line away and the gate is closed exactly as it was.
     "vars": {
         "BRIDGE_TAB_URL": "wss://matrix-mcp.tsunagi.app/tab",
-        "M_MAINSTAY": "m3"
+        "M_MAINSTAY": "m3",
+        "GATE_MODE": "open"
     }
 }

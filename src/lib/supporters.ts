@@ -12,7 +12,7 @@
 // in the document, not in the bundle.
 
 export interface Supporters {
-  /** Names, most MILE on this app's line first. Never a figure. */
+  /** Names, most MOROMI on this app's line first. Never a figure. */
   names: string[];
   /** Whether anyone who backed it chose not to be named. */
   others: boolean;

@@ -17,7 +17,7 @@ const TEXT = {
     ja: {
         title: 'ASSISTANT',
         intro: 'オンにすると、あなたが接続した AI アシスタント（claude.ai など）が、このタブの状態と記録済みのデータログを読み、ログの開始・停止、表示の切り替え、セッションの作成・切り替え・保存、キャリブレーションの変更、クラウドとの同期、観察（OBSERVE）の計画と印付け、前に選んだケーブルへのつなぎ直しと切断、MONITORING への切り替えを行えるようになります。車への書き込み・フラッシュと、新しいケーブルを選ぶことはできません。',
-        where: 'オンとオフは、画面上の WORKS の右にある AI で切り替えます。',
+        where: 'オンとオフは、画面上の ACW の右にある AI で切り替えます。',
         state: {
             off: 'オフ', connecting: '接続中…', live: '接続済み — アシスタントからこのタブに届きます',
             retrying: '再接続待ち', held: '別の端末がつながっています', stopped: '停止',
@@ -35,7 +35,7 @@ const TEXT = {
     en: {
         title: 'ASSISTANT',
         intro: 'When on, the AI assistant you connected (claude.ai and others) can read this tab\'s state and the data log it has recorded, start and stop a log, change the view, start, switch and save sessions, change calibration values, sync with your cloud, set an observation (OBSERVE) plan and marks, reconnect the cable chosen here before and release it, and switch to MONITORING. It cannot write to or flash the car, or choose a new cable.',
-        where: 'Switch it on and off with AI at the top, right of WORKS.',
+        where: 'Switch it on and off with AI at the top, right of ACW.',
         state: {
             off: 'Off', connecting: 'Connecting…', live: 'Connected — your assistant can reach this tab',
             retrying: 'Waiting to reconnect', held: 'Another device is connected', stopped: 'Stopped',

@@ -39,7 +39,7 @@ import { VECalculator } from '../src/lib/ve-calculator/calculator.ts';
 import { APP_CONFIG } from '../src/config/constants.ts';
 import { entryProblem } from '../src/lib/notebook/rules.ts';
 import { BridgeClient, BRIDGE_PROTOCOL, HELD_CLOSE_CODE } from '../src/lib/bridge/bridgeClient.ts';
-// The ticket is minted by WORKS's backend, and functions/ is not on main (release-scope.mjs
+// The ticket is minted by ACW's backend, and functions/ is not on main (release-scope.mjs
 // NOT_FOR_MAIN: main is static). Loaded only where the backend is, so this suite runs on main too —
 // everything in it but the ticket is the tab's own code.
 const TICKET = new URL('../functions/api/bridge/ticket.ts', import.meta.url);

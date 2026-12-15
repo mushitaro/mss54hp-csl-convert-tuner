@@ -208,11 +208,11 @@ export class BridgeClient {
         let url: string;
         try {
             const res = await doFetch(this.o.ticketUrl, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}' });
-            if (res.status === 401) { this.retry('This device is signed out of WORKS; sign in again.', true); return; }
+            if (res.status === 401) { this.retry('This device is signed out of ACW; sign in again.', true); return; }
             if (res.status === 503) {
                 const body = await res.json().catch(() => null) as { error?: string } | null;
                 if (body?.error === 'bridge_unavailable') { this.running = false; this.set('stopped', 'This build has no assistant bridge configured.'); return; }
-                this.retry('WORKS sign-in could not be checked.');
+                this.retry('ACW sign-in could not be checked.');
                 return;
             }
             if (!res.ok) { this.retry(`The ticket was refused (${res.status}).`); return; }

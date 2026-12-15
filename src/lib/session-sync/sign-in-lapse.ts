@@ -1,5 +1,5 @@
 /**
- * What WORKS does when the owner gate stops letting this browser through — WORKS only; production
+ * What ACW does when the owner gate stops letting this browser through — ACW only; production
  * and staging have no gate, and nothing here is reached there.
  *
  * ## Why the app has to do it itself
@@ -7,7 +7,7 @@
  * The service worker answers a navigation from its cache, so a lapsed sign-in never shows the
  * gate's page: the cached build simply goes on running. On 2026-10-29 the head unit's sign-in
  * cookies vanished when its clock was put right (Chrome dates a cookie's expiry by the device's
- * clock, and that clock boots at 2006-12-18), and WORKS kept running an old build in silence — the
+ * clock, and that clock boots at 2006-12-18), and ACW kept running an old build in silence — the
  * update check got 401, said nothing, and RELOAD reloaded the old build from the cache.
  *
  * So a 401 is news, and there are three things to do with it:

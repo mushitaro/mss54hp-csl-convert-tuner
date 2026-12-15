@@ -1,13 +1,13 @@
 /**
- * WORKS says what it sends, and why, before it sends any of it — and production's first-run
+ * ACW says what it sends, and why, before it sends any of it — and production's first-run
  * dialog is exactly what it was.
  *
- * Until 2026-09-24 the notice was a page on m3 that a first visit to any owner build (WORKS) passed
+ * Until 2026-09-24 the notice was a page on m3 that a first visit to any owner build (ACW) passed
  * through. The operator moved it into the app's own first-run dialog, and the privacy policy's
- * WORKS section (`#preview`) now says that sending starts only after the owner has seen it there. Four things
+ * ACW section (`#preview`) now says that sending starts only after the owner has seen it there. Four things
  * make that sentence true, and each breaks silently:
  *
- *   1. the dialog shows it — on WORKS, in the reader's language, with the policy's WORKS section
+ *   1. the dialog shows it — on ACW, in the reader's language, with the policy's ACW section
  *      (`#preview`) one click away;
  *   2. the dialog is up until it has been confirmed, whatever the disclaimer's older "don't show
  *      again" says, and when storage cannot say (a private window), it is up;
@@ -144,7 +144,8 @@ let loads = 0;
 const reload = () => import(`../src/lib/session-sync/preview-notice.ts?load=${++loads}`);
 
 const LANGS = ['ja', 'en'];
-const FIELDS = ['lead', 'sessionsTitle', 'sessions', 'sessionsWhen', 'recordsTitle', 'records', 'recordsWhen',
+// The ACW build opened to everyone (2026-12-02): the notice now opens with who it is for.
+const FIELDS = ['open', 'ai', 'experimental', 'lead', 'sessionsTitle', 'sessions', 'sessionsWhen', 'recordsTitle', 'records', 'recordsWhen',
     'alsoSent', 'purposeTitle', 'purpose', 'whereTitle', 'where', 'deleteTitle', 'deleteBody', 'policy'];
 
 /** React's text escaping, so an expected string can be looked for in rendered markup. */
@@ -198,7 +199,7 @@ for (const lang of LANGS) {
     check(`${lang}: its policy link is still #tuner`, now.includes(`href="${privacyPolicyUrl(lang, false)}"`));
 }
 
-console.log('\n[WORKS: the dialog carries the notice]');
+console.log('\n[ACW: the dialog carries the notice]');
 for (const lang of LANGS) {
     const html = render(lang, true);
     const copy = PREVIEW_NOTICE[lang];
@@ -208,12 +209,12 @@ for (const lang of LANGS) {
     const link = [...html.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)];
     const policy = link.find(([, , text]) => text === esc(copy.policy));
     check(`${lang}: the policy link reads as the notice's last line`, !!policy, `links: ${link.map((m) => m[2]).join(' | ')}`);
-    check(`${lang}: ...and goes to the policy's WORKS section (#preview)`, !!policy && policy[1].includes(`href="${privacyPolicyUrl(lang, true)}"`),
+    check(`${lang}: ...and goes to the policy's ACW section (#preview)`, !!policy && policy[1].includes(`href="${privacyPolicyUrl(lang, true)}"`),
         policy?.[1]);
     check(`${lang}: ...in a new tab, without an opener`, !!policy && policy[1].includes('target="_blank"') && policy[1].includes('rel="noopener noreferrer"'),
         'a same-tab navigation drops the serial link and an unsaved run with it');
     check(`${lang}: one policy link, not two`, link.length === 1, `${link.length} links`);
-    check(`${lang}: no #tuner anywhere`, !html.includes('#tuner'), 'WORKS is not the build section 9 describes');
+    check(`${lang}: no #tuner anywhere`, !html.includes('#tuner'), 'ACW is not the build section 9 describes');
 
     // After the note that says what the press accepts: "the above" must stay the five disclaimer items.
     const agreeNote = { ja: '上記に同意したものとみなします', en: 'is taken as your acceptance of the above' }[lang];
@@ -236,11 +237,11 @@ for (const lang of LANGS) {
 console.log('\n[when the dialog is up]');
 {
     const open = (preview, d, n) => notice.firstRunDialogOpen({ preview, disclaimerAcknowledged: d, noticeAcknowledged: n });
-    check('WORKS: an old "don\'t show again" does NOT hide a notice never confirmed', open(true, true, false) === true,
+    check('ACW: an old "don\'t show again" does NOT hide a notice never confirmed', open(true, true, false) === true,
         'the one case this whole change exists for');
-    check('WORKS: open while neither is recorded', open(true, false, false));
-    check('WORKS: open while the disclaimer is not "don\'t show again", as it always was', open(true, false, true));
-    check('WORKS: closed once both are', !open(true, true, true));
+    check('ACW: open while neither is recorded', open(true, false, false));
+    check('ACW: open while the disclaimer is not "don\'t show again", as it always was', open(true, false, true));
+    check('ACW: closed once both are', !open(true, true, true));
     for (const n of [false, true]) {
         check(`production: the notice's state changes nothing (notice ${n ? 'confirmed' : 'not confirmed'})`,
             open(false, false, n) === true && open(false, true, n) === false);
@@ -251,7 +252,8 @@ console.log('\n[when the dialog is up]');
 
 console.log('\n[the acknowledgement: its key, and what storage can do to it]');
 {
-    check("the key is 'preview-notice:v1'", notice.PREVIEW_NOTICE_KEY === 'preview-notice:v1', notice.PREVIEW_NOTICE_KEY);
+    // v2 since the build opened to everyone and the notice grew its first three paragraphs: asked again of all.
+    check("the key is 'preview-notice:v2'", notice.PREVIEW_NOTICE_KEY === 'preview-notice:v2', notice.PREVIEW_NOTICE_KEY);
 
     variant = 'preview';
     storage = new MemoryStorage();
@@ -262,7 +264,7 @@ console.log('\n[the acknowledgement: its key, and what storage can do to it]');
     let told = 0;
     page.subscribePreviewNotice(() => told++);
     page.acknowledgePreviewNotice();
-    const stored = storage.peek('preview-notice:v1');
+    const stored = storage.peek('preview-notice:v2');
     check('pressing the button writes the key', stored !== null && !Number.isNaN(Date.parse(stored)), `stored ${stored}`);
     check('...holds for this page', page.previewNoticeAcknowledged());
     check('...and tells its subscribers (the gate status asks again)', told === 1, `told ${told} time(s)`);
@@ -285,14 +287,14 @@ console.log('\n[the acknowledgement: its key, and what storage can do to it]');
         storage = new MemoryStorage();
         page = await reload();
         page.acknowledgePreviewNotice();
-        check(`${build || 'production'}: the press writes no new key`, storage.peek('preview-notice:v1') === null,
+        check(`${build || 'production'}: the press writes no new key`, storage.peek('preview-notice:v2') === null,
             "production's privacy policy names every localStorage key that build writes");
     }
 }
 
 // --- 5. nothing is sent before the press -------------------------------------------------------------
 
-console.log('\n[WORKS sends nothing before the notice is confirmed]');
+console.log('\n[ACW sends nothing before the notice is confirmed]');
 const record = (id) => ({
     id, kind: 'read', createdAt: 1_758_600_000_000, completed: false, error: 'verify: nothing was connected',
     vin: null, softwareVersion: null, transport: null, mock: true, sessionId: null, report: null, events: null,
@@ -382,8 +384,8 @@ console.log('\n[production and staging send nothing, confirmed or not]');
 for (const build of ['', 'staging']) {
     variant = build;
     storage = new MemoryStorage();
-    storage.setItem('preview-notice:v1', new Date().toISOString());   // even with a stray key
-    await settle();                                                    // WORKS's last flush first
+    storage.setItem('preview-notice:v2', new Date().toISOString());   // even with a stray key
+    await settle();                                                    // ACW's last flush first
     const mark = requests.length;
     const label = build || 'production';
     const before = await pending.count();

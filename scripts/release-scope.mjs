@@ -5,8 +5,8 @@
  *
  *   main      the release (GitHub Pages). A static app, so it carries no backend, no gate, no
  *             infrastructure and no deploy tooling — see NOT_FOR_MAIN.
- *   preview   the source of what WORKS serves (tsunagi-m3's MESH page promises the
- *             tools' source is open, and WORKS is one of the tools). It DOES carry functions/,
+ *   preview   the source of what ACW serves (tsunagi-m3's MESH page promises the
+ *             tools' source is open, and ACW is one of the tools). It DOES carry functions/,
  *             migrations/ and wrangler.jsonc, because those are part of what is served. What it
  *             leaves behind is only what must never be public — see NOT_FOR_PUBLIC.
  *
@@ -19,10 +19,10 @@
  * module because release-to-main.mjs RUNS the release when it is imported.
  */
 
-/** The development branch. Releases and the WORKS source are copied from its committed tree. */
+/** The development branch. Releases and the ACW source are copied from its committed tree. */
 export const SOURCE = 'feat/develop';
 
-/** The branch WORKS's source is published on, and the Pages project WORKS is served from. */
+/** The branch ACW's source is published on, and the Pages project ACW is served from. */
 export const PREVIEW_BRANCH = 'preview';
 export const PREVIEW_PROJECT = 'mss54hp-csl-convert-tuner-preview';
 
@@ -86,7 +86,7 @@ export const NOT_FOR_MAIN_SCRIPTS = [
 
 /**
  * Paths that stay off the public `preview` branch. Much shorter than NOT_FOR_MAIN, because
- * WORKS's backend is part of what is served and so is part of what is published.
+ * ACW's backend is part of what is served and so is part of what is published.
  *
  *   archive/            D1 dumps: real VINs and DME images. Gitignored now, and in history.
  *   .claude/, CLAUDE.md  agent configuration and working notes, not the tool.
@@ -97,7 +97,7 @@ export const NOT_FOR_MAIN_SCRIPTS = [
  *                       the LOCAL main (1d542df, 7 unpushed commits ahead of origin/main on
  *                       2026-09-23) does carry it: that main must be re-cut from origin/main with
  *                       this exclusion before the next push (docs/release-environments.md §6).
- *                       WORKS SERVES it to signed-in owners, and the app falls back to quoted
+ *                       ACW SERVES it to signed-in owners, and the app falls back to quoted
  *                       names without it, which is what a clone of either public branch sees.
  *                       Whether it may be published at all (karter16 publishes the Ghidra output)
  *                       is the operator's decision, not this list's; until then it stays off.

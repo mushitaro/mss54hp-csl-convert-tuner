@@ -6,7 +6,7 @@ import { entryProblem, mergeEntries, type NotebookEntry } from './rules';
  * Its own database rather than a fourth store in `mss54hp-tuner-db`, for two reasons. A new store
  * there means raising that database's version, which every device then upgrades on first open — and
  * an upgrade another open tab blocks leaves the app without its sessions until that tab closes. And
- * only WORKS writes a notebook: a database opened only by notebook code is one a production build
+ * only ACW writes a notebook: a database opened only by notebook code is one a production build
  * never creates, so nothing about it has to be said for the build that does not have it.
  *
  * Append-only, as the notebook is: an entry already here is never written over, so a copy pulled

@@ -1,13 +1,26 @@
 import type { DialogLang } from '@/lib/dialog-text';
+import { ACW_COPY } from './acwCopy';
 
 /**
- * What this WORKS build sends, and why — the words the first-run dialog shows before the first send.
+ * What the ACW build (AGENTS Co-WORKS; variant still `preview`) says before anything is sent: who
+ * it is for, what it sends and why — the words the first-run dialog shows under the disclaimer.
  *
- * Moved here, verbatim, from tsunagi-m3's `/preview-notice` page (its `lib/preview-notice-copy.ts`:
- * the shared `NOTICE_COPY` and this app's `NOTICE_APPS['tuner-preview']`). Until 2026-09-24 every
- * owner-gated build sent a first visit through that page on m3; the operator decided the
- * confirmation belongs in the app's own first-run dialog instead, and m3 dropped the page. This file
- * is now the only copy of this app's notice.
+ * ## Since 2026-12: open to everyone
+ *
+ * The operator opened the ACW builds to everyone (MESH plan §3.2): the app needs no sign-in, and
+ * nothing is sent without one. The AI features — ASSISTANT through the Matrix connector, SYNC and the
+ * records — need a sign-in by someone who has bought MOROMI. So the notice now opens with that
+ * (`open`, `ai`, the family's sentences in acwCopy.ts) and says what is sent only "while you are
+ * signed in" (`lead`). `experimental` is this build's own: the features production does not have are
+ * open to everyone too, and the disclaimer above applies to them as it stands. The words are a
+ * proposal; the operator decides them.
+ *
+ * ## Where it came from
+ *
+ * Moved here, verbatim, from tsunagi-m3's `/preview-notice` page (its `lib/preview-notice-copy.ts`).
+ * Until 2026-09-24 every owner-gated build sent a first visit through that page on m3; the operator
+ * decided the confirmation belongs in the app's own first-run dialog instead, and m3 dropped the
+ * page. This file is now the only copy of this app's notice.
  *
  * One line is not m3's: `alsoSent`. The shared line said both also carry the browser type, and this
  * app sends none — neither table has a user-agent column, no handler reads the request's headers,
@@ -15,21 +28,22 @@ import type { DialogLang } from '@/lib/dialog-text';
  * which is sent as the connection type the records line already names). So it says the app version
  * alone (operator, 2026-09-24).
  *
- * And `lead` names the build by the name its users know it by: 「このワークス版は」 / "this WORKS
- * build", where m3's said プレビュー版 / preview. The operator renamed the owner builds for their
- * users on 2026-09-25 — display only: the variant is still `preview`, and so is everything the code
- * compares.
- *
  * It is a claim about what `client.ts` and `diagnostics.ts` send. Change what those send and this
- * changes with them, together with the per-app list in the privacy policy's WORKS section (`#preview`)
+ * changes with them, together with the per-app list in the privacy policy's ACW section (`#preview`)
  * (m3.tsunagi.app/privacy-policy#preview, both languages) — the policy is the other copy. And if
  * what it says changes in substance, bump the version in `PREVIEW_NOTICE_KEY` (preview-notice.ts),
- * so that every owner who confirmed the old words is shown the new ones. A new name for the build
- * is not a change of substance, which is why the rename above left it at v1.
+ * so that everyone who confirmed the old words is shown the new ones. Opening the build to everyone
+ * was such a change (v1 → v2); a new name for the build is not.
  *
  * Plain strings rather than JSX, so the dialog and `verify:preview-notice` read the same record.
  */
 export interface PreviewNoticeCopy {
+    /** Who can use it, and that nothing is sent without a sign-in (acwCopy.ts). Opens the notice. */
+    open: string;
+    /** Who the AI features are for (acwCopy.ts, with this app's features). */
+    ai: string;
+    /** The features production does not have, and that the disclaimer covers them. */
+    experimental: string;
     lead: string;
     sessionsTitle: string;
     /** What one saved session holds, for this app. */
@@ -46,19 +60,28 @@ export interface PreviewNoticeCopy {
     where: string;
     deleteTitle: string;
     deleteBody: string;
-    /** The text of the link to the policy's WORKS section (`#preview`). */
+    /** The text of the link to the policy's ACW section (`#preview`). */
     policy: string;
 }
 
+/** This app's AI features, by name, for the family's sentences (acwCopy.ts). */
+export const AI_FEATURES: Record<DialogLang, string> = {
+    ja: 'ASSISTANT（Matrix コネクタ）、SYNC、記録の送信',
+    en: 'ASSISTANT through the Matrix connector, SYNC and the records',
+};
+
 export const PREVIEW_NOTICE: Record<DialogLang, PreviewNoticeCopy> = {
     ja: {
-        lead: 'このワークス版は、保存した記録を別の端末でも開けるよう、また不具合を調べられるよう、次のものを運営者のサーバーへ送ります。',
+        open: ACW_COPY.ja.open,
+        ai: ACW_COPY.ja.ai(AI_FEATURES.ja),
+        experimental: 'この ACW 版には、本番版に無い実験中の機能（RF KORR、IDLE、LLS、INERTIA、CALIBRATION の編集、OBSERVE）も入っていて、どなたでも使えます。上の免責は、これらにもそのまま当てはまります。',
+        lead: ACW_COPY.ja.sentWhenSignedIn,
         sessionsTitle: '保存したセッション',
-        sessions: '走行とアイドルの記録、読み出した BASE と書き込んだ TUNED の BIN（64 KB）、VIN、ソフトウェア番号',
-        sessionsWhen: 'SYNC を押して保存したときに送ります。',
+        sessions: '走行とアイドルの記録、CO-WORK の記録、読み出した BASE と書き込んだ TUNED の BIN（64 KB）、VIN、ソフトウェア番号',
+        sessionsWhen: 'SYNC を押したとき（アシスタントに頼んで確かめたときも）に送ります。',
         recordsTitle: 'エラーの記録',
         records: 'DME の読み出し・書き込み・ログ取得ごとの結果とエラーの文面、VIN、ソフトウェア番号、接続方式、通信の記録（所要時間・再試行・DME の応答）',
-        recordsWhen: '操作のたびに自動で送ります。通信できないときは端末に残し、次に送ります。',
+        recordsWhen: '操作のたびに自動で送ります。通信できないときは端末に残し、次に送ります。サインインする前の記録は、あとから送りません。',
         alsoSent: 'どちらにも、アプリの版が付きます。',
         purposeTitle: '使いみち',
         purpose: 'ご本人が別の端末で記録を開くため、そして不具合を調べてツールを直すためだけに使います。',
@@ -69,13 +92,16 @@ export const PREVIEW_NOTICE: Record<DialogLang, PreviewNoticeCopy> = {
         policy: '詳しくはプライバシーポリシー',
     },
     en: {
-        lead: 'So that what you save opens on your other devices, and so that faults can be investigated, this WORKS build sends the following to our server.',
+        open: ACW_COPY.en.open,
+        ai: ACW_COPY.en.ai(AI_FEATURES.en),
+        experimental: 'This ACW build also carries experimental features production does not have (RF KORR, IDLE, LLS, INERTIA, CALIBRATION editing, OBSERVE), open to everyone. The disclaimer above applies to them as it stands.',
+        lead: ACW_COPY.en.sentWhenSignedIn,
         sessionsTitle: 'Sessions you save',
-        sessions: 'drive and idle logs, the BASE and TUNED BINs (64 KB), the VIN and the software number',
-        sessionsWhen: 'Sent when you press SYNC to save one.',
+        sessions: 'drive and idle logs, the CO-WORK record, the BASE and TUNED BINs (64 KB), the VIN and the software number',
+        sessionsWhen: 'Sent when you press SYNC (or ask your assistant to, and confirm).',
         recordsTitle: 'Error records',
         records: 'the outcome and any error text of each DME read, write and log, the VIN, the software number, the cable type, and the communication log (timings, retries and the DME\'s replies)',
-        recordsWhen: 'Sent automatically after each operation. Without a connection they wait on the device and go next time.',
+        recordsWhen: 'Sent automatically after each operation. Without a connection they wait on the device and go next time. Records from before you signed in are never sent.',
         alsoSent: 'Both carry the app version.',
         purposeTitle: 'What it is for',
         purpose: 'Only for opening your records on your other devices, and for finding and fixing faults in the tool.',

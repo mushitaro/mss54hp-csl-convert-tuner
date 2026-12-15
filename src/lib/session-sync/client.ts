@@ -4,7 +4,8 @@
 import type { LogDataPoint } from '@/lib/types';
 import type { TuningSession, SessionBinariesRecord, SessionLogRecord } from '@/lib/db/schema';
 import { getSessionLogRecord, getSessionBinaries, putSessionRaw } from '@/lib/db/sessionRepository';
-import { api, isPreviewBuild } from './owner-sync';
+import { isPreviewBuild } from './owner-sync';
+import { ownerApi, signedInBefore } from './ownerApi';
 import { addEntries, markSent, unsentEntries } from '@/lib/notebook/store';
 import type { NotebookEntry } from '@/lib/notebook/rules';
 import { previewNoticeAcknowledged } from './preview-notice';
@@ -41,14 +42,14 @@ import { previewNoticeAcknowledged } from './preview-notice';
 /**
  * Whether this build talks to a store at all — a fact about the build, not a setting.
  *
- * True on WORKS and nowhere else. Production is local-complete (its privacy policy says so,
+ * True on ACW and nowhere else. Production is local-complete (its privacy policy says so,
  * and `sessionSync` is `preview-only` in the registry for that reason); staging is main unmodified
  * and has no `/api`; the dev server has no backend. So every network function below returns early
- * on anything but WORKS, and those builds make no sync request of any kind.
+ * on anything but ACW, and those builds make no sync request of any kind.
  *
- * There is no token and nothing to configure. WORKS sits behind the owner gate, which put a
+ * There is no token and nothing to configure. ACW sits behind the owner gate, which put a
  * session cookie on this origin when the owner arrived from m3; every request here is same-origin
- * and carries it (owner-sync.ts). The shared token that used to be baked into the WORKS HTML, and
+ * and carries it (owner-sync.ts). The shared token that used to be baked into the ACW HTML, and
  * the `localStorage` override a bench rig wrote by hand, are gone — the first was readable by
  * anyone who could load the page, and the second pointed a device at a store by hand-typed secret.
  */
@@ -58,14 +59,15 @@ export const canSync = (): boolean => isPreviewBuild();
  * Why a store request did not land, in the words the SYNC controls show.
  *
  * A kind as well as a message, because the kinds want different responses: `expired` is fixed by
- * signing in again, `tooLarge` by nothing short of a shorter drive, `offline`/`unreachable`/`failed`
+ * signing in again, `signIn` by signing in at all (nobody ever has on this device — the ACW build is
+ * open to everyone, and these controls are for those who have bought MOROMI: AI features), `tooLarge` by nothing short of a shorter drive, `offline`/`unreachable`/`failed`
  * by trying again — which is what the controls offer — and `notice` by confirming the first-run
  * dialog, which is modal, so no control should ever show it.
  */
 export class SyncError extends Error {
     // Declared and assigned rather than a `readonly kind` parameter property: `verify:session-wire`
     // loads this module through Node's type stripping, which cannot erase that syntax.
-    readonly kind: 'expired' | 'unreachable' | 'tooLarge' | 'conflict' | 'stale' | 'offline' | 'failed' | 'notice';
+    readonly kind: 'expired' | 'signIn' | 'unreachable' | 'tooLarge' | 'conflict' | 'stale' | 'offline' | 'failed' | 'notice';
     /** `stale`: when the store's newer copy was sent. */
     readonly storeSyncedAt?: number;
     constructor(kind: SyncError['kind'], message: string, storeSyncedAt?: number) {
@@ -78,7 +80,7 @@ export class SyncError extends Error {
 /**
  * Why nothing may go to the store from this page yet, or null when it may.
  *
- * Two answers. A build with no store; and, on WORKS, a notice not yet confirmed — the first-run
+ * Two answers. A build with no store; and, on ACW, a notice not yet confirmed — the first-run
  * dialog says what is sent and why, and until it has been pressed nothing is (preview-notice.ts).
  * Asked before every request below, so no path in this file reaches the network first.
  */
@@ -100,13 +102,21 @@ function refusal(): SyncError | null {
 export async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
     const refused = refusal();
     if (refused) throw refused;
-    const r = await api<T & { error?: string }>(path, init);
+    // Through the gate's question first (ownerApi.ts): without a sign-in, no request leaves at all.
+    const r = await ownerApi<T & { error?: string }>(path, init);
     if (r.ok) return r.data as T;
+    if (r.refused === 'signed-out' && !signedInBefore()) {
+        throw new SyncError('signIn', 'Sign in to use SYNC. When you are not signed in, nothing is sent. Nothing here was lost.');
+    }
+    if (r.refused === 'unknown') {
+        markGate('unknown');
+        throw new SyncError('unreachable', 'This device could not be confirmed just now — the sign-in service did not answer. Nothing was sent, and nothing here was lost.');
+    }
     // Told apart from a status, not from `data`: a 204 and a proxy's HTML both come back null.
     const detail = typeof r.data?.error === 'string' ? r.data.error : null;
     if (r.expired) {
         markGate('expired');
-        throw new SyncError('expired', 'Signed out of the WORKS build — sign in again to sync. Nothing here was lost.');
+        throw new SyncError('expired', 'Signed out of the ACW build — sign in again to sync. Nothing here was lost.');
     }
     // The gate's own refusal: it could not ask m3 who this is (m3 down, or the gate's client secret
     // no longer matching m3's). Not this device's fault and not fixed by signing in, so it is not

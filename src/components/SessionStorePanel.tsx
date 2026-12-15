@@ -8,16 +8,20 @@ import {
 import { StoredDiagnostic, deleteStoredDiagnostic, listStoredDiagnostics } from '@/lib/session-sync/diagnostics';
 import type { GateInfo } from '@/hooks/useGateStatus';
 import { useDialogLang } from '@/hooks/useDialogLang';
+import { ACW_COPY } from '@/lib/session-sync/acwCopy';
+import { signedInBefore } from '@/lib/session-sync/ownerApi';
 
 const TEXT = {
     ja: {
         title: 'SESSION SYNC',
-        intro: '保存は 2 段階です。まず SAVE でこの端末の DB に記録し、次に SYNC で「前回送ってから変わったセッションだけ」をあなたのアカウントへ送ります。送るのはローカル DB が持っているそのままの形 — セッション記録・ログ・BASE/TUNED の BIN。ローカルは消えず、あとで戻せます。読み書きの診断記録は自動で送られます。',
+        intro: '保存は 2 段階です。まず SAVE でこの端末の DB に記録し、次に SYNC で「前回送ってから変わったセッションだけ」をあなたのアカウントへ送ります。送るのはローカル DB が持っているそのままの形 — セッション記録・ログ・BASE/TUNED の BIN。ローカルは消えず、あとで戻せます。読み書きの診断記録は、サインインしている間、自動で送られます。',
         account: '保存先',
         accountLabel: (l: string | null) => `アカウント ${l ?? '…'}`,
-        signedOut: 'サインインが切れています。SYNC と一覧は、もう一度サインインするまで使えません。この端末のデータはそのまま残ります。',
+        signedOut: ACW_COPY.ja.lapsed('SYNC とサーバーの一覧'),
+        signIn: ACW_COPY.ja.signInToUse('SYNC とサーバーの一覧'),
         reauth: 'サインインし直す',
-        privacy: 'プライバシーポリシー（ワークス版）',
+        signInButton: 'サインイン',
+        privacy: 'プライバシーポリシー（ACW 版）',
         remove: '削除',
         removeConfirm: (l: string) => `サーバー上の「${l}」を削除します。この端末のセッションは消えません。よろしいですか？`,
         diagRemoveConfirm: 'この診断記録をサーバーから削除します。よろしいですか？',
@@ -38,12 +42,14 @@ const TEXT = {
     },
     en: {
         title: 'SESSION SYNC',
-        intro: 'Saving happens in two steps. SAVE records a tune into this device’s database; SYNC then sends only the sessions that have changed since they were last sent, to your account. What goes up is exactly what the local database holds — the session record, its log, and its BASE/TUNED binaries. The local copy stays, and it can be pulled back, so a session recorded on a phone can be finished at a desk. Read and write diagnostics are sent by themselves.',
+        intro: 'Saving happens in two steps. SAVE records a tune into this device’s database; SYNC then sends only the sessions that have changed since they were last sent, to your account. What goes up is exactly what the local database holds — the session record, its log, and its BASE/TUNED binaries. The local copy stays, and it can be pulled back, so a session recorded on a phone can be finished at a desk. Read and write diagnostics are sent by themselves while you are signed in.',
         account: 'Saved to',
         accountLabel: (l: string | null) => `account ${l ?? '…'}`,
-        signedOut: 'Signed out. SYNC and these lists wait until you sign in again; everything on this device stays.',
+        signedOut: ACW_COPY.en.lapsed('SYNC and the lists in the store'),
+        signIn: ACW_COPY.en.signInToUse('SYNC and the lists in the store'),
         reauth: 'Sign in again',
-        privacy: 'Privacy policy (WORKS)',
+        signInButton: 'Sign in',
+        privacy: 'Privacy policy (ACW)',
         remove: 'Delete',
         removeConfirm: (l: string) => `Delete "${l}" from the store? The session on this device is not touched.`,
         diagRemoveConfirm: 'Delete this diagnostic record from the store?',
@@ -80,7 +86,7 @@ const LOAD_BUTTON = 'shrink-0 min-h-8 px-2 text-[10px] font-bold tracking-wider 
  * may not exist yet.
  *
  * **No destination fields, and no token.** The destination is the owner's own account on this
- * deployment: WORKS sits behind the owner gate, which knows who is signed in, and the store
+ * deployment: ACW sits behind the owner gate, which knows who is signed in, and the store
  * keeps each account's rows apart. So the panel NAMES the destination — "saved to account #A1B2",
  * from the gate — rather than asking for one. It used to carry a base URL and a token override,
  * and later a token baked into the export; both are gone.
@@ -103,7 +109,7 @@ export const SessionStorePanel: React.FC<{
     /** Signs in again, when that is safe right now (no cable, nothing running); absent otherwise.
      *  The page owns the rule — see `reauth` there. */
     onReauth?: () => void;
-    /** The privacy policy's WORKS section (`#preview`). The page resolves it (language, variant). */
+    /** The privacy policy's ACW section (`#preview`). The page resolves it (language, variant). */
     privacyUrl: string;
     /** Refreshes the local session list after a pull. */
     onRestored?: () => void;
@@ -136,7 +142,7 @@ export const SessionStorePanel: React.FC<{
     /**
      * ASSISTANT — the switch that lets the owner's assistant reach this tab, and its state.
      *
-     * Here because it is the same kind of thing as SYNC: a WORKS-only way this tab talks to a server
+     * Here because it is the same kind of thing as SYNC: an ACW-only way this tab talks to a server
      * on the owner's behalf, behind the same sign-in, under the same privacy section. A node, built
      * once by the page, for the reason `topAction` is: this panel is mounted twice.
      */
@@ -239,7 +245,10 @@ export const SessionStorePanel: React.FC<{
         }
     };
 
-    const signedOut = account.state === 'expired';
+    /** The gate says `expired` for a lapsed sign-in and, the ACW build being open, for nobody at all.
+     *  Only a device that was signed in before has a sign-in that lapsed (ownerApi.ts). */
+    const notSignedIn = account.state === 'expired';
+    const signedOut = notSignedIn && signedInBefore();
 
     return (
         <div className="relative">
@@ -302,14 +311,20 @@ export const SessionStorePanel: React.FC<{
                         {topAction}
                         {/* Where it goes, named. The account label is m3's short form (#A1B2), the
                             same one m3's own pages show, so the owner can match the two. */}
-                        <p className="text-[10px] text-slate-500">
-                            {t.account} <span className="font-mono text-slate-300">{t.accountLabel(account.label)}</span>
-                        </p>
-                        {signedOut && (
+                        {!notSignedIn && (
+                            <p className="text-[10px] text-slate-500">
+                                {t.account} <span className="font-mono text-slate-300">{t.accountLabel(account.label)}</span>
+                            </p>
+                        )}
+                        {notSignedIn && (
                             <div className="space-y-2">
-                                <p className="text-[9px] text-amber-500/80">{t.signedOut}</p>
+                                <p className={`text-[10px] ${signedOut ? 'text-amber-500/80' : 'text-slate-300'}`}>
+                                    {signedOut ? t.signedOut : t.signIn}
+                                </p>
                                 {onReauth && (
-                                    <button type="button" onClick={onReauth} className={LOAD_BUTTON}>{t.reauth}</button>
+                                    <button type="button" onClick={onReauth} className={LOAD_BUTTON}>
+                                        {signedOut ? t.reauth : t.signInButton}
+                                    </button>
                                 )}
                             </div>
                         )}
@@ -335,7 +350,7 @@ export const SessionStorePanel: React.FC<{
                                 <span className="text-[10px] text-slate-500 uppercase tracking-wider">{t.storeTitle}</span>
                                 <button
                                     onClick={refresh}
-                                    disabled={signedOut || loading}
+                                    disabled={notSignedIn || loading}
                                     className={LOAD_BUTTON}
                                 >
                                     {loading ? t.loading : t.refresh}
@@ -419,7 +434,7 @@ export const SessionStorePanel: React.FC<{
                                 <span className="text-[10px] text-slate-500 uppercase tracking-wider">{t.diagTitle}</span>
                                 <button
                                     onClick={refreshDiags}
-                                    disabled={signedOut || diagLoading}
+                                    disabled={notSignedIn || diagLoading}
                                     className={LOAD_BUTTON}
                                 >
                                     {diagLoading ? t.loading : t.diagRefresh}

@@ -1,5 +1,5 @@
 /**
- * Renames an exported build so a staging or WORKS install cannot be mistaken for production.
+ * Renames an exported build so a staging or ACW install cannot be mistaken for production.
  *
  * The deployments are already separate installs — Chrome keys an installed app on its origin, and
  * nothing under `mss54hp-csl-convert-tuner-preview.pages.dev` is `mss54hp-csl-convert-tuner.tsunagi.app`.
@@ -18,7 +18,7 @@
  *     variant   label     short_name
  *     (none)    (none)    CSL TUNER    production — never branded
  *     staging   STAGING   S CSL TUNER  main, unmodified — the release candidate
- *     preview   WORKS     W CSL TUNER  the development branch, behind the owner gate
+ *     preview   ACW       A CSL TUNER  the development branch, open to everyone (2026-12-02)
  *
  * The three separate on the first letter, inside the ~12 characters Android keeps, and none of
  * them drops the product: the short name used to BE the label (`STAGING`, `PREVIEW`), and with
@@ -53,7 +53,7 @@
  * compares it.
  *
  * They were one value until 2026-09-25: `app-variant` was the lowercased label. So when the
- * operator renamed the owner build WORKS for its users, doing it through the label would have set
+ * operator renamed the owner build for its users (and again on 2026-12-02), doing it through the label would have set
  * the variant to `works` and closed every experiment and the whole store without a word — the
  * same failure the variant had once already, when it was derived from the SHORT NAME and adopting
  * `P CSL TUNER` would have made it `p csl tuner`. Now a build's name can change without the build

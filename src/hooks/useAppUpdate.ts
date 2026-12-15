@@ -115,7 +115,7 @@ function listenForPrecache() {
  * without it, frequently with no network at all in a garage, and a red herring about updates is
  * worse than nothing while someone is trying to read an ECU.
  *
- * Except one failure, on WORKS: a 401. That is the owner gate saying this browser is no longer
+ * Except one failure, on ACW: a 401. That is the owner gate saying this browser is no longer
  * signed in, and on a build the service worker serves from its cache it is the only place the app
  * ever hears it — no new build can arrive until the sign-in is renewed, and RELOAD would only
  * reload the old one (see lib/session-sync/sign-in-lapse).
@@ -295,7 +295,7 @@ export async function reloadForUpdate({ probeMs = 4000, installMs = 60_000, swap
  *        start does not, because on a head unit that is megabytes arriving through the same CPU the
  *        DS2 read loop is running on, mid-drive, unasked. The poll comes round every two minutes,
  *        so it primes itself as soon as the link is idle; nothing has to remember to do it later.
- * @param gated whether this build sits behind the owner gate (WORKS). Only then is a 401 read as
+ * @param gated whether this build sits behind the owner gate (ACW). Only then is a 401 read as
  *        anything: production has no gate, and its check behaves exactly as it always did.
  * @returns `updateAvailable`, and `lapse` — null, or the gate's 401 with whether this device's
  *        clock agreed with the response's Date header. Cleared by the next check let through.

@@ -24,6 +24,7 @@
  */
 
 import type { RouteId } from '@/lib/log-engine/logProfile';
+import { ACW_COPY } from './session-sync/acwCopy';
 
 export type DialogLang = 'ja' | 'en';
 
@@ -80,14 +81,14 @@ const JA = {
     clearLog: 'このデータログ(CSV)を破棄しますか？',
     // 更新はリロードなので、接続中・記録中は失うものがある。何を失うかを具体的に述べてから聞く。
     reloadBusy: 'アプリを再読み込みします。\n\nDMEとの接続は切断され、記録中のデータログと保存していないチューンは失われます。\n\n続行しますか？',
-    // ワークス版のサインインし直し。同じタブで m3 を往復するので、ページは置き換わる。
+    // ACW 版のサインインし直し。同じタブで m3 を往復するので、ページは置き換わる。
     reauthUnsaved: 'サインインし直すため、このページを m3 経由で開き直します。\n\nまだ保存していないチューンやデータログは失われます。保存済みのものはこの端末に残ります。\n\n続行しますか？',
-    reauthTitle: 'ワークス版のサインインが切れていて、新しい版が届きません（SYNC も待機）。押すと m3 を経由してこの画面に戻り、この端末のデータはそのまま残ります。',
+    reauthTitle: 'ACW 版のサインインが切れていて、新しい版が届きません（SYNC も待機）。押すと m3 を経由してこの画面に戻り、この端末のデータはそのまま残ります。',
     // ヘッダの更新の場所に出す、サインインが切れたことの知らせ。Short は電話機の幅のとき。
     // 新しい版が届かないことを言う。黙っていたせいで、ナビが古い版のまま動き続けた（2026-10-29）。
     lapseSignedOut: 'サインインが切れて、更新が届きません',
     lapseSignedOutShort: 'サインイン切れ',
-    lapseWaitTitle: 'ワークス版のサインインが切れていて、新しい版が届きません（SYNC も待機）。ケーブルを外し、オンラインのときに、ここからサインインし直せます。',
+    lapseWaitTitle: 'ACW 版のサインインが切れていて、新しい版が届きません（SYNC も待機）。ケーブルを外し、オンラインのときに、ここからサインインし直せます。',
     // 時計がずれたままゲートを通ると、時計が直ったときにまた切れる。押すものは無く、合えば自動で通り直す。
     lapseClock: '時計がずれています。合えば自動でサインインし直します',
     lapseClockShort: '時計ずれ',
@@ -262,8 +263,20 @@ const JA = {
     /**
      * ASSISTANT をオンにする前の確認。何が・どこへ・何のために送られ、何ができないかを一度だけ言う。
      * 送り先は二つ（TSUNAGI の中継と、利用者が接続した AI サービス）で、後者はこちらの管理外 ——
-     * それを伏せると、プライバシーポリシーの約束（ワークス版の節）と画面が食い違う。
+     * それを伏せると、プライバシーポリシーの約束（ACW 版の節）と画面が食い違う。
      */
+    /**
+     * ACW 版で、サインインしていない（または切れた）ときに AI を押したとき。アプリの中で MOROMI の
+     * 一行を置く唯一の所（MESH の計画 §2.1：AI をつなぐ所にだけ、一行と MESH へのリンク）。文は案で、
+     * 決めるのは運営者。言い方はプライバシーポリシーの ACW 版の節（acwCopy.ts）にそろえる。
+     */
+    titleAssistantSignIn: 'ASSISTANT',
+    assistantSignIn: (lapsed: boolean): string =>
+        'ASSISTANT をオンにすると、あなたの AI（claude.ai など）が Matrix コネクタを通して、開いているこのタブと一緒に働きます。\n\n'
+        + ACW_COPY.ja.work('ASSISTANT、SYNC、記録の送信') + '\n'
+        + (lapsed ? ACW_COPY.ja.lapsed('ASSISTANT') : ACW_COPY.ja.signInToUse('ASSISTANT')),
+    assistantSignInMesh: ACW_COPY.ja.mesh,
+    btnSignIn: 'サインイン',
     titleAssistantOn: 'ASSISTANT をオンにする',
     assistantOn: (): string =>
         'あなたが接続した AI アシスタントが、このタブに問い合わせられるようになります。\n\n'
@@ -398,10 +411,10 @@ const EN: NativeDialogText = {
     clearLog: 'Discard this data log (CSV)?',
     reloadBusy: 'Reload the app.\n\nThe DME link will drop, and any log being recorded or tune not yet saved will be lost.\n\nContinue?',
     reauthUnsaved: 'Signing in again reopens this page by way of m3.\n\nA tune or a log not yet saved will be lost. Everything saved stays on this device.\n\nContinue?',
-    reauthTitle: 'The WORKS build has signed this device out, so no new build can arrive and SYNC waits. This goes through m3 and comes straight back here; everything on this device stays.',
+    reauthTitle: 'The ACW build has signed this device out, so no new build can arrive and SYNC waits. This goes through m3 and comes straight back here; everything on this device stays.',
     lapseSignedOut: "Signed out — updates can't arrive",
     lapseSignedOutShort: 'Signed out',
-    lapseWaitTitle: 'The WORKS build has signed this device out, so no new build can arrive and SYNC waits. Sign in again here once the cable is disconnected and the device is online.',
+    lapseWaitTitle: 'The ACW build has signed this device out, so no new build can arrive and SYNC waits. Sign in again here once the cable is disconnected and the device is online.',
     lapseClock: "Clock is off — signs in again once it's right",
     lapseClockShort: 'Clock off',
     lapseClockTitle: "This device's clock is more than a day out, and a sign-in made now would end the moment the clock is put right. Once the clock is right it signs in again by itself; until then no new build arrives.",
@@ -539,6 +552,13 @@ Send over it?`,
         ? 'Cannot reach a DME — a USB OTG adapter and a WebUSB-capable browser (Chrome) are required. PRACTICE works offline.'
         : 'Cannot reach a DME — Chrome or Edge is required (Web Serial API). PRACTICE works offline.',
 
+    titleAssistantSignIn: 'ASSISTANT',
+    assistantSignIn: (lapsed: boolean): string =>
+        'With ASSISTANT on, your own AI (claude.ai and others) works alongside this tab, through the Matrix connector.\n\n'
+        + ACW_COPY.en.work('ASSISTANT, SYNC and the records') + '\n'
+        + (lapsed ? ACW_COPY.en.lapsed('ASSISTANT') : ACW_COPY.en.signInToUse('ASSISTANT')),
+    assistantSignInMesh: ACW_COPY.en.mesh,
+    btnSignIn: 'Sign in',
     titleAssistantOn: 'Turn ASSISTANT on',
     assistantOn: () =>
         'The AI assistant you connected will be able to ask this tab questions.\n\n'

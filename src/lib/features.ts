@@ -2,8 +2,8 @@
  * Which features a build variant shows — the registry that closes experiments in production.
  *
  * One codebase serves two deployments: production (GitHub Pages, from main, plain `npm run build`)
- * and WORKS (Cloudflare Pages, `npm run build:preview`). They are the SAME compiled output —
- * WORKS is distinguished only by a `<meta name="app-variant">` the branding script injects, read
+ * and ACW (Cloudflare Pages, `npm run build:preview`). They are the SAME compiled output —
+ * ACW is distinguished only by a `<meta name="app-variant">` the branding script injects, read
  * at runtime by `useIsPreviewBuild()` (build-variant.ts). This registry rides on that: a feature
  * staged `experimental` exists in every bundle and renders only where the variant says `preview`.
  * No compile-time branching, so main and the experiment can never diverge in code — integrating a
@@ -12,9 +12,9 @@
  * ## Stages
  *
  *   - `stable`        — shown in every variant. What main ships.
- *   - `experimental`  — shown in WORKS only. The tab keeps its position and its (EXP.) label;
+ *   - `experimental`  — shown in ACW only. The tab keeps its position and its (EXP.) label;
  *                       production simply does not render it, or its WRITE-manifest rows.
- *   - `preview-only`  — shown in WORKS only, like experimental, but NOT awaiting promotion:
+ *   - `preview-only`  — shown in ACW only, like experimental, but NOT awaiting promotion:
  *                       a deliberate decision that production never gets it.
  *
  * ## Promoting a feature (the planned order: rfKorr → idle → inertia)
@@ -107,14 +107,14 @@ export const FEATURES: Record<FeatureName, { stage: FeatureStage; tabs: readonly
      * Its surfaces are the tab, the DASH strip, the marks on the log chart and the M menu's line.
      *
      * `preview-only` by decision, for the reason the two above are: it travels with SYNC and the
-     * assistant, and the privacy policy describes it as a WORKS feature (§10). A production build
+     * assistant, and the privacy policy describes it as an ACW feature (§10). A production build
      * never opens its database (store.ts).
      */
     cowork: { stage: 'preview-only', tabs: ['cowork'] },
 };
 
 /**
- * The dev server counts as WORKS. The meta is injected post-build, so `next dev` never carries
+ * The dev server counts as ACW. The meta is injected post-build, so `next dev` never carries
  * it — and a dev session with the experiments hidden would be a dev session on the wrong app.
  * NODE_ENV is inlined by Next at compile time: 'production' in BOTH deployed variants (they come
  * out of the same `next build`), 'development' only under `next dev`. The same discrimination

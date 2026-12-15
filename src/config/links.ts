@@ -4,9 +4,9 @@ import type { DialogLang } from '@/lib/dialog-text';
  * 姉妹サイト m3.tsunagi.app のプライバシーポリシー。ビルドに応じて節が違う。
  *
  * - 本番と staging は `#tuner`(第 9 条)。以下の説明はこちらのもの。
- * - ワークス版は `#preview`。ワークス版は本番と違い、オーナーゲートの内側でアカウントに紐づけて
+ * - ACW 版は `#preview`。ACW 版は本番と違い、オーナーゲートの内側でアカウントに紐づけて
  *   セッションと診断記録(VIN・BIN・エラー文・ビルド)を送る。本番の「送信は更新確認 1 本のみ」は
- *   ワークス版には当てはまらないので、ワークス版から `#tuner` を指すと、読んだ人に偽の約束を
+ *   ACW 版には当てはまらないので、ACW 版から `#tuner` を指すと、読んだ人に偽の約束を
  *   見せることになる。`preview` は app-variant が `preview` のときだけ真(useIsPreviewBuild)。
  *
  * スコープはサイトではなく `"M"/ TSUNAGI GARAGE`(サービス全体)と書かれており、個人情報の定義に
@@ -83,8 +83,8 @@ export function meshUrl(lang: DialogLang): string {
  *  many for a URL that has to stay the same in both. */
 export const PROJECT_REPO_URL = 'https://github.com/mushitaro/mss54hp-csl-convert-tuner';
 
-/** E46M3 /// MONITORING's WORKS build, which the assistant switches to in this same window (the
- *  head unit's launcher trusts both origins, so it stays full screen). WORKS builds only. The head
+/** E46M3 /// MONITORING's ACW build, which the assistant switches to in this same window (the
+ *  head unit's launcher trusts both origins, so it stays full screen). ACW builds only. The head
  *  unit adds `?from=manifold` on the way, so MONITORING knows it too; another device must not, or
  *  MONITORING would remember it as the head unit. */
 export const MONITORING_WORKS_URL = 'https://e46m3-monitoring-preview.pages.dev/';

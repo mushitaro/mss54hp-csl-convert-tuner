@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Write the names an app's CREDITS carry into the app itself, at build time.
 //
-// The names are the people who bought MILE for this app's line on MESH and
-// agreed to be named, most MILE first (m3.tsunagi.app/api/credits — names
+// The names are the people who brewed MOROMI for this app's line on MESH and
+// agreed to be named, most MOROMI first (m3.tsunagi.app/api/credits — names
 // only, never a figure). They are baked into the built HTML rather than read
 // when the app runs, so the app makes no request it did not make before: the
 // privacy policy's "one kind of request" for TUNER and MONITORING's

@@ -11,6 +11,13 @@
  */
 
 export type SyncPhase =
+    /**
+     * Nobody has signed in on this device. The ACW build is open to everyone, and SYNC is one of the
+     * AI features (MESH plan §3.1), for those who have bought MOROMI and are signed in to use AI. Not 'signedOut': there is no
+     * session that ended and nothing waits for one — the SYNC panel says what a sign-in is for, with
+     * the sign-in beside it.
+     */
+    | 'signIn'
     /** The owner gate's session has ended. Nothing can land until the owner signs in again, which
      *  the header's SIGN IN chip does; the local database keeps everything meanwhile. */
     | 'signedOut'
@@ -212,10 +219,19 @@ const plural = (n: number) => (n === 1 ? '' : 's');
 
 export function describeSync({ phase, pending, error }: SyncStatus): SyncLook {
     switch (phase) {
+        case 'signIn':
+            return {
+                label: 'Sign in to sync',
+                title: 'SYNC sends your saved sessions to your account, so they open on your other devices. '
+                    + 'It is one of the AI features, for signed-in owners. Without a sign-in nothing is sent — '
+                    + 'everything stays on this device, and the rest of the app works as it is.',
+                disabled: true,
+                tone: 'muted',
+            };
         case 'signedOut':
             return {
                 label: pending > 0 ? `Signed out — ${pending} waiting` : 'Signed out',
-                title: 'The WORKS build has signed this device out, so the store will not take anything until you sign '
+                title: 'The ACW build has signed this device out, so the store will not take anything until you sign '
                     + 'in again — SIGN IN in the header, while no cable is connected. Nothing is lost meanwhile: '
                     + 'the local database already has all of it.',
                 disabled: true,
@@ -224,7 +240,7 @@ export function describeSync({ phase, pending, error }: SyncStatus): SyncLook {
         case 'unreachable':
             return {
                 label: pending > 0 ? `Unreachable — ${pending} waiting` : 'Unreachable',
-                title: 'The WORKS build could not confirm this device with the sign-in service just now, so the '
+                title: 'The ACW build could not confirm this device with the sign-in service just now, so the '
                     + 'store will not take anything yet. This is not something signing in fixes. Nothing is lost '
                     + 'meanwhile — the local database already has all of it. Press to check again; once the '
                     + 'device is confirmed, what is waiting goes up.',

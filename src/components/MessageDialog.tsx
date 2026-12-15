@@ -31,11 +31,14 @@ export interface Message {
     cancelLabel?: string;
     /** Marks the confirm button as the dangerous one — a write, a discard. */
     danger?: boolean;
+    /** One link under the text, opened in a new tab — a same-tab navigation would drop the cable
+     *  and any run not yet saved (config/links.ts). The ACW build's AI switch uses it for MESH. */
+    link?: { href: string; label: string };
     resolve: (ok: boolean) => void;
 }
 
 export const MessageDialog: React.FC<{ message: Message; closeLabel: string }> = ({ message, closeLabel }) => {
-    const { title, icon, body, confirmLabel, cancelLabel, danger, resolve } = message;
+    const { title, icon, body, confirmLabel, cancelLabel, danger, link, resolve } = message;
     // An alert has one way out and it is the button, so the X and the backdrop resolve it the same
     // way. A confirm must not be dismissable by missing it: there is no honest default for "write
     // this to the ECU", so the only exits are the two labelled ones.
@@ -50,6 +53,16 @@ export const MessageDialog: React.FC<{ message: Message; closeLabel: string }> =
                         {line}
                     </p>
                 ))}
+                {link && (
+                    <a
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block mt-2 text-[11px] text-blue-400 hover:text-blue-300 underline underline-offset-2 transition-colors"
+                    >
+                        {link.label}
+                    </a>
+                )}
             </div>
             <div className="shrink-0 flex justify-end gap-2 pt-3 mt-3 border-t border-slate-800">
                 {cancelLabel !== undefined && (
