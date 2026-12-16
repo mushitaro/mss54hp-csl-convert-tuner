@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CloudUpload, X } from 'lucide-react';
 import {
     StoredSession, deleteStoredSession, listStoredSessions, restoreSession,
 } from '@/lib/session-sync/client';
 import { StoredDiagnostic, deleteStoredDiagnostic, listStoredDiagnostics } from '@/lib/session-sync/diagnostics';
+import { anchoredStyle, useAnchoredMenu } from '@/components/anchoredMenu';
 import type { GateInfo } from '@/hooks/useGateStatus';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import { ACW_COPY } from '@/lib/session-sync/acwCopy';
@@ -151,7 +153,7 @@ export const SessionStorePanel: React.FC<{
     openUp, account, onReauth, privacyUrl, onRestored, label = 'Sync', triggerClassName,
     triggerToneClassName, triggerIcon, topAction, assistant,
 }) => {
-    const [isOpen, setIsOpen] = useState(false);
+    const { triggerRef, open: isOpen, anchor, toggle, close } = useAnchoredMenu();
     const [runs, setRuns] = useState<StoredSession[] | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [listError, setListError] = useState<string | null>(null);
@@ -250,6 +252,19 @@ export const SessionStorePanel: React.FC<{
     const notSignedIn = account.state === 'expired';
     const signedOut = notSignedIn && signedInBefore();
 
+    /** Opens, and asks for the stored sessions in the same press. Diagnostics stay behind their own
+     *  button: they are the rare question. */
+    const onTrigger = () => {
+        if (!isOpen && !notSignedIn && !loading) void refresh();
+        toggle();
+    };
+
+    /** On a desk the panel hangs off the word wherever the word is, inside the window — measured and
+     *  portalled, the app's one popover placement (anchoredMenu). `absolute` under the trigger ran off
+     *  the bottom when the session list was empty and the trigger stood mid-pane, and the pane clipped
+     *  the rest: the panel's own end could not be scrolled to. A hidden trigger measures 0 wide. */
+    const place = (panel: React.ReactElement) => (openUp ? panel : createPortal(panel, document.body));
+
     return (
         <div className="relative">
             {/* Named, not just drawn. As a bare cloud in the footer's row of graph controls this
@@ -257,32 +272,17 @@ export const SessionStorePanel: React.FC<{
                 group about charts, opening a dialog about servers. It sits with NEW SESSION now and
                 carries a word, which is the whole fix. */}
             <button
-                onClick={() => setIsOpen(v => !v)}
+                ref={triggerRef}
+                onClick={onTrigger}
                 title={t.title}
                 className={`${triggerClassName ?? 'inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest'} transition-colors ${triggerToneClassName ?? 'text-slate-500 hover:text-blue-400'}`}
             >
                 {triggerIcon ?? <CloudUpload className="w-3 h-3 shrink-0" />} {label}
             </button>
 
-            {/* The same two shapes FilterConfigPanel and FieldVisibilityPanel use, rather than a
-                third one of this panel's own.
-
-                On a phone it is a fixed bottom sheet, not a popover anchored to its trigger — and
-                that is the part that matters. An anchored panel capped at a fraction of the
-                viewport still hangs off the bottom whenever its anchor sits low: measured here at
-                851x393, a landscape phone, the SAVE row landed 3px below the fold, and capping the
-                height moved it to 10px below. Only detaching from the anchor fixes it.
-                svh, never vh: vh grows when the address bar retracts, so a panel sized to it loses
-                its own bottom the moment the bar comes back.
-
-                So the sheet is the BASE shape and the anchored popover is the wide-layout override,
-                not the other way round. The trigger moved to the session list's header, between
-                SESSIONS and NEW SESSION, and a `right-0` popover anchored there measured x=-76 at
-                375px: 320px of panel hung off the left edge, and `max-w` cannot fix that because it
-                caps the width without moving the box. That instance is `min-[900px]` only now, so
-                the base shape is a floor rather than something in use — kept because anchoring to a
-                trigger is safe only while the trigger is near an edge, and that is not a property
-                this component can know about wherever it is next put.
+            {/* Two shapes. In the menu sheet (phone) a fixed bottom sheet, svh and never vh: vh grows
+                when the address bar retracts, so a panel sized to it loses its own bottom the moment
+                the bar comes back. On a desk, `place` above.
 
                 `openUp` now means one thing only: this is rendered inside the menu sheet's
                 SESSION band. Two consequences, and both are about that parent rather than about
@@ -291,16 +291,16 @@ export const SessionStorePanel: React.FC<{
                 sheet carries `touch-none` to stop the browser claiming the opening drag as a
                 scroll — and touch-action is resolved up the DOM chain even for a fixed element, so
                 without this the panel's own list could not be scrolled by finger. */}
-            {isOpen && (
-                <div className={`fixed inset-x-3 bottom-[60px] max-h-[min(calc(100svh-72px),460px)] ${openUp
-                    ? 'z-[100] touch-auto'
-                    : 'z-50 min-[900px]:absolute min-[900px]:left-auto min-[900px]:right-0 '
-                    + 'min-[900px]:bottom-auto min-[900px]:top-10 min-[900px]:w-80 '
-                    + 'min-[900px]:max-w-[calc(100vw-2rem)] min-[900px]:max-h-[min(70dvh,460px)]'
+            {isOpen && (openUp || !!anchor?.width) && place(
+                <div
+                    style={openUp || !anchor ? undefined : anchoredStyle(anchor, 320, 460)}
+                    className={`fixed ${openUp
+                    ? 'inset-x-3 bottom-[60px] max-h-[min(calc(100svh-72px),460px)] z-[100] touch-auto'
+                    : 'z-50'
                     } flex flex-col overscroll-contain bg-slate-900 border border-slate-700 rounded-lg shadow-xl`}>
                     <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 shrink-0">
                         <span className="text-[10px] font-bold tracking-wider text-slate-400">{t.title}</span>
-                        <button onClick={() => setIsOpen(false)} className="p-1 text-slate-600 hover:text-slate-300">
+                        <button onClick={close} className="p-1 text-slate-600 hover:text-slate-300">
                             <X className="w-3 h-3" />
                         </button>
                     </div>
@@ -328,23 +328,10 @@ export const SessionStorePanel: React.FC<{
                                 )}
                             </div>
                         )}
-                        <p className="text-[9px] text-slate-600">{t.intro}</p>
-                        {/* Cross-origin: a new tab, never this one — a same-tab navigation drops the
-                            serial link and any run not yet saved (config/links.ts). */}
-                        <a
-                            href={privacyUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block text-[9px] text-slate-500 hover:text-slate-300 underline underline-offset-2 transition-colors"
-                        >
-                            {t.privacy}
-                        </a>
-                        {assistant && <div className="pt-3 border-t border-slate-800">{assistant}</div>}
-                        {listError && <p className="text-[9px] text-red-400 break-words">{listError}</p>}
-
-                        {/* The two lists below are the same shape on purpose: a heading, a LOAD
-                            beside it, and nothing fetched until it is pressed. They used to differ
-                            only because this one inherited the settings form's full-width row. */}
+                        {/* Before the explanation and the ASSISTANT section, and already loaded: what is in
+                            the store is what this panel is opened for. It used to be the last thing but
+                            one, behind a LOAD — and on a device with no sessions, where it is the only
+                            thing wanted, below the window (verify:sync-panel). The button asks again. */}
                         <div className="pt-2 border-t border-slate-800 space-y-2">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-[10px] text-slate-500 uppercase tracking-wider">{t.storeTitle}</span>
@@ -422,6 +409,20 @@ export const SessionStorePanel: React.FC<{
                                     </table>
                                 ))}
                         </div>
+
+                        <p className="text-[9px] text-slate-600">{t.intro}</p>
+                        {/* Cross-origin: a new tab, never this one — a same-tab navigation drops the
+                            serial link and any run not yet saved (config/links.ts). */}
+                        <a
+                            href={privacyUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block text-[9px] text-slate-500 hover:text-slate-300 underline underline-offset-2 transition-colors"
+                        >
+                            {t.privacy}
+                        </a>
+                        {assistant && <div className="pt-3 border-t border-slate-800">{assistant}</div>}
+                        {listError && <p className="text-[9px] text-red-400 break-words">{listError}</p>}
 
                         {/* Link diagnostics.
                             This is the half that was missing. Read and write results have been
@@ -513,7 +514,7 @@ export const SessionStorePanel: React.FC<{
                                 ))}
                         </div>
                     </div>
-                </div>
+                </div>,
             )}
         </div>
     );

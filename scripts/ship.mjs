@@ -27,14 +27,17 @@
  *
  * It will not run over a dirty worktree any more. ACW was built from the FILES and the release
  * from the COMMITTED tree, so uncommitted work used to reach one environment and not the other, and
- * that was reported rather than refused. ACW is handed to owners now and must be a commit
- * whose source is public, so uncommitted changes to tracked files stop the run before anything is
- * built (`.claude/` and CLAUDE.md, which never reach a build, do not count — git-dirty.mjs).
+ * that was reported rather than refused. ACW is open to everyone now, with no sign-in (operator,
+ * 2026-12-02), and must be a commit whose source is public, so uncommitted changes to tracked files
+ * stop the run before anything is built (`.claude/` and CLAUDE.md, which never reach a build, do
+ * not count — git-dirty.mjs).
  *
  * It will not push, and it will not publish ACW's source for you: if GitHub's `preview`
  * branch does not yet hold this commit it stops and prints `npm run publish:preview` and
  * `git push origin preview`. And it reads ACW back only with an owner session
- * (GATE_SESSION_FILE); without one ACW is reported NOT VERIFIED and the exit code is 2.
+ * (GATE_SESSION_FILE) — the page is open, but the check also asks the sync API, which answers only
+ * a signed-in owner (one who has put in MOROMI); without one ACW is reported NOT VERIFIED and the
+ * exit code is 2.
  *
  * Usage:
  *   npm run ship -- -m "2.2.0 — what this release is"
@@ -106,11 +109,14 @@ const capture = (cmd, cmdArgs, cwd = process.cwd()) =>
 const step = (n, of, what) => console.log(`\n${'='.repeat(78)}\n[${n}/${of}] ${what}\n${'='.repeat(78)}`);
 
 /**
- * ACW is behind the owner gate, so reading it back needs an owner session: a short-lived one
- * issued for this check (tsunagi-m3's `access-session.mjs`), handed over as a file — never on the
- * command line, never printed — named by GATE_SESSION_FILE and holding `{"token": "..."}`.
+ * ACW's gate is open (GATE_MODE `open`, wrangler.jsonc), so its page answers anyone; but the gate
+ * puts an owner on a request only for a signed-in session that holds `owner_preview` (those who have
+ * put in MOROMI), and the sync API (`/api/sessions`) answers 401 without one. Reading ACW back in
+ * full therefore needs an owner session: a short-lived one issued for this check (tsunagi-m3's
+ * `access-session.mjs`), handed over as a file — never on the command line, never printed — named
+ * by GATE_SESSION_FILE and holding `{"token": "..."}`.
  *
- * Without it ACW cannot be read back, and that is said as exactly that: "not verified" is a
+ * Without it ACW is not read back, and that is said as exactly that: "not verified" is a
  * different outcome from "wrong" (tsunagi-m-release §8), so it ends in exit 2 rather than 1, and
  * only after staging — which needs no session — has been checked in full.
  */
@@ -175,7 +181,7 @@ console.log(`develop HEAD  ${head}`);
 const dirty = dirtyPaths();
 if (dirty.length) {
     // It used to report and carry on: ACW built from the files, the release from the commit.
-    // ACW is handed to owners now and must be a published commit, so a dirty tree stops
+    // ACW is open to everyone now and must be a published commit, so a dirty tree stops
     // everything here rather than half-way through.
     console.error(`\n${dirty.length} tracked file(s) have uncommitted changes. Commit them first:`);
     for (const line of dirty) console.error(`  ${line}`);

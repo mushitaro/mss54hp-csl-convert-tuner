@@ -89,7 +89,9 @@ export const NOT_FOR_MAIN_SCRIPTS = [
  * ACW's backend is part of what is served and so is part of what is published.
  *
  *   archive/            D1 dumps: real VINs and DME images. Gitignored now, and in history.
- *   .claude/, CLAUDE.md  agent configuration and working notes, not the tool.
+ *   .claude/, CLAUDE.md, AGENTS.md
+ *                       agent configuration and working notes, not the tool. AGENTS.md holds what
+ *                       CLAUDE.md held (CLAUDE.md is now the one line @AGENTS.md), so it stays off too.
  *   the two docs        they say where the VINs are.
  *   calibration-decomp  Ghidra's decompiled C of the 0401 master/slave PROGRAM — text derived from
  *                       BMW firmware, which no public branch of these tools carries (tsunagi-m3's
@@ -114,6 +116,7 @@ export const NOT_FOR_PUBLIC = [
     'archive/*.sql',
     '.claude',
     'CLAUDE.md',
+    'AGENTS.md',
     'docs/release-environments.md',
     'docs/preview-deployment.md',
     'public/data/calibration-decomp.json',

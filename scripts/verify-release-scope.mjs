@@ -71,7 +71,7 @@ console.log('\n[the preview branch publishes what ACW serves, and nothing that p
 for (const p of ['functions/_middleware.ts', 'migrations/0006_owner.sql', 'wrangler.jsonc', 'scripts/check-public-tree.mjs']) {
     check(`${p} is published on preview`, existsSync(p) && !excluded(p, NOT_FOR_PUBLIC));
 }
-for (const p of ['archive/idle.sql', '.claude/settings.json', 'CLAUDE.md', 'docs/release-environments.md', 'docs/preview-deployment.md', 'scripts/fixtures/session-920-base.bin']) {
+for (const p of ['archive/idle.sql', '.claude/settings.json', 'CLAUDE.md', 'AGENTS.md', 'docs/release-environments.md', 'docs/preview-deployment.md', 'scripts/fixtures/session-920-base.bin']) {
     check(`${p} is left behind`, excluded(p, NOT_FOR_PUBLIC));
 }
 

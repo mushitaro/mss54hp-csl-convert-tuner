@@ -48,19 +48,20 @@ const PANEL_MIN_H = 160;
 const GAP = 8;
 const EDGE = 12;
 
-function anchoredStyle(rect: DOMRect): React.CSSProperties {
+/** `width` / `maxH` are for a panel that is not a menu: SESSION SYNC holds tables (SessionStorePanel). */
+export function anchoredStyle(rect: DOMRect, width = PANEL_W, maxH = PANEL_MAX_H): React.CSSProperties {
     const left = Math.min(
-        Math.max(rect.left + rect.width / 2 - PANEL_W / 2, EDGE),
-        Math.max(EDGE, window.innerWidth - PANEL_W - EDGE));
+        Math.max(rect.left + rect.width / 2 - width / 2, EDGE),
+        Math.max(EDGE, window.innerWidth - width - EDGE));
     const above = rect.top - GAP - EDGE;
     const below = window.innerHeight - rect.bottom - GAP - EDGE;
     const up = above >= below;
-    const maxHeight = Math.min(PANEL_MAX_H, Math.max(PANEL_MIN_H, up ? above : below));
+    const maxHeight = Math.min(maxH, Math.max(PANEL_MIN_H, up ? above : below));
     // `bottom` for the upward case rather than a computed `top`: the panel then grows away from the
     // word as its content does, instead of sliding over it.
     return up
-        ? { left, width: PANEL_W, maxHeight, bottom: window.innerHeight - rect.top + GAP }
-        : { left, width: PANEL_W, maxHeight, top: rect.bottom + GAP };
+        ? { left, width, maxHeight, bottom: window.innerHeight - rect.top + GAP }
+        : { left, width, maxHeight, top: rect.bottom + GAP };
 }
 
 /** The breakpoint the whole app splits on, subscribed rather than read once. */
