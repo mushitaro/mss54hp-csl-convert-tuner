@@ -5,6 +5,7 @@ import { VEMap } from '@/lib/types';
 import clsx from 'clsx'; // Install clsx if not already
 import { Info } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
+import { useEdgeFade } from '@/hooks/useEdgeFade';
 
 interface Props {
     mapData: VEMap;
@@ -284,9 +285,14 @@ export const MapEditor: React.FC<Props> = React.memo(function MapEditor({
     const firstShown = rowRange ? Math.max(0, Math.min(rowRange[0], lastRow)) : 0;
     const lastShown = rowRange ? Math.max(firstShown, Math.min(rowRange[1], lastRow)) : lastRow;
 
+    // The right edge fades while columns remain beyond it (useEdgeFade): at 1440 the pane holds 16 of
+    // 20 columns, and the 17th was cut mid-number with nothing saying the grid went on. The sticky
+    // load column stands at the left, so that edge never fades.
+    const edge = useEdgeFade(24, { left: false, keepScrollbar: true });
+
     return (
-        <div className={clsx('overflow-auto h-full', className)}
-            style={bottomInset ? { paddingBottom: bottomInset } : undefined}>
+        <div ref={edge.ref} className={clsx('overflow-auto h-full', className)}
+            style={bottomInset ? { ...edge.style, paddingBottom: bottomInset } : edge.style}>
             {/* `table-fixed` with a stated width, not `w-full` with automatic layout.
                 Automatic layout has to measure every cell before it can settle a column, and there
                 are 480 of them — so each time this pane came back from `display:none` the browser

@@ -305,6 +305,13 @@ export default function Home() {
   // the half this panel already declares elastic.
   const { outerRef: clusterOuterRef, innerRef: clusterInnerRef, scale: clusterScale, minH: clusterMinH } = useFitScale(0.8);
   const tabStrip = useEdgeFade();
+  // The active tab stands clear of the strip's fades, whatever chose it — a click, START TUNE arming
+  // LAMBDA FEEDBACK, the assistant. At 900–1279 the strip shows four or five tabs, and a tab chosen
+  // off-screen or under a fade otherwise stays there: lit, and unreadable (useEdgeFade).
+  const { reveal: revealTab, ref: tabStripRef } = tabStrip;
+  useEffect(() => {
+    revealTab(tabStripRef.current?.querySelector<HTMLElement>(`[data-tab="${activeTab}"]`) ?? null);
+  }, [activeTab, revealTab, tabStripRef]);
   const prevCompactRef = useRef(false);
   const compact = prevCompactRef.current ? clusterScale < 0.88 : clusterScale < 0.78;
   prevCompactRef.current = compact;
@@ -6064,16 +6071,23 @@ export default function Home() {
               so the strip was resolving to zero width and FLASH went with it. A ceiling, not a
               hidden: the wordmark is how you know which tool has the cable.
 
-              SMALLER AND TIGHTER BELOW 900px, so the whole name fits instead of "MSS54HP CSL
-              CONVE…". At 14px on 0.1em tracking the 29 characters want ~293px, against 327px of
-              content width on a 375px screen — before the dot, the gap and the version. 11px on
-              0.05em wants ~215px, which leaves room for all three. The desk keeps 14px: it has the
-              width, and the wordmark is the largest thing in that header for a reason.
+              SMALLER AND TIGHTER BELOW 900px: 11px on 0.05em, against 14px on 0.1em at the desk,
+              which has the width — the wordmark is the largest thing in that header for a reason.
+              The 11px name wants ~215px, and a phone does not always have it: at 390 with ACW, AI
+              and the version beside it there were ~185px, and the ellipsis took the end of the
+              name — "MSS54HP CSL CONVERT /// T…", the one word that says which tool this is.
 
-              The 60% ceiling goes with it. It existed to stop this taking the identity strip's
+              So the name gives way from the FRONT. Two parts in one line: what it is for
+              (MSS54HP CSL CONVERT) truncates, `/// TUNER` never shrinks. The family reads the same
+              way (BOOT, MONITORING, 2026-12-16): the role is what tells three tools on one cable
+              apart, so it is the part that must stay whole — "MSS54HP CSL CON… /// TUNER". The
+              text is unchanged; only which end the ellipsis eats.
+
+              The 60% ceiling went earlier. It existed to stop this taking the identity strip's
               width, and that strip is `hidden` below 900px — so on a phone it was capping the one
               thing the cap was protecting. */}
-          <h1 className="min-w-0 min-[900px]:max-w-none text-[11px] tracking-wider min-[900px]:text-sm min-[900px]:tracking-widest font-bold text-slate-200 uppercase whitespace-nowrap overflow-hidden text-ellipsis">
+          <h1 className="flex min-w-0 items-baseline whitespace-nowrap text-[11px] tracking-wider min-[900px]:text-sm min-[900px]:tracking-widest font-bold text-slate-200 uppercase">
+            <span className="min-w-0 truncate">MSS54HP CSL CONVERT</span>
             {/* The ///M mark, not punctuation. It is the one place red can live permanently without
                 costing it any alarm value: a wordmark states no machine state, so it does not
                 compete with the error LED two elements to the left.
@@ -6084,14 +6098,19 @@ export default function Home() {
                 the icon is the supplied logo and is read at 48dp against an unknown wallpaper, where
                 three thin coloured stripes lose their separation. This renders at 14px on a surface
                 whose colour we control. (This comment used to say icon.svg "has carried the tricolor
-                in the browser tab all along" — true until the logo landed, and no longer.) */}
-            MSS54HP CSL CONVERT{' '}
-            <span className="tracking-tight" aria-hidden="true">
-              <span className="text-blue-500">/</span>
-              <span className="text-indigo-400">/</span>
-              <span className="text-red-500">/</span>
-            </span>{' '}
-            TUNER
+                in the browser tab all along" — true until the logo landed, and no longer.)
+                `whitespace-pre` keeps the leading space: as a flex item this part starts its own
+                line box, where a plain space would collapse and glue the mark to CONVERT. The
+                text reads as before, "MSS54HP CSL CONVERT /// TUNER". */}
+            <span className="shrink-0 whitespace-pre">
+              {' '}
+              <span className="tracking-tight" aria-hidden="true">
+                <span className="text-blue-500">/</span>
+                <span className="text-indigo-400">/</span>
+                <span className="text-red-500">/</span>
+              </span>{' '}
+              TUNER
+            </span>
           </h1>
           {/* Which build this is, once you are already inside it. The manifest name only shows on
               the way in — on the home screen and in the task switcher — and with production and
@@ -6403,6 +6422,7 @@ export default function Home() {
               {TABS.map(tab => (
                 <button
                   key={tab.id}
+                  data-tab={tab.id}
                   onClick={() => goToTab(tab.id)}
                   disabled={!tab.enabled}
                   className={`relative h-full flex items-center shrink-0 whitespace-nowrap text-[10px] font-bold tracking-widest transition ${activeTab === tab.id
