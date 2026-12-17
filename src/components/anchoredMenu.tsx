@@ -49,7 +49,10 @@ const GAP = 8;
 const EDGE = 12;
 
 /** `width` / `maxH` are for a panel that is not a menu: SESSION SYNC holds tables (SessionStorePanel). */
-export function anchoredStyle(rect: DOMRect, width = PANEL_W, maxH = PANEL_MAX_H): React.CSSProperties {
+export function anchoredStyle(rect: DOMRect, wanted = PANEL_W, maxH = PANEL_MAX_H): React.CSSProperties {
+    // Never wider than the window between its two edges: a wide panel on the narrowest desk must
+    // give way rather than run off the right.
+    const width = Math.min(wanted, window.innerWidth - 2 * EDGE);
     const left = Math.min(
         Math.max(rect.left + rect.width / 2 - width / 2, EDGE),
         Math.max(EDGE, window.innerWidth - width - EDGE));

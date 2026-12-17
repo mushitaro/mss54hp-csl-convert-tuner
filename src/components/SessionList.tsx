@@ -313,17 +313,19 @@ export const OriginBadge: React.FC<{ session: TuningSession; parent?: TuningSess
 
     if (o.kind === 'upload') {
         return (
-            <span className="inline-flex items-center gap-1 text-[9px] font-mono text-slate-500" title={o.fileName}>
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full text-[9px] font-mono text-slate-500" title={o.fileName}>
                 <Upload className="w-2.5 h-2.5 shrink-0" />
-                <span className="truncate max-w-[180px]">{o.fileName}</span>
+                <span className="truncate min-w-0 max-w-[180px]">{o.fileName}</span>
             </span>
         );
     }
     if (o.kind === 'dme') {
         const vin = o.vin ? `VIN …${o.vin.slice(-4)}` : 'DME';
         return (
-            <span className="inline-flex items-center gap-1 text-[9px] font-mono text-emerald-400/70" title={`${o.vin ?? ''} ${o.aif ?? ''} ${o.softwareVersion ?? ''}`.trim()}>
-                <Cable className="w-2.5 h-2.5 shrink-0" /> {vin}
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full text-[9px] font-mono text-emerald-400/70" title={`${o.vin ?? ''} ${o.aif ?? ''} ${o.softwareVersion ?? ''}`.trim()}>
+                {/* One line, and an ellipsis when squeezed: in the 900-wide session bar "VIN …0001"
+                    broke at its space into a stack of three, then, held to one line, ran over TESTO CSV. */}
+                <Cable className="w-2.5 h-2.5 shrink-0" /> <span className="truncate min-w-0">{vin}</span>
             </span>
         );
     }
@@ -348,9 +350,9 @@ export const OriginBadge: React.FC<{ session: TuningSession; parent?: TuningSess
     // sessions minutes apart are indistinguishable by date. A NEXT child reads "from #3" alone —
     // it continues the session, not one of its files.
     return (
-        <span className="inline-flex items-center gap-1 text-[9px] font-mono text-indigo-400/70" title={parent ? parent.label : 'parent deleted'}>
+        <span className="inline-flex items-center gap-1 min-w-0 max-w-full text-[9px] font-mono text-indigo-400/70" title={parent ? parent.label : 'parent deleted'}>
             <GitBranch className="w-2.5 h-2.5 shrink-0" />
-            <span className="truncate max-w-[200px]">
+            <span className="truncate min-w-0 max-w-[200px]">
                 from {parent ? `#${parent.seq ?? '?'}` : '(deleted)'}{o.which === 'car' ? '' : ` · ${o.which.toUpperCase()}`}
             </span>
             {/* Only the exception speaks.

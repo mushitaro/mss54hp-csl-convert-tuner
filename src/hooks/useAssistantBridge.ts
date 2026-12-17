@@ -96,6 +96,12 @@ const readOn = (): boolean => {
     try { return localStorage.getItem(ASSISTANT_KEY) === 'on'; } catch { return false; }
 };
 
+/** The device's name as this page knows it: what storage holds, or what was typed when storage
+ *  refused it (undefined = ask storage). Read through the same store as the switch, so the name is
+ *  never copied into state from an effect. */
+let memoryDevice: string | null | undefined = undefined;
+const readDevice = (): string | null => (memoryDevice !== undefined ? memoryDevice : readDeviceName());
+
 export function useAssistantBridge(input: {
     allowed: boolean;
     facade: TabFacade;
@@ -107,8 +113,8 @@ export function useAssistantBridge(input: {
     const getSnapshot = useCallback(() => allowed && readOn(), [allowed]);
     const on = useSyncExternalStore(subscribe, getSnapshot, () => false);
     const [status, setStatus] = useState<BridgeStatus>({ state: 'off', detail: null, calls: 0 });
-    const [device, setDeviceState] = useState<string | null>(null);
-    useEffect(() => { if (allowed) setDeviceState(readDeviceName()); }, [allowed]);
+    const getDevice = useCallback(() => (allowed ? readDevice() : null), [allowed]);
+    const device = useSyncExternalStore(subscribe, getDevice, () => null);
     const clientRef = useRef<BridgeClient | null>(null);
     const facadeRef = useRef(facade);
     const helloRef = useRef(hello);
@@ -148,8 +154,13 @@ export function useAssistantBridge(input: {
     const setDevice = useCallback((name: string) => {
         if (!allowed) return;
         const clean = name.trim().slice(0, MAX_DEVICE_NAME);
-        try { if (clean) localStorage.setItem(DEVICE_KEY, clean); else localStorage.removeItem(DEVICE_KEY); } catch { /* storage refused: the session still uses it */ }
-        setDeviceState(clean || null);
+        try {
+            if (clean) localStorage.setItem(DEVICE_KEY, clean); else localStorage.removeItem(DEVICE_KEY);
+            memoryDevice = undefined;
+        } catch {
+            memoryDevice = clean || null; // storage refused: the session still uses it
+        }
+        for (const cb of listeners) cb();
     }, [allowed]);
     return { on, setOn, takeover, device, setDevice, status: on ? status : { state: 'off' as const, detail: null, calls: 0 } };
 }

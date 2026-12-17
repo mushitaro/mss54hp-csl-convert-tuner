@@ -6513,9 +6513,17 @@ export default function Home() {
           {/* Session bar. A tune only means something relative to what it started from, so which
               session is open and where its BASE came from stay on screen the whole time you are
               looking at maps — otherwise you'd have to go back to STARTUP to find out. */}
+          {/* 900–1279 (2026-12-18): this row is 555px there and its three actions take half of it.
+              Measured at 900, the name shrank to "S…", the BASE badge broke into a stack of three
+              lines and the log's name to nothing. In that band the two captions, the dot between
+              them and the point count step aside (the badge's icon and the .csv say what they are;
+              VALID / TOTAL in the tab bar is the same count). What is left to give way is text with
+              its whole value in the title — the name, the badge, the log's name, each down to an
+              ellipsis and never over its neighbour. What can be pressed does not shrink and keeps
+              its word: the guide names DOWNLOAD TUNED, so the button says it at every width. */}
           {currentSession && activeTab !== 'startup' && (
-            <div className="h-[26px] flex-none hidden min-[900px]:flex items-center gap-3 px-4 border-b border-slate-900 bg-slate-950/60 text-[10px] min-w-0">
-              <span className="font-bold tracking-widest uppercase text-slate-300 truncate max-w-[220px]" title={currentSession.label}>
+            <div className="h-[26px] flex-none hidden min-[900px]:flex items-center gap-2 min-[1280px]:gap-3 px-4 border-b border-slate-900 bg-slate-950/60 text-[10px] min-w-0">
+              <span className="font-bold tracking-widest uppercase text-slate-300 truncate min-w-[3rem] max-w-[120px] min-[1280px]:max-w-[220px]" title={currentSession.label}>
                 {currentSession.label}
               </span>
               <span className={`shrink-0 font-bold tracking-widest uppercase px-1.5 py-0.5 rounded text-[8px] ${isArchived
@@ -6523,8 +6531,8 @@ export default function Home() {
                 : 'bg-blue-500/15 text-blue-400'}`}>
                 {isArchived ? 'Archived · read-only' : 'Draft'}
               </span>
-              <span className="shrink-0 text-slate-600 font-bold tracking-widest uppercase text-[8px]">Base</span>
-              <div className="min-w-0 flex items-center">
+              <span className="shrink-0 hidden min-[1280px]:inline text-slate-600 font-bold tracking-widest uppercase text-[8px]">Base</span>
+              <div className="min-w-[2.5rem] flex items-center overflow-hidden">
                 <OriginBadge
                   session={currentSession}
                   parent={currentSession.parentSessionId
@@ -6535,12 +6543,12 @@ export default function Home() {
 
               {/* The session's other input and its outputs. Here rather than floating above the list,
                   because every one of them acts on this session and nothing else. */}
-              <span className="shrink-0 text-slate-700">·</span>
-              <span className="shrink-0 text-slate-600 font-bold tracking-widest uppercase text-[8px]">Log</span>
+              <span className="shrink-0 hidden min-[1280px]:inline text-slate-700">·</span>
+              <span className="shrink-0 hidden min-[1280px]:inline text-slate-600 font-bold tracking-widest uppercase text-[8px]">Log</span>
               {logFile ? (
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <span className="text-[9px] font-mono text-slate-400 truncate max-w-[200px]" title={logFile.name}>{logFile.name}</span>
-                  {processedLog && <span className="text-[9px] font-mono text-slate-600 shrink-0">{processedLog.validCount}pts</span>}
+                <span className="inline-flex items-center gap-1.5 min-w-0 shrink-[3]">
+                  <span className="text-[9px] font-mono text-slate-400 truncate min-w-0 max-w-[200px]" title={logFile.name}>{logFile.name}</span>
+                  {processedLog && <span className="hidden min-[1280px]:inline text-[9px] font-mono text-slate-600 shrink-0">{processedLog.validCount}pts</span>}
                   {!isArchived && (
                     <button onClick={handleClearLog} className="p-0.5 text-slate-600 hover:text-red-400 transition-colors shrink-0" title="Remove this log">
                       <Trash2 className="w-2.5 h-2.5" />
@@ -6556,7 +6564,7 @@ export default function Home() {
                 </span>
               )}
 
-              <div className="ml-auto flex items-center gap-4 shrink-0">
+              <div className="ml-auto flex items-center gap-2 min-[1280px]:gap-4 shrink-0">
                 {/* Two exports of the same builder, split on whether the build CARRIES a tune
                     (`writeClaimsTune`, the question the filename prefix asks), so the label and the
                     file agree. It was split on whether a tune EXISTS, which was the same thing while

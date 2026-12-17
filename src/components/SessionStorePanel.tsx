@@ -75,6 +75,12 @@ const TEXT = {
 
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(0)} KB`;
 
+/** The desk panel's width: 280 x 1.618, the ///M popover's own height token turned on its side.
+ *  The store's table has seven columns; at the 320 this used to be, 取り込む broke into a column of
+ *  single characters even on a 1500-wide desk (operator, 2026-12-17). verify:sync-panel holds every
+ *  row action to one line. */
+const SYNC_PANEL_W = 453;
+
 /** The two list buttons, which are the same control twice: a heading with a LOAD beside it. */
 const LOAD_BUTTON = 'shrink-0 min-h-8 px-2 text-[10px] font-bold tracking-wider bg-slate-800 '
     + 'hover:bg-slate-700 text-slate-300 rounded disabled:opacity-40 disabled:cursor-not-allowed';
@@ -293,7 +299,7 @@ export const SessionStorePanel: React.FC<{
                 without this the panel's own list could not be scrolled by finger. */}
             {isOpen && (openUp || !!anchor?.width) && place(
                 <div
-                    style={openUp || !anchor ? undefined : anchoredStyle(anchor, 320, 460)}
+                    style={openUp || !anchor ? undefined : anchoredStyle(anchor, SYNC_PANEL_W, 460)}
                     className={`fixed ${openUp
                     ? 'inset-x-3 bottom-[60px] max-h-[min(calc(100svh-72px),460px)] z-[100] touch-auto'
                     : 'z-50'
@@ -379,10 +385,10 @@ export const SessionStorePanel: React.FC<{
                                                         {' '}
                                                         <span className={r.has_tune ? 'text-emerald-300' : 'text-slate-700'}>T</span>
                                                     </td>
-                                                    <td className="py-1 text-right text-slate-500">
+                                                    <td className="py-1 text-right text-slate-500 whitespace-nowrap">
                                                         {kb((r.session_bytes ?? 0) + (r.log_bytes ?? 0) + (r.binaries_bytes ?? 0))}
                                                     </td>
-                                                    <td className="py-1 pl-2 text-right">
+                                                    <td className="py-1 pl-2 text-right whitespace-nowrap">
                                                         {/* The payoff. Without this the store is a
                                                             write-only hole and a CSV download would have
                                                             been simpler. */}
@@ -394,7 +400,7 @@ export const SessionStorePanel: React.FC<{
                                                             {busy === r.id ? '…' : t.restore}
                                                         </button>
                                                     </td>
-                                                    <td className="py-1 pl-2 text-right">
+                                                    <td className="py-1 pl-2 text-right whitespace-nowrap">
                                                         <button
                                                             onClick={() => void removeRun(r)}
                                                             disabled={busy !== null}

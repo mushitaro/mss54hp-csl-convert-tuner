@@ -73,7 +73,7 @@ try {
 
     // The operator's window (about 855 wide in CSS pixels is narrow; theirs was a desk), a short
     // laptop, and the smallest wide layout.
-    for (const [w, h] of [[1440, 900], [1280, 640], [900, 600]]) {
+    for (const [w, h] of [[1500, 900], [1440, 900], [1280, 640], [900, 600]]) {
         console.log(`\n${w} × ${h}, no session on this device`);
         await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
         await send('Page.navigate', { url: origin + '/' });
@@ -96,6 +96,16 @@ try {
         check('the whole panel is inside the window', box.top >= 0 && box.left >= 0 && box.bottom <= h && box.right <= w, JSON.stringify(box));
         const first = await js(`(() => { ${helpers} return hit(row()); })()`);
         check('a stored session can be brought in without scrolling or asking for the list', first === 'ok', first);
+        // 2026-12-17: at 320 wide, 取り込む stood as a column of single characters even on a
+        // 1500-wide desk. Each row's actions read on one line: a text box no taller than one line.
+        const wrapped = await js(`(() => { ${helpers}
+            const acts = [...body.querySelectorAll('tbody button')];
+            if (!acts.length) return 'no row actions';
+            const bad = acts.filter(b => { const lh = parseFloat(getComputedStyle(b).lineHeight) || parseFloat(getComputedStyle(b).fontSize) * 1.5;
+                const rg = document.createRange(); rg.selectNodeContents(b); const lines = new Set([...rg.getClientRects()].map(r => Math.round(r.top)));
+                return lines.size > 1 || b.getBoundingClientRect().height > lh * 1.5; });
+            return bad.length ? bad.map(b => JSON.stringify(b.textContent) + ' ' + Math.round(b.getBoundingClientRect().height) + 'px').join(', ') : 'ok'; })()`);
+        check('every row action (取り込む, 削除) reads on one line', wrapped === 'ok', wrapped);
         const end = await js(`(async () => { ${helpers} body.scrollTop = body.scrollHeight; await new Promise(r => setTimeout(r, 100)); return hit(body.lastElementChild.querySelector('button') ?? body.lastElementChild); })()`);
         check('scrolled to its end, the last section is on screen', end === 'ok', end);
         if (SHOTS) {

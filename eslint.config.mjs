@@ -22,6 +22,13 @@ const eslintConfig = defineConfig([
     // `pages dev`, and linting generated code that nobody can fix only makes the real count
     // harder to read — which is the number this project actually watches.
     ".wrangler/**",
+    // Other checkouts of this repository (agent worktrees, git-excluded). Each has its own
+    // .next build, and linting a sibling's generated chunks from here reported 6,000 lines of
+    // errors nobody in this tree can fix — the one real finding was lost in them.
+    ".claude/**",
+    // Local, git-ignored analysis scratch (old audits, captured fixtures). Not part of the
+    // repository, so not part of its lint count either.
+    "archive/**",
   ]),
 ]);
 
