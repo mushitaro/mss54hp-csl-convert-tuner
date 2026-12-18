@@ -317,24 +317,23 @@ disclaimer shown on first use, and it is published in
 the same way the dialogs do. Section 9 covers this tool specifically: what it stores on your device,
 what it reads from the DME (including the VIN), and the single request it makes to the network.
 
-### The WORKS build
+### The ACW build
 
-There is also a **WORKS** build of the next version, with the experimental tabs open, at
-`mss54hp-csl-convert-tuner-preview.pages.dev`. It is for MILE buyers and for owners whose cars
-TSUNAGI has worked on, and it is reached from the WORKS row of the M menu on
-[m3.tsunagi.app](https://m3.tsunagi.app/): it sits behind a sign-in on m3, and opens only for an
-account that holds WORKS access.
+There is also an **ACW** build (AGENTS Co-WORKS) of the next version, with the experimental tabs
+open, at <https://mss54hp-csl-convert-tuner-preview.pages.dev/>. Anyone can use it, without signing
+in, and it is also reached from the AGENTS Co-WORKS row of the M menu on
+[m3.tsunagi.app](https://m3.tsunagi.app/).
 
-Unlike the public app, the WORKS build can save sessions to your account (SYNC) and sends a
-diagnostic record after each DME read, write and datalog, so a failure in a car can be looked into
-afterwards. What those contain, and how to delete them, is in the WORKS section of the privacy
-policy ([English](https://m3.tsunagi.app/en/privacy-policy#preview),
-[Japanese](https://m3.tsunagi.app/privacy-policy#preview)); the WORKS build links there instead of
-to section 9. The first time you open the WORKS build, its first-run dialog says what it sends and
-why, and it sends nothing until you have confirmed that dialog. Its source, including the sign-in
-gate and the SYNC API, is published on this
-repository's [`preview`](https://github.com/mushitaro/mss54hp-csl-convert-tuner/tree/preview)
-branch before each deploy.
+The features that work with your own AI — the Matrix connector, saving sessions to your account
+(SYNC), and the diagnostic record sent after each DME read, write and datalog so a failure in a car
+can be looked into afterwards — are for people who have bought MOROMI on
+[MESH](https://m3.tsunagi.app/en/mesh) and signed in. Signed out, the ACW build sends nothing. What
+it sends when you are signed in, and how to delete it, is in the ACW section of the privacy policy
+([English](https://m3.tsunagi.app/en/privacy-policy#preview),
+[Japanese](https://m3.tsunagi.app/privacy-policy#preview)); the ACW build links there instead of to
+section 9. Its source, including the gate and the SYNC API, is published on this repository's
+[`preview`](https://github.com/mushitaro/mss54hp-csl-convert-tuner/tree/preview) branch before each
+deploy.
 
 ## ⚠️ Safety — please read before flashing
 
@@ -523,7 +522,7 @@ so the whole flow (read → live tune → write, plus the flash-counter reset) c
 without a cable. The simulated DME keeps state, so a reset stays reset across re-reads the way a real
 one would.
 
-### The WORKS build's gate and SYNC, locally
+### The ACW build's gate and SYNC, locally
 
 On the `preview` branch (which carries `functions/`, `migrations/` and `wrangler.jsonc`), the gate
 and the SYNC API run under the Pages emulator, with no Cloudflare account and no m3:
@@ -549,5 +548,5 @@ latter before every commit.
 
 ---
 
-*Integrated by tsunagi — this tool is part of the TSUNAGI community. The research continues, and
-the people who carry it are listed, at [MESH](https://m3.tsunagi.app/en/mesh).*
+*Integrated by tsunagi — this tool is part of the TSUNAGI community. The research continues at
+[MESH](https://m3.tsunagi.app/en/mesh).*
