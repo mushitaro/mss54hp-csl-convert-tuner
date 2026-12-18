@@ -1,0 +1,269 @@
+/**
+ * verify:vanos-change — step 2 of the VANOS work (Motion design §3.6, review answers 09 and 10).
+ *
+ * On the community partial in public/mock:
+ *   - the plan names exactly the cells it changes, refuses what the maps cannot hold;
+ *   - one build carries the two VANOS maps (CALIBRATION edits) and kf_rf_soll (the ALPHA-N seed);
+ *   - the check before the write passes on that build and names the cell on every kind of miss:
+ *     a byte that is not the planned one, a change outside the plan, a BASE that moved, an edit the
+ *     CALIBRATION apply skipped, a cell the measured derivation owns;
+ *   - nothing outside the three tables and the checksum slots changes;
+ *   - "before the test" restores the three tables byte for byte through the same build and check.
+ */
+import { readFileSync } from 'node:fs';
+import { buildImage, buildImageReport, sameBytes } from '../src/lib/binary-engine/buildImage.ts';
+import { readLogicPatches } from '../src/lib/binary-engine/patcher.ts';
+import {
+    CHANGE_TABLES, VANOS_PARAM_IDS, planChange, checkBuild, restorePlan, readRfGrid, tablesFingerprint,
+    readRfAxes, nearestVanosCell, reachedRfCells, snapshotTables, withTables, rowsToInput,
+} from '../src/lib/vanos/change.ts';
+import { stepRatios } from '../src/lib/vanos/stepResult.ts';
+import { readVanosMap } from '../src/lib/vanos/vanosMaps.ts';
+
+let failed = 0;
+const check = (name, ok, extra = '') => {
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? ` — ${extra}` : ''}`);
+    if (!ok) failed++;
+};
+
+const raw = readFileSync(new URL('../public/mock/csl-0401-community-patch-v1.partial.bin', import.meta.url));
+const MOCK = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+const u8 = (b) => new Uint8Array(b);
+const s8 = (v) => (v > 127 ? v - 256 : v);
+const u16 = (b, a) => (b[a] << 8) | b[a + 1];
+
+const seeded = (image) => {
+    const p = readLogicPatches(image);
+    return {
+        applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable,
+        applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold,
+        writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
+    };
+};
+const buildWith = (base, plan, { source = base, conflictSpans = [], toggles = seeded(base), newMap = null } = {}) =>
+    buildImageReport({
+        source, base, newMap, toggles,
+        extras: { calibrationEdits: { edits: plan.edits, conflictSpans }, vanosRfSeed: plan.rfSeed },
+    });
+
+/** Bytes that differ, outside the checksum slots. */
+const diff = (a, b) => {
+    const x = u8(a), y = u8(b), out = [];
+    for (let i = 0; i < x.length; i++) {
+        if ((i >= 0x3FFC && i <= 0x3FFF) || (i >= 0xBFFC && i <= 0xBFFF)) continue;
+        if (x[i] !== y[i]) out.push(i);
+    }
+    return out;
+};
+const inTables = (a) => Object.values(CHANGE_TABLES).some(g =>
+    (a >= g.x && a < g.x + g.axisBytes) || (a >= g.data && a < g.data + g.rows * g.cols * g.cell));
+
+console.log('\n[the catalog and the layout name the same tables]');
+{
+    const graph = JSON.parse(readFileSync(new URL('../public/data/calibration-graph.json', import.meta.url), 'utf8'));
+    const nodes = Array.isArray(graph.nodes) ? graph.nodes : Object.values(graph.nodes);
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const i = byId.get(VANOS_PARAM_IDS.intake), e = byId.get(VANOS_PARAM_IDS.exhaust);
+    check('intake id is KF_EVAN1_SOLL at the layout x axis', i?.name.startsWith('KF_EVAN1_SOLL') && i.addr === CHANGE_TABLES.KF_EVAN1_SOLL.x);
+    check('exhaust id is KF_AVAN1_SOLL at the layout x axis', e?.name.startsWith('KF_AVAN1_SOLL') && e.addr === CHANGE_TABLES.KF_AVAN1_SOLL.x);
+    const ex = (n) => n?.axes?.x?.n === 16 && n?.axes?.y?.n === 16;
+    check('both are 16x16 in the catalog', ex(i) && ex(e), JSON.stringify(i?.axes?.x?.n));
+}
+
+const base = u8(MOCK);
+const imap = readVanosMap(base, 'intake');
+const emap = readVanosMap(base, 'exhaust');
+check('the mock holds both VANOS maps', !!imap && !!emap);
+
+// A cell in the part-load rows, one off its stock value in each map.
+const R = 3, C = 6;
+const iWas = imap.values[R][C], eWas = emap.values[R][C];
+const iNew = iWas === 30 ? 31 : 30, eNew = eWas === 15 ? 16 : 15;
+const rfGrid = readRfGrid(base);
+const RF = [{ row: 5, col: 12 }, { row: 5, col: 13 }];
+
+console.log('\n[the plan]');
+const plan = planChange(base, {
+    vanos: [
+        { cam: 'intake', row: R, col: C, degKw: iNew, why: 'step 1, step 2' },
+        { cam: 'exhaust', row: R, col: C, degKw: eNew, why: 'step 1, step 2' },
+        { cam: 'intake', row: R, col: C + 1, degKw: imap.values[R][C + 1], why: 'unchanged' },
+    ],
+    rf: RF.map(c => ({ ...c, ratio: 1.05, why: 'step 1 ratio' })),
+});
+check('nothing refused', plan.refused.length === 0, JSON.stringify(plan.refused));
+check('four cells: two cams and two kf_rf_soll (an unchanged angle is not a cell)', plan.cells.length === 4);
+check('one edit per VANOS map', plan.edits.length === 2 && plan.edits.every(e => e.count === 256 && e.bits === 8 && e.signed));
+check('edits carry the catalog ids', plan.edits.map(e => e.paramId).sort().join() === [VANOS_PARAM_IDS.intake, VANOS_PARAM_IDS.exhaust].sort().join());
+const rfCell = plan.cells.find(c => c.table === 'kf_rf_soll' && c.row === 5 && c.col === 12);
+check('kf_rf_soll cell = BASE x ratio, rounded to the stored step', rfCell && rfCell.after === Math.round(rfGrid[5][12] * 1.05 * 1000), `${rfCell?.before}->${rfCell?.after}`);
+check('a VANOS cell knows its address and both bytes', plan.cells.some(c => c.table === 'KF_EVAN1_SOLL' && c.address === CHANGE_TABLES.KF_EVAN1_SOLL.data + R * 16 + C && c.before === iWas && c.after === iNew));
+
+console.log('\n[what the plan refuses]');
+{
+    const bad = planChange(base, {
+        vanos: [
+            { cam: 'intake', row: 0, col: 0, degKw: 61, why: '' },
+            { cam: 'exhaust', row: 0, col: 0, degKw: -1, why: '' },
+            { cam: 'intake', row: 16, col: 0, degKw: 20, why: '' },
+            { cam: 'intake', row: 1, col: 1, degKw: 20, why: '' },
+            { cam: 'intake', row: 1, col: 1, degKw: 21, why: '' },
+        ],
+        rf: [{ row: 0, col: 0, ratio: 2, why: '' }, { row: 0, col: 1, ratio: NaN, why: '' }],
+    });
+    check('intake 61, exhaust -1, row 16, a cell named twice, ratio 2 and NaN: six refusals', bad.refused.length === 6, bad.refused.map(r => r.why).join(' | '));
+}
+
+console.log('\n[one build, checked before the device]');
+const { buffer: built, report } = buildWith(MOCK, plan);
+const B = u8(built);
+check('the CALIBRATION apply applied both maps and skipped nothing', report.calibration?.applied.length === 2 && report.calibration.skipped.length === 0);
+check('the intake cell holds the new angle', s8(B[CHANGE_TABLES.KF_EVAN1_SOLL.data + R * 16 + C]) === iNew);
+check('the exhaust cell holds the new angle', s8(B[CHANGE_TABLES.KF_AVAN1_SOLL.data + R * 16 + C]) === eNew);
+check('kf_rf_soll cell holds the planned value', u16(B, rfCell.address) === rfCell.after);
+const good = checkBuild(plan, base, B, report);
+check('the check passes', good.ok, JSON.stringify(good.problems.slice(0, 3)));
+const changed = diff(MOCK, built);
+check('every changed byte is inside the three tables', changed.every(inTables), changed.filter(a => !inTables(a)).map(a => a.toString(16)).join());
+check('...and is a planned cell', changed.every(a => plan.cells.some(c => a === c.address || (c.table === 'kf_rf_soll' && a === c.address + 1))));
+check('buildImage gives the same bytes as buildImageReport', sameBytes(buildImage({ source: MOCK, base: MOCK, newMap: null, toggles: seeded(MOCK), extras: { calibrationEdits: { edits: plan.edits, conflictSpans: [] }, vanosRfSeed: plan.rfSeed } }), built));
+
+console.log('\n[the check names every kind of miss]');
+{
+    const off = B.slice();
+    off[CHANGE_TABLES.KF_EVAN1_SOLL.data + R * 16 + C] = (iNew + 1) & 0xff;
+    const r = checkBuild(plan, base, off, report);
+    check('a planned cell with another byte: notPlanned, naming the cell', !r.ok && r.problems.some(p => p.kind === 'notPlanned' && p.cell.table === 'KF_EVAN1_SOLL' && p.cell.row === R && p.cell.col === C));
+}
+{
+    const off = B.slice();
+    off[CHANGE_TABLES.KF_AVAN1_SOLL.data + 200] ^= 1;
+    const r = checkBuild(plan, base, off, report);
+    check('a byte outside the plan in a VANOS map: unplannedChange', !r.ok && r.problems.some(p => p.kind === 'unplannedChange' && p.table === 'KF_AVAN1_SOLL'));
+}
+{
+    const off = B.slice();
+    off[CHANGE_TABLES.kf_rf_soll.x + 3] ^= 1;
+    const r = checkBuild(plan, base, off, report);
+    check('a breakpoint that moved: unplannedChange', !r.ok && r.problems.some(p => p.kind === 'unplannedChange' && p.table === 'kf_rf_soll'));
+}
+{
+    const moved = base.slice();
+    moved[CHANGE_TABLES.KF_EVAN1_SOLL.data] ^= 1;
+    check('the fingerprint sees one byte', tablesFingerprint(moved) !== plan.baseTables);
+    const r = checkBuild(plan, moved, B, report);
+    check('a BASE that moved since the plan: baseMoved', !r.ok && r.problems.some(p => p.kind === 'baseMoved'));
+}
+{
+    const span = [{ address: CHANGE_TABLES.KF_EVAN1_SOLL.data, length: 256, owner: 'TEST OWNER' }];
+    const { buffer, report: rep } = buildWith(MOCK, plan, { conflictSpans: span });
+    const r = checkBuild(plan, base, u8(buffer), rep);
+    check('an edit the apply skipped: skipped, and the intake cell is notPlanned',
+        !r.ok && r.problems.some(p => p.kind === 'skipped' && p.reason.includes('TEST OWNER'))
+        && r.problems.some(p => p.kind === 'notPlanned' && p.cell.table === 'KF_EVAN1_SOLL'));
+}
+{
+    // The measured derivation armed and owning one of the seed's cells: the seed keeps out, the
+    // check stops the write on that cell. Every other cell of the derivation is BASE.
+    const data = rfGrid.map(row => [...row]);
+    data[5][12] = rfGrid[5][12] + 0.05;
+    const toggles = { ...seeded(MOCK), writeVe: true };
+    const { buffer, report: rep } = buildWith(MOCK, plan, { toggles, newMap: { data } });
+    const r = checkBuild(plan, base, u8(buffer), rep);
+    check('a cell the measurement owns is not overwritten, and the check names it',
+        u16(u8(buffer), rfCell.address) === Math.round(data[5][12] * 1000)
+        && r.problems.some(p => p.kind === 'notPlanned' && p.cell.row === 5 && p.cell.col === 12)
+        && !r.problems.some(p => p.kind === 'notPlanned' && p.cell.col === 13));
+}
+
+console.log('\n[back to "before the test"]');
+{
+    const back = restorePlan(B, base, 'before the test');
+    check('nothing refused (same breakpoints)', back.refused.length === 0, JSON.stringify(back.refused));
+    check('the restore names the same four cells', back.cells.length === 4);
+    const { buffer, report: rep } = buildWith(built, back, { source: built, toggles: seeded(built) });
+    const r = checkBuild(back, B, u8(buffer), rep);
+    check('the restore build passes the same check', r.ok, JSON.stringify(r.problems.slice(0, 3)));
+    check('the three tables are BASE again, byte for byte', tablesFingerprint(u8(buffer)) === tablesFingerprint(base));
+    check('...and the whole image equals the mock outside the checksum slots', diff(buffer, MOCK).length === 0);
+}
+{
+    const otherAxes = base.slice();
+    otherAxes[CHANGE_TABLES.KF_EVAN1_SOLL.x + 1] ^= 1;
+    const back = restorePlan(B, otherAxes, 'before the test');
+    check('a target with other breakpoints is refused, not half-restored', back.refused.some(r => r.what.includes('KF_EVAN1_SOLL')));
+}
+
+console.log('\n[a seed with nothing to change writes nothing]');
+{
+    const none = planChange(base, { vanos: [], rf: [] });
+    check('empty plan: no edits, no seed', none.edits.length === 0 && none.rfSeed === null);
+    const { buffer } = buildWith(MOCK, none);
+    check('...and the build is the mock unchanged', sameBytes(buffer, MOCK));
+}
+
+
+console.log('\n[step 1 result: the λ integrator ratio at a held step]');
+{
+    const S = [];
+    // 3 s on the map at 3100 rpm, RO 20, integrator 1.00; then the step, arrived at t=4000,
+    // integrator settling to 1.05 (the cams gave 5 % more air than the table says).
+    for (let t = 0; t < 3000; t += 250) S.push({ atMs: t, rpm: 3100 + (t % 500 ? 20 : -20), ro: 20, stft: 1.0, free: true });
+    for (let t = 3000; t < 9000; t += 250) S.push({ atMs: t, rpm: 3100, ro: 20.5, stft: t < 5000 ? 1.02 : 1.05, free: false });
+    const [r] = stepRatios(S, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4000, leftAtMs: 9000 }], 9000);
+    check('a ratio from samples after settling only', r.ratio !== null && Math.abs(r.ratio - 1.05) < 1e-9, String(r.ratio));
+    check('...at the step\'s own rpm and RO', Math.round(r.rpm) === 3100 && Math.abs(r.ro - 20.5) < 1e-9);
+    const [none] = stepRatios(S.filter(s => !s.free), [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4000, leftAtMs: 9000 }], 9000);
+    check('no map-side samples at that point: no ratio, and it says why', none.ratio === null && /マップの角度/.test(none.missing));
+    const wander = S.map(s => (s.free ? s : { ...s, rpm: 2600 + (s.atMs % 1000) }));
+    const [w] = stepRatios(wander, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4000, leftAtMs: 9000 }], 9000);
+    check('rpm wandered while held: no ratio', w.ratio === null && /回転数が動いた/.test(w.missing));
+    const [short] = stepRatios(S, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 8500, leftAtMs: 9000 }], 9000);
+    check('too short a hold: no ratio', short.ratio === null && short.heldN < 5);
+}
+
+console.log('\n[which cells: nearest VANOS cell, and the kf_rf_soll cells it reaches]');
+{
+    const near = nearestVanosCell(base, 'intake', 3150, 19);
+    check('3150 rpm, RO 19 % → intake cell at 3100 × 20 %', near.rpm === 3100 && Math.abs(near.ro - 20) < 0.01, `${near.rpm} × ${near.ro}`);
+    const reach = reachedRfCells(base, 'intake', near.row, near.col);
+    const ax = readRfAxes(base);
+    const rpms = [...new Set(reach.map(c => ax.rpm[c.col]))].sort((a, b) => a - b);
+    const ros = [...new Set(reach.map(c => +ax.ro[c.row].toFixed(2)))].sort((a, b) => a - b);
+    // Intake rpm neighbours of 3100 are 2900 and 4000; RO neighbours of 20 are 15 and 25.
+    check('reach is strictly between the neighbouring rpm breakpoints (2900, 4000)', rpms.join() === '3100,3900', rpms.join());
+    check('...and strictly between the neighbouring RO breakpoints (15, 25)', ros.join() === '20', ros.join());
+    const edge = reachedRfCells(base, 'intake', 15, 15);
+    check('the last breakpoint reaches to the end of the table (clamped lookup)', edge.some(c => ax.rpm[c.col] === 7900) && edge.some(c => ax.ro[c.row] > 99));
+}
+
+console.log('\n[rows to a plan: the ratio reaches every cell, and disagreements refuse]');
+{
+    const rows = [
+        { id: 'a', cam: 'intake', row: 10, col: 9, degKw: 30, ratio: 1.04, why: 'step 1' },
+        { id: 'b', cam: 'exhaust', row: 10, col: 7, degKw: 15, ratio: 1.04, why: 'step 1' },
+    ];
+    const { input, refused } = rowsToInput(base, rows);
+    check('same ratio from both cams over shared cells: no refusal', refused.length === 0);
+    const reachA = reachedRfCells(base, 'intake', 10, 9).length;
+    check('the rf cells are the union of both reaches', input.rf.length >= reachA);
+    const p = planChange(base, input);
+    check('...and plan without refusals', p.refused.length === 0 && p.rfSeed !== null, JSON.stringify(p.refused[0]));
+    const bad = rowsToInput(base, [rows[0], { ...rows[1], ratio: 0.97 }]);
+    check('two cells giving one rf cell different ratios: refused, naming it', bad.refused.some(r => r.what.startsWith('kf_rf_soll[')));
+    const noRatio = rowsToInput(base, [{ ...rows[0], ratio: null }]);
+    check('a row without a ratio: refused', noRatio.refused.length === 1 && noRatio.input.rf.length === 0);
+}
+
+console.log('\n[restore targets kept small: snapshot and back]');
+{
+    const snap = snapshotTables(base, '2026-12-18T00:00:00Z');
+    check('three tables in under 2 KB (under 4 KB as hex)', snap.hex.length < 4096, String(snap.hex.length));
+    const back = withTables(B, snap);
+    check('the built image with the snapshot laid back is the mock\'s tables', back && tablesFingerprint(back) === tablesFingerprint(base));
+    check('a damaged snapshot is refused, not half-applied', withTables(B, { ...snap, hex: snap.hex.slice(0, -2) + 'zz' }) === null
+        && withTables(B, { ...snap, fingerprint: 'deadbeef' }) === null);
+}
+
+console.log(failed ? `\n${failed} FAILED` : '\nALL PASS');
+process.exit(failed ? 1 : 0);

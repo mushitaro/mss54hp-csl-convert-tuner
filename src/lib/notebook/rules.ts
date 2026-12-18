@@ -81,7 +81,40 @@ export type NotebookBody =
     | { kind: 'read'; text: string; sure: 'low' | 'mid' | 'high'; evidence?: Evidence; re?: string }
     | { kind: 'ask'; to: NotebookAuthor; text: string; about?: Evidence }
     | { kind: 'answer'; re: string; text: string }
-    | { kind: 'status'; re: string; to: 'withdrawn' | 'agreed' | 'disputed' };
+    | { kind: 'status'; re: string; to: 'withdrawn' | 'agreed' | 'disputed' }
+    | EstimateBody;
+
+/**
+ * A VANOS estimate the PC computed from THIS session's car image (OpenWAM
+ * `Source/LightVE/estimate/vanos_estimate.py`, sent by `npm run notebook -- estimate`).
+ *
+ * The estimate is computed from a session's BIN, never from a file on the desk, so it belongs to a
+ * session the way a plan does, and it reaches the car the way a plan does: in the notebook, taken in
+ * when the device next opens or syncs the session. Nobody picks a file.
+ *
+ * `attach` is decided on the desk from the session's state alone, so the tab never has to ask:
+ *   this  the session is a draft (still being tuned): the estimate is for this session.
+ *   next  the session is finished (archived): its car image is the confirmed BIN, and the work goes
+ *         on in a NEXT child whose BASE is that image. The tab makes the child the way NEXT always
+ *         does and carries the estimate into it (`carriedFrom`).
+ *
+ * `base` is the sha256 of the car image it was computed on; the tab uses an estimate only where the
+ * session's car image is those bytes. The file itself travels gzipped and base64'd in `gz`, and
+ * `sha256` / `bytes` are of the file, so the copy that arrives is checked against what was sent.
+ * Only the desk writes one.
+ */
+export interface EstimateBody {
+    kind: 'estimate';
+    schema: 'vanos-estimate/1' | 'vanos-estimate/2';
+    version: number;
+    title: string;
+    sha256: string;
+    bytes: number;
+    base: string;
+    attach: 'this' | 'next';
+    gz: string;
+    carriedFrom?: string;
+}
 
 export type NotebookKind = NotebookBody['kind'];
 
@@ -104,10 +137,17 @@ export const NOTEBOOK_LIMITS = {
     channel: 40,
     /** One entry as JSON. The store refuses anything larger. */
     entryBytes: 16_000,
+    /** An estimate entry: the gzipped file is 11-21 KB today; the desk's insert stays far below D1's
+     *  100 KB statement limit at this size. */
+    estimateEntryBytes: 64_000,
+    /** The estimate file itself, unpacked. */
+    estimateFileBytes: 1_000_000,
 } as const;
 
 const ID = /^[0-9A-Za-z-]{8,64}$/;
 const HEX6 = /^[0-9A-F]{6}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const isInt = (n: unknown, min: number, max = Number.MAX_SAFE_INTEGER): n is number =>
     typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max;
@@ -173,7 +213,7 @@ export function entryProblem(e: unknown): string | null {
     if (!NOTEBOOK_AUTHORS.includes(x.by as NotebookAuthor)) return `by must be one of ${NOTEBOOK_AUTHORS.join(', ')}`;
     const b = x.body as NotebookBody | undefined;
     if (!b || typeof b !== 'object') return 'body is required';
-    if (JSON.stringify(x).length > NOTEBOOK_LIMITS.entryBytes) return 'the entry is too long';
+    if (JSON.stringify(x).length > (b.kind === 'estimate' ? NOTEBOOK_LIMITS.estimateEntryBytes : NOTEBOOK_LIMITS.entryBytes)) return 'the entry is too long';
     switch (b.kind) {
         case 'plan':
             return planProblem(b);
@@ -211,8 +251,20 @@ export function entryProblem(e: unknown): string | null {
             if (typeof b.re !== 'string' || !ID.test(b.re)) return 'status.re must be an entry id';
             if (b.to !== 'withdrawn' && b.to !== 'agreed' && b.to !== 'disputed') return 'status.to must be withdrawn, agreed or disputed';
             return null;
+        case 'estimate':
+            if (x.by !== 'desk') return 'an estimate is computed on the desk; only the desk writes one';
+            if (b.schema !== 'vanos-estimate/1' && b.schema !== 'vanos-estimate/2') return 'estimate.schema must be vanos-estimate/1 or vanos-estimate/2';
+            if (!isInt(b.version, 1, 9999)) return 'estimate.version must be a version number, from 1';
+            if (!text(b.title, NOTEBOOK_LIMITS.purpose)) return `estimate.title is required (up to ${NOTEBOOK_LIMITS.purpose} characters)`;
+            if (typeof b.sha256 !== 'string' || !SHA256.test(b.sha256)) return 'estimate.sha256 must be the file\'s sha256 (64 hex digits)';
+            if (typeof b.base !== 'string' || !SHA256.test(b.base)) return 'estimate.base must be the sha256 of the car image it was computed on';
+            if (!isInt(b.bytes, 1, NOTEBOOK_LIMITS.estimateFileBytes)) return 'estimate.bytes must be the file\'s size';
+            if (b.attach !== 'this' && b.attach !== 'next') return 'estimate.attach must be this or next';
+            if (typeof b.gz !== 'string' || !BASE64.test(b.gz)) return 'estimate.gz must be the gzipped file in base64';
+            if (b.carriedFrom !== undefined && !ID.test(b.carriedFrom)) return 'estimate.carriedFrom must be an entry id';
+            return null;
         default:
-            return 'body.kind must be plan, step, note, fact, read, ask, answer or status';
+            return 'body.kind must be plan, step, note, fact, read, ask, answer, status or estimate';
     }
 }
 

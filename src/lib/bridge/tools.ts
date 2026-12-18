@@ -49,6 +49,10 @@
  *                 tuner_moment's two minutes could not answer "where is the map still short?").
  *                 Read off what the page already computed (veOverview.ts, runOverview.ts).
  *
+ *   VANOS       the cam work (2026-12-18, Motion M3, vanosTools.ts): step 0's counts and today's
+ *                 checks, step 3's grade, leaving a run out by the driver's words, and — on a plan a
+ *                 person armed on the screen — the next step when the driver says "next", and stop.
+ *
  *   NOT connect, write, flash or arm a write. A person does those on the screen. There is no tool,
  *   and the facade has no method that could reach them.
  */
@@ -59,6 +63,7 @@ import { findRecipes, recipeParams, type Recipe, type RecipeStep, type Words } f
 import { cutMoment } from './moment';
 import { veOverview, type VeOverviewInput } from './veOverview';
 import { runOverview } from './runOverview';
+import { vanosCoverage, vanosNext, vanosRuns, vanosStatus, vanosStop, vanosSummary, type VanosBridge } from './vanosTools';
 import {
     OBSERVE_MAX_READS, OBSERVE_MAX_STEPS, activeSteps, observeHz, parseAddress, planProblems,
     stepMark, watchKey, type ObservePlan,
@@ -77,6 +82,7 @@ export const TOOL_NAMES = [
     'tuner_save', 'tuner_sync_upload', 'tuner_cloud_sessions', 'tuner_cloud_restore',
     'tuner_new_session', 'tuner_discard_edits', 'tuner_ram', 'tuner_ve_map', 'tuner_run_overview',
     'tuner_connect', 'tuner_disconnect', 'tuner_open_monitoring',
+    'tuner_vanos_coverage', 'tuner_vanos_summary', 'tuner_vanos_runs', 'tuner_vanos_next', 'tuner_vanos_stop',
 ] as const;
 
 /** A calibration parameter as the tab reads it off the open session's BASE and its edits. */
@@ -270,6 +276,8 @@ export interface TabFacade {
     /** What a whole run is read with besides its samples: the session's opening table (null when the
      *  filter's correction is off), the as-run BIN's lambda ramps, and the VE map's axes to bin on
      *  when a BIN is open — so a grid row of tuner_run_overview is a cell of tuner_ve_map. */
+    /** The VANOS mode's half while the open session is in it; null otherwise (vanosTools.ts). */
+    vanos?(): VanosBridge | null;
     runOverviewContext?(): {
         interpolationTable: InterpolationPoint[] | null;
         rampParams: LambdaRampParams | null;
@@ -278,6 +286,13 @@ export interface TabFacade {
 }
 
 export type Handler = (args: Record<string, unknown>) => Promise<unknown>;
+
+/** The VANOS mode's half, or why there is none. */
+function vanosOf(f: TabFacade): VanosBridge {
+    const v = f.vanos?.() ?? null;
+    if (!v) throw new Error('The open session is not in the VANOS mode (or this build has none). Choose MODE → VANOS on the screen.');
+    return v;
+}
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -533,7 +548,24 @@ function entryBrief(e: NotebookEntry, all: readonly NotebookEntry[]) {
 
 export function bridgeHandlers(f: TabFacade): Record<ToolName, Handler> {
     return {
-        tuner_status: async () => f.status(),
+        tuner_status: async () => {
+            const s = f.status();
+            const v = f.vanos?.() ?? null;
+            return v ? { ...s, vanos: vanosStatus(v) } : s;
+        },
+
+        tuner_vanos_coverage: async (args) => vanosCoverage(vanosOf(f), { maxRows: num(args.max_rows) }),
+        tuner_vanos_summary: async () => vanosSummary(vanosOf(f)),
+        tuner_vanos_runs: async (args) => vanosRuns(vanosOf(f), {
+            exclude: num(args.exclude), restore: num(args.restore),
+            reason: text(args.reason, 200), confirmed: args.confirmed === true,
+        }),
+        tuner_vanos_next: async (args) => {
+            const step = num(args.step);
+            if (step === undefined || step < 1) throw new Error('Which step? Give its number, as the screen shows it (the driver said "next": the step after the one held).');
+            return vanosNext(vanosOf(f), Math.trunc(step));
+        },
+        tuner_vanos_stop: async () => vanosStop(vanosOf(f)),
 
         tuner_moment: async (args) => {
             const book = f.notebook ? await f.notebook().catch(() => null) : null;

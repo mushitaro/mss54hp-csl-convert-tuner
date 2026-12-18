@@ -35,6 +35,12 @@ import { idleReachIfLlsTakes } from '@/lib/lls/composeLlsTv';
 import { summariseSession, type LlsSample } from '@/lib/lls/fromLog';
 import LlsPanel from '@/components/LlsPanel';
 import ObservePanel from '@/components/ObservePanel';
+import VanosPanel, { loadedV1 } from '@/components/VanosPanel';
+import { carriedEstimates, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { useCamTest } from '@/hooks/useCamTest';
+import { useVanosChange } from '@/hooks/useVanosChange';
+import { CHANGE_TABLES, VANOS_PARAM_IDS, checkBuild, type CheckResult } from '@/lib/vanos/change';
+import type { VanosRunInput } from '@/components/VanosBaseline';
 import { EMPTY_PLAN, activeSteps, marksOf, planMark, planProblems, stepMark, summariseWatch, watchExchanges, watchKey, windowOf, type ObservePlan } from '@/lib/log-engine/observe';
 import { WriteManifest, ManifestCorner, type ManifestGroup } from '@/components/WriteManifest';
 import { armedLabels } from '@/lib/writeManifest';
@@ -149,11 +155,11 @@ import type { ChartMark } from '@/components/LogTimeSeriesChart';
 import { sessionEntries } from '@/lib/notebook/store';
 import { observeFromPlanEntry, planEntryFromObserve, samePlan } from '@/lib/notebook/observePlan';
 import { previewNoticeAcknowledged } from '@/lib/session-sync/preview-notice';
-import { timeScaleSeconds } from '@/lib/log-engine/filter';
+import { interpolateFactor, processLogData, timeScaleSeconds } from '@/lib/log-engine/filter';
 import { isAndroidPlatform } from '@/lib/dme-link/byteTransport';
 import { serializeLogFile } from '@/lib/log-engine/serializer';
 import { sampleRateHz } from '@/lib/log-engine/rate';
-import { sha256Hex, storedRunData } from '@/lib/db/sessionRepository';
+import { runCount, sha256Hex, storedRunData } from '@/lib/db/sessionRepository';
 import { writeClaimsTune, useBinaryFile, type PatchExtras } from '@/hooks/useBinaryFile';
 import { useLogFile } from '@/hooks/useLogFile';
 import { useRunView } from '@/hooks/useRunView';
@@ -355,8 +361,22 @@ export default function Home() {
    *  a plan is for the run about to happen, and the run itself carries it into the log as its first
    *  mark, so a reload loses a draft and never a record. */
   const [observePlan, setObservePlan] = useState<ObservePlan>(EMPTY_PLAN);
+  // The VANOS estimate file the owner loaded (lib/vanos/estimate.ts). The page's, so leaving the tab
+  // does not drop it.
   /** Labels waiting for the next sample — see markNow. */
   const pendingMarksRef = useRef<string[]>([]);
+  // The cam test (VANOS step 1). The page's, not the tab's: the cams can be held while another tab
+  // is open, and the controller has to keep reading samples to stop them. See useCamTest.
+  /**
+   * Step 2 of the VANOS work (Motion M6): the plan the VANOS manifest row carries. Planned against
+   * the image the next write starts from — the car image, or the BASE in a session never written.
+   */
+  const vanosChange = useVanosChange(binaryFileState.carImage ?? binaryFileState.binaryBuffer);
+  const camTest = useCamTest(
+    dmeLink.camLink,
+    binaryFileState.binaryBuffer,
+    useCallback((text: string) => { pendingMarksRef.current.push(text); }, []),
+  );
   /**
    * Which run the workspace log is (`SessionLogRecord.runId`): a fresh id when a recording starts or
    * a CSV is read, the stored id when a session is opened, none when there is no log.
@@ -1404,6 +1424,27 @@ export default function Home() {
       : activeTab === 'cowork' ? { view: 'steps' as const, step: null, channels: [], sessionId: currentSession.id, tab: activeTab }
         : null;
   const coworkPlan = useMemo(() => currentPlan(notebook.entries).plan, [notebook.entries]);
+
+  // VANOS estimates arrive in the open session's notebook (lib/vanos/notebookEstimate.ts), computed
+  // on the PC from a session's CAR IMAGE: the tab uses the ones whose `base` is this session's car
+  // image, so the sha256 of the bytes the car holds is kept beside them. Both are keyed by what they
+  // were made from, so a session switch never pairs one session's estimates with another's car.
+  const vanosCarBytes = binaryFileState.carImage ?? binaryFileState.binaryBuffer;
+  const [vanosCar, setVanosCar] = useState<{ of: ArrayBuffer | null; sha: string | null }>({ of: null, sha: null });
+  useEffect(() => {
+    let live = true;
+    if (!vanosCarBytes) return;
+    void sha256Of(vanosCarBytes).then(sha => { if (live) setVanosCar({ of: vanosCarBytes, sha }); });
+    return () => { live = false; };
+  }, [vanosCarBytes]);
+  const vanosCarSha = vanosCarBytes && vanosCar.of === vanosCarBytes ? vanosCar.sha : null;
+  const [vanosLoaded, setVanosLoaded] = useState<{ of: unknown; list: SessionEstimate[] }>({ of: null, list: [] });
+  useEffect(() => {
+    let live = true;
+    void sessionEstimates(notebook.entries).then(list => { if (live) setVanosLoaded({ of: notebook.entries, list }); });
+    return () => { live = false; };
+  }, [notebook.entries]);
+  const vanosEstimates = vanosLoaded.of === notebook.entries ? vanosLoaded.list : [];
   const coworkSteps = coworkPlan?.body.kind === 'plan' ? coworkPlan.body.steps : null;
   const coworkCounts = useMemo(() => stepCounts(notebook.entries, workspaceRun), [notebook.entries, workspaceRun]);
   const dialogLang = useDialogLang();
@@ -2023,16 +2064,45 @@ export default function Home() {
    * rows' locks and the byte arbitration inside applyCalibrationEdits read the same object, so the
    * manifest and the bytes cannot disagree about who owns what.
    */
-  const calConflictSpans = useMemo<RunSpan[]>(() => armedWriterSpans({
-    veWrite: (binaryFileState.writeVe && !!newMap) || !!shapeWrite,
-    warmup: !!newMap && writeWarmup,
-    restoreVe,
-    restoreWarmup,
-    restoreWotFuel,
-    rfKorr: !!rfKorrWrite,
-  }), [binaryFileState.writeVe, newMap, shapeWrite, writeWarmup,
-    restoreVe, restoreWarmup, restoreWotFuel, rfKorrWrite]);
+  const calConflictSpans = useMemo<RunSpan[]>(() => [
+    ...armedWriterSpans({
+      veWrite: (binaryFileState.writeVe && !!newMap) || !!shapeWrite,
+      warmup: !!newMap && writeWarmup,
+      restoreVe,
+      restoreWarmup,
+      restoreWotFuel,
+      rfKorr: !!rfKorrWrite,
+    }),
+    // The VANOS row owns its kf_rf_soll cells for the build, so a CALIBRATION edit on that table is
+    // held while it is armed (the raw toggle, not the locked one: the lock reads these edits).
+    ...(vanosChange.armed ? [{
+      address: CHANGE_TABLES.kf_rf_soll.data,
+      length: CHANGE_TABLES.kf_rf_soll.rows * CHANGE_TABLES.kf_rf_soll.cols * 2,
+      owner: 'VANOS',
+    }] : []),
+  ], [binaryFileState.writeVe, newMap, shapeWrite, writeWarmup,
+    restoreVe, restoreWarmup, restoreWotFuel, rfKorrWrite, vanosChange.armed]);
   const calEdits = useCalibrationEdits(binaryBuffer, calConflictSpans);
+  /**
+   * What holds the VANOS row. A CALIBRATION edit on either VANOS map would be a second writer of
+   * the same 256 bytes, and RESTORE VE puts kf_rf_soll back after the composition, so the fuel
+   * half would be undone under the cams. Either one is named rather than silently winning.
+   */
+  const vanosLock: string | null = (() => {
+    const ids = Object.values(VANOS_PARAM_IDS);
+    if (calEdits.armedEdits.some(e => ids.includes(e.paramId))) {
+      return dialogLang === 'ja'
+        ? 'CALIBRATION のタブに VANOS マップの編集があります。そちらを外すと VANOS の行を載せられます。'
+        : 'The CALIBRATION tab holds an edit on a VANOS map. Remove it to arm the VANOS row.';
+    }
+    if (restoreVe) {
+      return dialogLang === 'ja'
+        ? 'RESTORE VE が kf_rf_soll を基準へ戻すので、VANOS の行と一緒には書けません。'
+        : 'RESTORE VE puts kf_rf_soll back to the reference, so it cannot go with the VANOS row.';
+    }
+    return null;
+  })();
+  const vanosArmed = featureEnabled('vanos', featurePreview) && vanosChange.armed && !vanosLock;
   /** A reopened session's stored edits, staged until the NEW buffer is in state (the hook's
    *  reset-on-identity fires first, then this re-arms against the fresh bytes). */
   const pendingCalEditsRef = useRef<CalEdit[] | null>(null);
@@ -2206,11 +2276,30 @@ export default function Home() {
     tunedLlsTv: featureEnabled('lls', featurePreview) ? binaryFileState.tunedLlsTv ?? null : null,
     // Feature-gated like rfKorrArmed above it: what the write carries and what the manifest
     // can name must be filtered by the same registry, or one day they diverge.
-    calibrationEdits: featureEnabled('calibration', featurePreview) && calEdits.armedEdits.length
-      ? { edits: calEdits.armedEdits, conflictSpans: calConflictSpans }
-      : null,
+    //
+    // The VANOS row's two maps travel as CALIBRATION edits beside the tab's own, and its
+    // kf_rf_soll cells as the seed the ALPHA-N composition takes — one row, both halves.
+    calibrationEdits: (() => {
+      const own = featureEnabled('calibration', featurePreview) ? calEdits.armedEdits : [];
+      const vanos = vanosArmed ? vanosChange.plan?.edits ?? [] : [];
+      return own.length || vanos.length ? { edits: [...own, ...vanos], conflictSpans: calConflictSpans } : null;
+    })(),
+    vanosRfSeed: vanosArmed ? vanosChange.plan?.rfSeed ?? null : null,
   }), [rfKorrWrite, shapeWrite, binaryFileState.tunedIdleTv, binaryFileState.tunedLlsTv,
-    calEdits.armedEdits, calConflictSpans, featurePreview]);
+    calEdits.armedEdits, calConflictSpans, featurePreview, vanosArmed, vanosChange.plan]);
+
+  /**
+   * The VANOS plan checked against a dry build of exactly what WRITE would send (review answer
+   * 09). The tab polls it; the write path runs the same check again on its own bytes and refuses
+   * on any miss, before the device.
+   */
+  const vanosDryCheck = (): CheckResult | null => {
+    const plan = vanosChange.plan;
+    const src = binaryFileState.carImage ?? binaryFileState.binaryBuffer;
+    if (!vanosArmed || !plan || !src) return null;
+    const built = binaryFileState.buildPatchedReport(newMap, undefined, writeExtras, src);
+    return built ? checkBuild(plan, new Uint8Array(src), new Uint8Array(built.buffer), built.report) : null;
+  };
 
   /**
    * `kf_rf_soll_kath`, derived from THE SAME grid the flash gets — never from a snapshot.
@@ -2295,6 +2384,9 @@ export default function Home() {
     // Always enabled: the plan is written before there is a log or a car, and the bytes it watched
     // are read off whatever log is loaded.
     { id: 'observe', label: 'OBSERVE (EXP.)', enabled: true },
+    // Always enabled, like OBSERVE: the estimate file is read before there is a log, and the run
+    // that counts the cells is started from here.
+    { id: 'vanos', label: 'VANOS (EXP.)', enabled: true },
     // On a session, whatever it holds: a plan is written before there is a log, and the questions the
     // desk left are read before the next drive.
     { id: 'cowork', label: 'CO-WORK', enabled: !!currentSession },
@@ -2484,6 +2576,10 @@ export default function Home() {
     // The ARMED calibration edits — the exact records the build applied. Recording the raw
     // toggle-side set instead would describe bytes the flash never carried.
     calibrationEdits: calEdits.armedEdits.length ? calEdits.armedEdits : undefined,
+    // The VANOS row as it reached the bytes: the planned cells, and the BASE they were planned on.
+    vanosChange: vanosArmed && vanosChange.plan
+      ? { cells: vanosChange.plan.cells, baseTables: vanosChange.plan.baseTables, restore: vanosChange.restore }
+      : undefined,
     // What this drive says about the 300 / 400 rows, kept for the DRREL drive that follows it —
     // see ancestorHighDeltaGuard. Only a K HOLD drive has one (the guard is null otherwise, and a
     // hold the car did not apply reads as not held), so this is absent on every other session.
@@ -2945,6 +3041,18 @@ export default function Home() {
    * parent's process to say so.
    */
 
+  /**
+   * NEXT carries the parent's VANOS estimates computed on the child's BASE (the parent's car image),
+   * as the child's own entries pointing back. An estimate the desk sent to a FINISHED session asks
+   * for exactly this (`attach: 'next'`): it is for the next session on those bytes.
+   */
+  const carryNotebookEstimates = async (parentId: string, childId: string, childBase: ArrayBuffer) => {
+    try {
+      const carried = carriedEstimates(await sessionEntries(parentId), childId, await sha256Of(childBase), Date.now());
+      if (carried.length) await sessionDb.writeNotebook(childId, carried);
+    } catch { /* best effort, like the plan */ }
+  };
+
   const handleNext = async (parent: TuningSession, from?: { carImage: ArrayBuffer }): Promise<TuningSession | null> => {
     const parentOpen = parent.id === activeSessionId && !!binaryBuffer;
     let carImage: ArrayBuffer;
@@ -2996,6 +3104,7 @@ export default function Home() {
     // The plan the parent was working to goes with it: the next drive is usually this child, and a
     // plan the desk wrote into the parent between drives is meant for it.
     void carryNotebookPlan(parent.id, created.id);
+    void carryNotebookEstimates(parent.id, created.id, start.base);
     // The same landing CONTINUE makes, and for the same reason: a new session is the start of a
     // job, and the first thing it needs is the hub — connect, write the patch, start a run. The map
     // is one tap away and is where you go once there is something to look at.
@@ -3010,6 +3119,24 @@ export default function Home() {
     setNarrowPane('dash');
     return created;
   };
+
+  /**
+   * A finished session whose notebook holds a VANOS estimate for its NEXT (`attach: 'next'`, on this
+   * car image) gets that child made when it is opened, the way NEXT always makes one, and the child
+   * takes the estimate (carryNotebookEstimates). Nobody is asked: the operator's rule is that an
+   * estimate on a finished BIN continues in a new session from it (2026-12-18). Once per session per
+   * page load, and never when a child on those bytes already exists (wantsNext).
+   */
+  const vanosNextTried = useRef(new Set<string>());
+  useEffect(() => {
+    if (!currentSession || !notebookOn) return;
+    if (vanosNextTried.current.has(currentSession.id)) return;
+    if (!wantsNext(currentSession, notebook.entries, vanosCarSha, sessionDb.sessions)) return;
+    vanosNextTried.current.add(currentSession.id);
+    void handleNext(currentSession);
+    // handleNext is this render's; the trigger is the estimate arriving on this session's car image.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSession, notebookOn, notebook.entries, vanosCarSha, sessionDb.sessions]);
 
   /** Saves the draft's tune. The only way to persist a session without a cable.
    *
@@ -3315,6 +3442,42 @@ export default function Home() {
     return samples ? runView.show(n, samples, atTime) : false;
   };
 
+  /**
+   * The open session's stored runs for VANOS BASELINE, each filtered the way this session filters
+   * and annotated with the rf_korr gate the way the VE calculation annotates it — so "VE-usable" is
+   * TUNER's own verdict and the model tier can read the gate. Read from this device's store, not the
+   * workspace: a run being recorded is not counted until it is saved. Null without a session.
+   */
+  const vanosLoadRuns = useMemo(() => {
+    const id = activeSessionId;
+    if (!id) return null;
+    return async (): Promise<VanosRunInput[]> => {
+      const record = await sessionDb.loadLogRecord(id);
+      const n = runCount(record);
+      const out: VanosRunInput[] = [];
+      const correct = filterConfig.enableCorrection !== false;
+      const loadOf = (p: LogDataPoint) => {
+        if (p.correctedLoad !== undefined) return p.correctedLoad;
+        if (!correct) return p.rawLoad;
+        const f = interpolateFactor(p.rpm, interpolationTable);
+        return p.rawLoad / (f === 0 ? 1 : f);
+      };
+      for (let run = 1; run <= n; run++) {
+        const raw = storedRunData(record, run);
+        if (!raw) continue;
+        const processed = processLogData(raw, `vanos-run-${run}`, filterConfig, interpolationTable, lambdaLimits);
+        let usable: LogDataPoint[] = processed.data;
+        if (currentMap) {
+          const calc = new VECalculator();
+          const hold = egtTables ? calc.resolveKHold(currentMap, egtTables, veCalcOptions.rfKorrAir, processed.rawData) : null;
+          usable = calc.annotateRfKorr(currentMap, processed.data, hold ? hold.egt : egtTables, veCalcOptions.rfKorrAir, processed.rawData);
+        }
+        out.push({ run, raw, usable, loadOf });
+      }
+      return out;
+    };
+  }, [activeSessionId, sessionDb, filterConfig, interpolationTable, lambdaLimits, currentMap, egtTables, veCalcOptions]);
+
   /** Shows a moment of a run on the log chart: selects the nearest sample, moves the shared window to
    *  it, and puts the chart in front. Without `run`, or with the workspace's, the run on screen. */
   const jumpToLogTime = async (t: number, run?: number) => {
@@ -3452,7 +3615,9 @@ export default function Home() {
     // LAMBDA FEEDBACK is where a run is actually read — it is the trim the log is being captured to
     // measure. It is disabled at this instant (no correctionMap, no newMap), which is exactly what
     // arming is for; the first sample's unthrottled flush releases it.
-    pendingTabRef.current = logProcess === 'OBSERVE' ? 'observe' : 'lambda';
+    // OBSERVE and VANOS go to their own tab: neither mode has LAMBDA FEEDBACK, and the drive is
+    // read where it is planned.
+    pendingTabRef.current = logProcess === 'OBSERVE' ? 'observe' : logProcess === 'VANOS' ? 'vanos' : 'lambda';
     dmeLink.startTuning(
       (sample, meta) => {
         const point: LogDataPoint = {
@@ -3565,6 +3730,9 @@ export default function Home() {
           pendingMarksRef.current = [];
         }
         lastSampleAtRef.current = performance.now();
+        // The cam test reads every sample, whichever tab is open: its stop conditions and its
+        // arrival and return checks are judged on them.
+        camTest.onSample(sample);
         // Record it, price the rate, pace the flush and the recovery write. Nothing in there
         // renders anything — see useLiveRun for why that matters at four samples a second.
         liveRun.addSample(point);
@@ -3579,6 +3747,8 @@ export default function Home() {
         // fact, which cannot tell the DME's turnaround apart from the app's own cost — the one
         // question the profile work has been guessing at.
         publishDiagnostics('log');
+        // Before the teardown: a cam still held must be let go while the link is up.
+        camTest.onRecordEnd(failure);
         void finishLogRef.current(failure);
       },
       // What the link and the car between them settled on above — the fast list if the RAM lambda
@@ -3728,6 +3898,38 @@ export default function Home() {
     // names the confirm, decides whether the session is archived and how the flash is filed.
     const claimsTune = writeClaimsTune(newMap, binaryFileState.writeVe, writeExtras, writeWarmup);
 
+    // The VANOS row, checked on THESE bytes before anything else touches the device (review answer
+    // 09): every planned cell holds its planned byte, nothing else in the three tables moved, the
+    // plan's BASE is still the BASE, and the CALIBRATION apply skipped nothing. A miss stops here
+    // and names the cell; then the cells, in words, before the usual write confirmation.
+    const vanosPlan = vanosArmed ? vanosChange.plan : null;
+    if (vanosArmed) {
+      const tV = dialogLang === 'ja';
+      const built = binaryFileState.buildPatchedReport(newMap, undefined, writeExtras, carBefore);
+      const vc = vanosPlan && carBefore && built
+        ? checkBuild(vanosPlan, new Uint8Array(carBefore), new Uint8Array(built.buffer), built.report)
+        : null;
+      if (!vc || !vc.ok) {
+        const first = vc?.problems.slice(0, 5).map(p => p.kind === 'notPlanned'
+          ? `${p.cell.table}[${p.cell.row}][${p.cell.col}] ${p.found} ≠ ${p.cell.after}`
+          : p.kind === 'unplannedChange' ? `${p.table} 0x${p.address.toString(16).toUpperCase()} ${p.before} → ${p.found}`
+            : p.kind === 'skipped' ? `${p.name}: ${p.reason}` : 'BASE').join('\n') ?? '';
+        alert(tV
+          ? `VANOS の照合に外れたので、書き込みを止めました（機器には触っていません）。\n${first}\nVANOS のタブの CHANGE で案を作り直してください。`
+          : `The VANOS check failed, so the write stopped (the device was not touched).\n${first}\nMake the plan again on the VANOS tab (CHANGE).`);
+        return;
+      }
+      const count = (t: string) => vanosPlan!.cells.filter(c => c.table === t).length;
+      const ok = await ask({
+        title: 'VANOS', icon: <Zap className="w-3 h-3" />,
+        body: tV
+          ? `この書き込みは VANOS の案を運びます：KF_EVAN1_SOLL（0x1910）${count('KF_EVAN1_SOLL')} セル、KF_AVAN1_SOLL（0x1C36）${count('KF_AVAN1_SOLL')} セル、kf_rf_soll（0xD356）${count('kf_rf_soll')} セル。組み立てたバイトは案と全部合いました。前の三つの表は「一つ前」として記録し、VANOS のタブから同じ道で戻せます。DME の学習値は BIN に無いので、書いたあとにリセットしてください。`
+          : `This write carries the VANOS plan: KF_EVAN1_SOLL (0x1910) ${count('KF_EVAN1_SOLL')} cells, KF_AVAN1_SOLL (0x1C36) ${count('KF_AVAN1_SOLL')} cells, kf_rf_soll (0xD356) ${count('kf_rf_soll')} cells. The built bytes match the plan exactly. The three tables before it are kept as "one before" and can be put back from the VANOS tab the same way. The DME's adaptations are not in the BIN: reset them after the write.`,
+        confirmLabel: tV ? '続ける' : 'Continue', cancelLabel: dialogText().btnCancel,
+      });
+      if (!ok) return;
+    }
+
     // Lineage, before anything else and before the erase.
     //
     // A flash rewrites all 65536 bytes — writePartialBin refuses any other length — so a tune built
@@ -3876,6 +4078,9 @@ export default function Home() {
       // reloaded with the sent bytes as its BASE, in memory only — every reopen then showed the
       // patch missing again.)
       binaryFileState.setCarImage(patchedBuffer);
+      // The three tables as the car held them before this write: "one before", and "before the
+      // test" the first time. Only when the write carried the VANOS row.
+      if (vanosPlan && carBefore) vanosChange.recordWrite(carBefore);
 
       // Post-write instruction: the DME must be power-cycled to reinitialize with the new data.
       alert(claimsTune ? dialogText().writeDone(verification) : dialogText().patchWriteDone(verification));
@@ -4610,6 +4815,20 @@ export default function Home() {
         rowsArmed: write ? armedLabels(write) : [],
       };
     },
+    // The VANOS work for the assistant (mapping_vanos_…, lib/bridge/vanosTools.ts): only while the
+    // open session is in the VANOS mode of a build that has it. The same estimate, runs and cam
+    // controller the VANOS tab shows; arming a plan and writing stay on the screen.
+    vanos: () => (featureEnabled('vanos', featurePreview) && logProcess === 'VANOS' ? {
+      estimate: () => loadedV1(vanosEstimates, vanosCarSha)?.estimate ?? null,
+      sessionId: () => activeSessionId,
+      loadRuns: vanosLoadRuns,
+      cam: () => ({
+        state: () => camTest.controller.state,
+        stepResults: () => camTest.stepResults(),
+        next: (n: number) => camTest.controller.next(n),
+        stop: () => camTest.controller.stop('operator'),
+      }),
+    } : null),
     runOverviewContext: () => ({
       interpolationTable: filterConfig.enableCorrection ? interpolationTable : null,
       rampParams: egtTables?.lambda ?? null,
@@ -4951,6 +5170,7 @@ export default function Home() {
       // K HOLD rides with 've' with the rest of PATCH: it is what the stable VE workflow measures
       // part load under, so a build that offers VE offers the hold.
       patch: 've', map: 've', ltft: 've', tankvent: 've', wotth: 've', khold: 've',
+      vanos: 'vanos',
     };
     /**
      * Is anything armed that writes DERIVED cells into `kf_rf_soll`?
@@ -5125,6 +5345,23 @@ export default function Home() {
             id: 'inertia', label: 'INERTIA', kind: 'info', status: 'proposal only',
             lockReason: manifestText.inertiaProposal,
           },
+          {
+            /**
+             * VANOS — step 2 of the cam work (Motion M6). ONE row for three tables, because they
+             * are one decision: the two VANOS maps and the kf_rf_soll cells their change reaches.
+             * Sending cams without the fuel that goes with them is the thing this row exists to
+             * make impossible, so there is no second switch for either half.
+             */
+            id: 'vanos', label: 'VANOS', kind: 'toggle',
+            symbol: 'KF_EVAN1_SOLL · KF_AVAN1_SOLL · kf_rf_soll',
+            checked: vanosArmed,
+            disabled: !vanosChange.armable || !!vanosLock,
+            lockReason: vanosLock ?? (vanosChange.armable ? undefined
+              : dialogLang === 'ja' ? 'VANOS のタブの CHANGE で、書くセルの案を作ると載せられます。'
+                : 'Make a plan on the VANOS tab (CHANGE) to arm this row.'),
+            status: vanosChange.plan && vanosChange.armable ? `${vanosChange.plan.cells.length} cells` : undefined,
+            onToggle: vanosChange.setArmed,
+          },
           // Edited on the CALIBRATION tab, one row per symbol. These belong HERE and were under
           // RESTORE, which is the opposite claim: a RESTORE row puts a table back to stock, and
           // one of these sends a value the operator typed. Under that heading they were not
@@ -5277,7 +5514,9 @@ export default function Home() {
     patchStatus, featurePreview, calEdits,
     // The IDLE row's three inputs. Missing since it became a toggle, so arming a proposal
     // left the row reading "no idle run yet" until something else re-rendered the memo.
-    idleTunedCells, idleHasRows, binaryFileState.setTunedIdleTv, idleProposal, logProcess]);
+    idleTunedCells, idleHasRows, binaryFileState.setTunedIdleTv, idleProposal, logProcess,
+    // The VANOS row: its plan, whether it is held, and the words it says.
+    vanosArmed, vanosChange.armable, vanosChange.plan, vanosChange.setArmed, vanosLock, dialogLang]);
 
   /** How the three groups are hung around the dial. PATCH left, WRITE right, level with each other
    *  so the ring is flanked by the two decisions taken on every campaign; RESTORE sits under WRITE
@@ -7022,6 +7261,26 @@ export default function Home() {
                     points={logFileState.rawLogData ?? []}
                     onMark={markNow}
                     practice={dmeLink.mockMode}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'vanos' && (
+                <div className="h-full w-full overflow-y-auto p-3">
+                  <VanosPanel
+                    binary={binaryFileState.binaryBuffer}
+                    estimates={vanosEstimates}
+                    carSha256={vanosCarSha}
+                    onRead={dmeLink.state === 'connected' ? () => { void handleDmeRead(); } : null}
+                    practice={dmeLink.mockMode}
+                    sessionId={activeSessionId}
+                    loadRuns={vanosLoadRuns}
+                    camTest={camTest}
+                    canCommandCams={dmeLink.canCommandCams}
+                    recording={dmeLink.state === 'tuning' && logProcess === 'VANOS'}
+                    vanosChange={vanosChange}
+                    vanosDryCheck={vanosDryCheck}
+                    vanosLock={vanosLock}
                   />
                 </div>
               )}

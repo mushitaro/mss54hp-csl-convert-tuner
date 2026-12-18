@@ -14,7 +14,11 @@ import {
     STANDARD_ADAPTATIONS_BLOCK, OBSERVATION_ADAPTATIONS_BLOCK, isClearedByTuneReset,
 } from './adaptationBlocks';
 import { FlashCounterInfo, ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH, analyzeFlashCounter } from './flashCounter';
-import { Mss54HpDataTuneLayout, Ds2EncodingChecksum, parseEncodingChecksum } from './ds2';
+import {
+    Mss54HpDataTuneLayout, Ds2EncodingChecksum, parseEncodingChecksum,
+    VanosPin, VanosAckCode, buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
+} from './ds2';
+import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
 import { correctDataChecksum, readStoredChecksums } from '@/lib/checksum/dmeDataChecksum';
 import { MockDrive } from './mockDrive';
 import { BinaryPatcher } from '@/lib/binary-engine/patcher';
@@ -23,7 +27,7 @@ import { MockIdleBench,
 } from '@/lib/idle/bench';
 import { readIdleTables, llsTvAt } from '@/lib/idle/idleTables';
 import { MockInertiaBench } from '@/lib/inertia/bench';
-import { type LogExchange, LOG_PROFILES, sampleMs , IDLE_SLOW_LANE_EVERY, IDLE_SURVEY_LANE_EVERY } from '@/lib/log-engine/logProfile';
+import { type LogExchange, LOG_PROFILES, sampleMs , IDLE_SLOW_LANE_EVERY, IDLE_SURVEY_LANE_EVERY, VANOS_CAM_READ_NAME } from '@/lib/log-engine/logProfile';
 import { bytesToHex, practiceWatchBytes, watchKey } from '@/lib/log-engine/observe';
 
 const PARTIAL_BIN_LENGTH = 65536;
@@ -238,7 +242,95 @@ export class MockDmeLink implements DmeLink {
     /** The simulated DME never drops its session, so this only has to be truthful about whether the
      *  link is up — PRACTICE mode exists to rehearse the workflow, not the K-line's failure modes. */
     async keepAlive(): Promise<boolean> {
+        this.lastTrafficMs = performance.now();
         return this.connected;
+    }
+
+    /* --- VANOS cams (the cam test, Motion M5) -----------------------------------------------------
+     * Simulated so the cam test can be rehearsed end to end: the drive's cams follow KF_EVAN1_SOLL /
+     * KF_AVAN1_SOLL of this image at the drive's rpm and RO, or the DS2 command while it is held.
+     *
+     * The override is held the way the disassembly says (`FUN_0002c4a2`): for as long as the
+     * diagnostic session lives. Here that is the pessimistic reading — ANY exchange keeps it alive,
+     * the datalog's polling included — so stopping the keep-alive alone does NOT drop it while a
+     * record runs, and the stop ladder has to reach its second rung (end the diagnostic mode). If the
+     * car turns out kinder, the first rung will work there; PRACTICE rehearses the harder case.
+     * `simulateVanosStuck()` makes even the second rung fail, for the third. */
+    private camCmd: { intake: number | null; exhaust: number | null } = { intake: null, exhaust: null };
+    private camPos: { intake: number | null; exhaust: number | null } = { intake: null, exhaust: null };
+    private camLastT = 0;
+    private camLaneIndex = 0;
+    private camMaps: { intake: VanosMap; exhaust: VanosMap } | null | undefined;
+    private lastTrafficMs = 0;
+    private vanosStuck = false;
+    /** Cams move this fast toward the followed target, °KW per second. */
+    private static readonly CAM_RATE_DEG_S = 80;
+    /** Silence after which the simulated session (b_diag) is over. */
+    private static readonly SESSION_TIMEOUT_MS = 2500;
+
+    simulateVanosStuck(on = true): void {
+        this.vanosStuck = on;
+    }
+
+    async setVanosTarget(pin: VanosPinValue, angleDegKw: number): Promise<VanosAck> {
+        this.assertConnected();
+        await delay(40);
+        this.lastTrafficMs = performance.now();
+        buildVanosTargetPayload(pin, angleDegKw);           // the same range check the real link makes
+        if (!this.driveReady) return describeVanosAck(VanosAckCode.CONDITIONS_NOT_MET);
+        const angle = Math.round(angleDegKw);
+        if (pin === VanosPin.INTAKE) this.camCmd.intake = angle;
+        else this.camCmd.exhaust = angle;
+        return describeVanosAck(VanosAckCode.ACCEPTED);
+    }
+
+    async endDiagnosticMode(): Promise<void> {
+        this.assertConnected();
+        await delay(20);
+        if (!this.vanosStuck) this.camCmd = { intake: null, exhaust: null };
+    }
+
+    private vanosMaps(): { intake: VanosMap; exhaust: VanosMap } | null {
+        if (this.camMaps !== undefined) return this.camMaps;
+        const image = this.buffer ? new Uint8Array(this.buffer) : null;
+        const intake = image ? readVanosMap(image, 'intake') : null;
+        const exhaust = image ? readVanosMap(image, 'exhaust') : null;
+        this.camMaps = intake && exhaust ? { intake, exhaust } : null;
+        return this.camMaps;
+    }
+
+    /** The cam telegram, on the samples the profile reads it on. Absent when the profile does not. */
+    private withCams(sample: LiveMeasurement): LiveMeasurement {
+        const now = performance.now();
+        if (!this.vanosStuck && now - this.lastTrafficMs > MockDmeLink.SESSION_TIMEOUT_MS) {
+            this.camCmd = { intake: null, exhaust: null };
+        }
+        this.lastTrafficMs = now;
+        const read = this.liveExchanges.find(x => x.kind === 'ram' && x.name === VANOS_CAM_READ_NAME);
+        const maps = this.vanosMaps();
+        const dt = this.camLastT ? Math.min(1, (now - this.camLastT) / 1000) : 0;
+        this.camLastT = now;
+        if (!maps) return sample;
+        const rpm = sample.rpm ?? 0;
+        const ro = sample.rawLoad ?? 0;
+        const soll = { intake: vanosMapTarget(maps.intake, rpm, ro), exhaust: vanosMapTarget(maps.exhaust, rpm, ro) };
+        for (const cam of ['intake', 'exhaust'] as const) {
+            const target = this.camCmd[cam] ?? soll[cam];
+            const pos = this.camPos[cam] ?? target;
+            const step = MockDmeLink.CAM_RATE_DEG_S * dt;
+            this.camPos[cam] = Math.abs(target - pos) <= step ? target : pos + Math.sign(target - pos) * step;
+        }
+        const index = this.camLaneIndex++;
+        if (!read || index % Math.max(1, read.every ?? 1) !== 0) return sample;
+        const r1 = (v: number) => Math.round(v * 10) / 10;
+        return {
+            ...sample,
+            evan1Ist: r1(this.camPos.intake!), avan1Ist: r1(this.camPos.exhaust!),
+            evanSoll: r1(soll.intake), avanSoll: r1(soll.exhaust),
+            evan1St: 0x88 | (this.camCmd.intake !== null ? 0x04 : 0),
+            avan1St: 0x88 | (this.camCmd.exhaust !== null ? 0x04 : 0),
+            vanEdSt: 0, vanAdapSt: 0,
+        };
     }
 
     constructor(initialBuffer?: ArrayBuffer) {
@@ -792,7 +884,7 @@ export class MockDmeLink implements DmeLink {
         // The simulated drive, computed from this DME's own calibration — see mockDrive.ts. It is
         // the only mode in which the EGT correction can be rehearsed: the idle pattern below never
         // reaches the correction's 55-80 %RF gate, so rf_korr in it is 1.000 forever.
-        if (this.driveReady) return this.withWatch(this.withIgnition(this.drive.sample(t)));
+        if (this.driveReady) return this.withWatch(this.withCams(this.withIgnition(this.drive.sample(t))));
 
         // Fallback: the old idle pattern, for a binary with no usable EGT tables (the generated
         // placeholder, or an image whose bytes do not match the catalog). Telemetry-shaped, and

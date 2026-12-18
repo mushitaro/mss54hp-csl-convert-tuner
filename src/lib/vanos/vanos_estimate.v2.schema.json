@@ -1,0 +1,969 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vanos-estimate/2",
+  "title": "VANOS estimate, version 2: one calculated proposal for one car, the step-1 test that checks it, and what the calculation says about both",
+  "description": "Written only by Source/LightVE/estimate/vanos_estimate.py from a request (tuner.json) in OpenWAM-data/active/vanos_estimate_v<N>_<date>/, computed from a TUNER session's car image (identity.session; version 2 predates that rule and has none); sent into that session's notebook and read by TUNER (src/lib/vanos/estimateV2.ts), which vendors this file byte for byte. Versions count up across the car's estimates (v1 is vanos-estimate/1); a later version supersedes, nothing is overwritten. A proposal whose map axes differ from the car's is never writable. Every number comes from a light_ve run named by its arguments; a number the runs do not have is null and its run is listed in missing_runs. Keywords allowed (both validators read the same subset): type, const, enum, required, properties, additionalProperties, items, minItems, maxItems, minimum, maximum, pattern, $defs, local $ref. Angles are DS2 display values: intake degKW = display - 70, exhaust degKW = 128 - display.",
+  "type": "object",
+  "required": [
+    "schema",
+    "identity",
+    "writable",
+    "not_writable_because",
+    "base",
+    "maps",
+    "compare",
+    "results",
+    "test",
+    "missing_runs",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "vanos-estimate/2"
+    },
+    "identity": {
+      "type": "object",
+      "required": [
+        "version",
+        "made",
+        "previous",
+        "title",
+        "asked",
+        "request",
+        "sources",
+        "exporter",
+        "code",
+        "kernel",
+        "settings",
+        "common_args"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "made": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T"
+        },
+        "previous": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "version",
+            "file",
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "file": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "title": {
+          "type": "string"
+        },
+        "asked": {
+          "type": "string"
+        },
+        "request": {
+          "type": "object",
+          "required": [
+            "file",
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "exporter": {
+          "type": "object",
+          "required": [
+            "file",
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "code": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "kernel": {
+          "type": "object",
+          "required": [
+            "exe",
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "exe": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "common_args": {
+          "type": "string"
+        },
+        "session": {
+          "type": "object",
+          "required": [
+            "id",
+            "seq",
+            "label",
+            "status",
+            "car_image_sha256",
+            "car_image_source",
+            "attach",
+            "to",
+            "why"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9A-Za-z-]{8,64}$"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "label": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "draft",
+                "archived"
+              ]
+            },
+            "car_image_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "car_image_source": {
+              "enum": [
+                "stored",
+                "flash",
+                "base"
+              ]
+            },
+            "attach": {
+              "enum": [
+                "this",
+                "next"
+              ]
+            },
+            "to": {
+              "type": "object",
+              "required": [
+                "id",
+                "seq"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9A-Za-z-]{8,64}$"
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "why": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "writable": {
+      "type": "boolean"
+    },
+    "not_writable_because": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "base": {
+      "type": "object",
+      "required": [
+        "vanos_source",
+        "tables"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "vanos_source": {
+          "type": "object",
+          "required": [
+            "file",
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "tables": {
+          "type": "object",
+          "required": [
+            "KF_EVAN1_SOLL",
+            "KF_AVAN1_SOLL"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "KF_EVAN1_SOLL": {
+              "$ref": "#/$defs/tableBytes"
+            },
+            "KF_AVAN1_SOLL": {
+              "$ref": "#/$defs/tableBytes"
+            },
+            "kf_rf_soll": {
+              "$ref": "#/$defs/tableBytes"
+            }
+          }
+        }
+      }
+    },
+    "maps": {
+      "type": "object",
+      "required": [
+        "intake",
+        "exhaust"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "intake": {
+          "type": "object",
+          "required": [
+            "car",
+            "car_on_proposal_axis",
+            "proposal",
+            "axis_removed",
+            "axis_added"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "car": {
+              "$ref": "#/$defs/map16"
+            },
+            "car_on_proposal_axis": {
+              "$ref": "#/$defs/map16"
+            },
+            "proposal": {
+              "$ref": "#/$defs/map16"
+            },
+            "axis_removed": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "axis_added": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "exhaust": {
+          "type": "object",
+          "required": [
+            "car",
+            "car_on_proposal_axis",
+            "proposal",
+            "axis_removed",
+            "axis_added"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "car": {
+              "$ref": "#/$defs/map16"
+            },
+            "car_on_proposal_axis": {
+              "$ref": "#/$defs/map16"
+            },
+            "proposal": {
+              "$ref": "#/$defs/map16"
+            },
+            "axis_removed": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "axis_added": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "compare": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "label",
+        "intake",
+        "exhaust"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "intake": {
+          "$ref": "#/$defs/map16"
+        },
+        "exhaust": {
+          "$ref": "#/$defs/map16"
+        }
+      }
+    },
+    "results": {
+      "type": "object",
+      "required": [
+        "meaning",
+        "rpm",
+        "rows"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "meaning": {
+          "type": "string"
+        },
+        "rpm": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "setting",
+              "reverse_flow",
+              "ro",
+              "base_pct",
+              "compare_gain_pct",
+              "proposal_gain_pct",
+              "proposal_angles"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "setting": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_]+$"
+              },
+              "reverse_flow": {
+                "type": "number"
+              },
+              "ro": {
+                "type": "number"
+              },
+              "base_pct": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "compare_gain_pct": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "proposal_gain_pct": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "proposal_angles": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "required": [
+        "what",
+        "move_max_ro",
+        "cells"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "move_max_ro": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "rpm",
+              "ro",
+              "cam",
+              "hold_ro_min",
+              "hold",
+              "car_angles",
+              "steps"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "rpm": {
+                "type": "integer"
+              },
+              "ro": {
+                "type": "number"
+              },
+              "cam": {
+                "enum": [
+                  "intake",
+                  "exhaust"
+                ]
+              },
+              "hold_ro_min": {
+                "type": "number"
+              },
+              "hold": {
+                "type": "string"
+              },
+              "car_angles": {
+                "type": "object",
+                "required": [
+                  "intake",
+                  "exhaust"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "intake": {
+                    "type": "number"
+                  },
+                  "exhaust": {
+                    "type": "number"
+                  }
+                }
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "angle_display",
+                    "role",
+                    "expected"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "angle_display": {
+                      "type": "number"
+                    },
+                    "role": {
+                      "enum": [
+                        "reference",
+                        "test"
+                      ]
+                    },
+                    "expected": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "required": [
+                        "min_pct",
+                        "max_pct",
+                        "how",
+                        "by"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "min_pct": {
+                          "type": "number"
+                        },
+                        "max_pct": {
+                          "type": "number"
+                        },
+                        "how": {
+                          "type": "string"
+                        },
+                        "by": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "setting",
+                              "reverse_flow",
+                              "pct"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "setting": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_]+$"
+                              },
+                              "reverse_flow": {
+                                "type": "number"
+                              },
+                              "pct": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "not_computed_because": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "missing_runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "setting",
+          "reverse_flow",
+          "rpm",
+          "ro",
+          "intake",
+          "exhaust"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "setting": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+$"
+          },
+          "reverse_flow": {
+            "type": "number"
+          },
+          "rpm": {
+            "type": "integer"
+          },
+          "ro": {
+            "type": "number"
+          },
+          "intake": {
+            "type": "number"
+          },
+          "exhaust": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "fill": {
+      "type": "object",
+      "required": [
+        "x_axis",
+        "y_axis",
+        "estimate_rule",
+        "cells"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x_axis": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 20,
+          "maxItems": 20
+        },
+        "y_axis": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 24,
+          "maxItems": 24
+        },
+        "estimate_rule": {
+          "type": "string"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fillCell"
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "map16": {
+      "type": "object",
+      "required": [
+        "x_axis",
+        "y_axis",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x_axis": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "y_axis": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "type": "number"
+          }
+        },
+        "values": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "type": "array",
+            "minItems": 16,
+            "maxItems": 16,
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "tableBytes": {
+      "type": "object",
+      "required": [
+        "address",
+        "length",
+        "axis_x_address",
+        "axis_y_address",
+        "axes_hex",
+        "bytes_hex",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "axis_x_address": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "axis_y_address": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "axes_hex": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})+$"
+        },
+        "bytes_hex": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})+$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "differs_from_vanos_source_cells": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "camPair": {
+      "type": "object",
+      "required": [
+        "intake",
+        "exhaust"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "intake": {
+          "type": "number"
+        },
+        "exhaust": {
+          "type": "number"
+        }
+      }
+    },
+    "fillCell": {
+      "type": "object",
+      "required": [
+        "rpm",
+        "ro",
+        "table_pct",
+        "angles",
+        "estimate",
+        "direction",
+        "write_candidate_pct"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rpm": {
+          "type": "number"
+        },
+        "ro": {
+          "type": "number"
+        },
+        "table_pct": {
+          "type": "number"
+        },
+        "angles": {
+          "type": "object",
+          "required": [
+            "stock",
+            "proposal",
+            "steps"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "stock": {
+              "$ref": "#/$defs/camPair"
+            },
+            "proposal": {
+              "$ref": "#/$defs/camPair"
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/camPair"
+              }
+            }
+          }
+        },
+        "estimate": {
+          "type": "object",
+          "required": [
+            "proposal",
+            "steps"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "proposal": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/settingEstimate"
+              }
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/stepEstimate"
+              }
+            }
+          }
+        },
+        "direction": {
+          "enum": [
+            "up",
+            "down",
+            "split"
+          ]
+        },
+        "write_candidate_pct": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "settingEstimate": {
+      "type": "object",
+      "required": [
+        "inlet_gain_pct",
+        "estimate_pct",
+        "converged",
+        "run_folder"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "inlet_gain_pct": {
+          "type": "number"
+        },
+        "estimate_pct": {
+          "type": "number"
+        },
+        "converged": {
+          "type": "boolean"
+        },
+        "run_folder": {
+          "type": "string"
+        }
+      }
+    },
+    "stepEstimate": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "not_computed",
+            "same_as_proposal",
+            "computed"
+          ]
+        },
+        "C2": {
+          "$ref": "#/$defs/settingEstimate"
+        },
+        "D2": {
+          "$ref": "#/$defs/settingEstimate"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

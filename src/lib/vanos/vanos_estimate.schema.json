@@ -1,0 +1,264 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/mushitaro/OpenWAM/Source/LightVE/estimate/vanos_estimate.schema.json",
+ "title": "VANOS estimate file, version 1 of the shape (Motion design 0.7 §4.3)",
+ "description": "Written by Source/LightVE/estimate/export_vanos_estimate.py, read by TUNER src/lib/vanos/estimate.ts. TUNER vendors a byte-identical copy (verify:vanos). Keywords used: type, const, enum, required, properties, additionalProperties, items, minItems, maxItems, minimum, maximum, pattern, $defs, $ref — nothing else, so both validators read it the same way.",
+ "type": "object",
+ "required": ["schema", "identity", "angle_units", "base", "window_deg", "vanos", "fill", "reference_candidates", "transitions", "band_estimates", "trust", "pending"],
+ "additionalProperties": false,
+ "properties": {
+  "schema": {"const": "vanos-estimate/1"},
+  "identity": {
+   "type": "object",
+   "required": ["version", "made", "previous", "changes_from_previous", "kernel", "topology", "settings", "atmosphere", "proposal", "exporter"],
+   "additionalProperties": false,
+   "properties": {
+    "version": {"type": "integer", "minimum": 1},
+    "made": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"},
+    "previous": {
+     "type": ["object", "null"],
+     "required": ["version", "file_sha256"],
+     "additionalProperties": false,
+     "properties": {"version": {"type": "integer", "minimum": 1}, "file_sha256": {"$ref": "#/$defs/sha256"}}
+    },
+    "changes_from_previous": {"type": "array", "items": {"type": "string"}},
+    "kernel": {
+     "type": "object",
+     "required": ["file", "sha256_used", "sha256_now"],
+     "additionalProperties": false,
+     "properties": {"file": {"type": "string"}, "sha256_used": {"type": "string", "pattern": "^[0-9a-f]{16,64}$"}, "sha256_now": {"$ref": "#/$defs/sha256"}}
+    },
+    "topology": {"type": "string"},
+    "settings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "atmosphere": {
+     "type": "object",
+     "required": ["pressure_mbar", "intake_temp_c"],
+     "additionalProperties": false,
+     "properties": {"pressure_mbar": {"type": "number"}, "intake_temp_c": {"type": "number"}}
+    },
+    "proposal": {
+     "type": "object",
+     "required": ["folder", "proposal_sha256", "cells_sha256", "decision", "made"],
+     "additionalProperties": false,
+     "properties": {"folder": {"type": "string"}, "proposal_sha256": {"$ref": "#/$defs/sha256"}, "cells_sha256": {"$ref": "#/$defs/sha256"}, "decision": {"type": "string"}, "made": {"type": "string"}}
+    },
+    "exporter": {"type": "string"}
+   }
+  },
+  "angle_units": {
+   "type": "object",
+   "required": ["intake", "exhaust", "note"],
+   "additionalProperties": false,
+   "properties": {
+    "intake": {"type": "object", "required": ["degkw_equals"], "additionalProperties": false, "properties": {"degkw_equals": {"const": "display - 70"}}},
+    "exhaust": {"type": "object", "required": ["degkw_equals"], "additionalProperties": false, "properties": {"degkw_equals": {"const": "128 - display"}}},
+    "note": {"type": "string"}
+   }
+  },
+  "base": {
+   "type": "object",
+   "required": ["vanos_source", "fill_source", "tables"],
+   "additionalProperties": false,
+   "properties": {
+    "vanos_source": {"$ref": "#/$defs/source"},
+    "fill_source": {"$ref": "#/$defs/source"},
+    "tables": {
+     "type": "object",
+     "required": ["KF_EVAN1_SOLL", "KF_AVAN1_SOLL", "kf_rf_soll"],
+     "additionalProperties": false,
+     "properties": {
+      "KF_EVAN1_SOLL": {"$ref": "#/$defs/tableBytes"},
+      "KF_AVAN1_SOLL": {"$ref": "#/$defs/tableBytes"},
+      "kf_rf_soll": {"$ref": "#/$defs/tableBytes"}
+     }
+    }
+   }
+  },
+  "window_deg": {"type": "number", "minimum": 1, "maximum": 30},
+  "vanos": {
+   "type": "object",
+   "required": ["maps", "cells", "step_count"],
+   "additionalProperties": false,
+   "properties": {
+    "maps": {
+     "type": "object",
+     "required": ["intake", "exhaust"],
+     "additionalProperties": false,
+     "properties": {"intake": {"$ref": "#/$defs/vanosMap"}, "exhaust": {"$ref": "#/$defs/vanosMap"}}
+    },
+    "cells": {"type": "array", "items": {"$ref": "#/$defs/vanosCell"}},
+    "step_count": {"type": "integer", "minimum": 1}
+   }
+  },
+  "fill": {
+   "type": "object",
+   "required": ["x_axis", "y_axis", "estimate_rule", "cells"],
+   "additionalProperties": false,
+   "properties": {
+    "x_axis": {"type": "array", "items": {"type": "number"}, "minItems": 20, "maxItems": 20},
+    "y_axis": {"type": "array", "items": {"type": "number"}, "minItems": 24, "maxItems": 24},
+    "estimate_rule": {"type": "string"},
+    "cells": {"type": "array", "items": {"$ref": "#/$defs/fillCell"}}
+   }
+  },
+  "reference_candidates": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["setting", "rpm", "ro", "intake_display", "exhaust_display", "inlet_pct", "stock_inlet_pct", "ratio", "use"],
+    "additionalProperties": false,
+    "properties": {
+     "setting": {"type": "string"}, "rpm": {"type": "number"}, "ro": {"type": "number"},
+     "intake_display": {"type": "number"}, "exhaust_display": {"type": "number"},
+     "inlet_pct": {"type": "number"}, "stock_inlet_pct": {"type": "number"}, "ratio": {"type": "number"},
+     "use": {"const": "reference_only"}
+    }
+   }
+  },
+  "transitions": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["map", "row_pct", "from_rpm", "to_rpm", "delta_deg", "stock_delta_deg", "demand_deg_per_s", "dme_dmax_deg_per_s", "dme_target_limited", "actuator_follows"],
+    "additionalProperties": false,
+    "properties": {
+     "map": {"$ref": "#/$defs/cam"}, "row_pct": {"type": "number"}, "from_rpm": {"type": "number"}, "to_rpm": {"type": "number"},
+     "delta_deg": {"type": "number"}, "stock_delta_deg": {"type": "number"},
+     "demand_deg_per_s": {"type": "object", "additionalProperties": {"type": "number"}},
+     "dme_dmax_deg_per_s": {"type": "number"},
+     "dme_target_limited": {"type": "boolean"},
+     "actuator_follows": {"enum": ["unknown", "yes", "no"]}
+    }
+   }
+  },
+  "band_estimates": {
+   "type": "object",
+   "required": ["status"],
+   "properties": {"status": {"enum": ["not_computed", "computed"]}, "note": {"type": "string"}, "bands": {"type": "array"}}
+  },
+  "trust": {
+   "type": "object",
+   "required": ["verified_on_car", "untrusted"],
+   "additionalProperties": false,
+   "properties": {
+    "verified_on_car": {"type": "array", "items": {"$ref": "#/$defs/range"}},
+    "untrusted": {"type": "array", "items": {"$ref": "#/$defs/range"}}
+   }
+  },
+  "pending": {
+   "type": "object",
+   "required": ["step_estimate_runs", "note"],
+   "additionalProperties": false,
+   "properties": {"step_estimate_runs": {"type": "integer", "minimum": 0}, "note": {"type": "string"}}
+  }
+ },
+ "$defs": {
+  "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+  "cam": {"enum": ["intake", "exhaust"]},
+  "source": {
+   "type": "object",
+   "required": ["file", "sha256"],
+   "additionalProperties": false,
+   "properties": {"file": {"type": "string"}, "sha256": {"$ref": "#/$defs/sha256"}}
+  },
+  "tableBytes": {
+   "type": "object",
+   "required": ["address", "length", "axis_x_address", "axis_y_address", "axes_hex", "bytes_hex", "sha256"],
+   "additionalProperties": false,
+   "properties": {
+    "address": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "length": {"type": "integer", "minimum": 1},
+    "axis_x_address": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "axis_y_address": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "axes_hex": {"type": "string", "pattern": "^([0-9a-f]{2})+$"},
+    "bytes_hex": {"type": "string", "pattern": "^([0-9a-f]{2})+$"},
+    "sha256": {"$ref": "#/$defs/sha256"},
+    "differs_from_vanos_source_cells": {"type": "integer", "minimum": 0}
+   }
+  },
+  "grid16": {
+   "type": "array", "minItems": 16, "maxItems": 16,
+   "items": {"type": "array", "minItems": 16, "maxItems": 16, "items": {"type": "number"}}
+  },
+  "vanosMap": {
+   "type": "object",
+   "required": ["x_axis", "y_axis", "stock", "proposal", "steps"],
+   "additionalProperties": false,
+   "properties": {
+    "x_axis": {"type": "array", "items": {"type": "number"}, "minItems": 16, "maxItems": 16},
+    "y_axis": {"type": "array", "items": {"type": "number"}, "minItems": 16, "maxItems": 16},
+    "stock": {"$ref": "#/$defs/grid16"},
+    "proposal": {"$ref": "#/$defs/grid16"},
+    "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/grid16"}}
+   }
+  },
+  "angle": {
+   "type": "object",
+   "required": ["display", "degkw"],
+   "additionalProperties": false,
+   "properties": {"display": {"type": "number"}, "degkw": {"type": "number"}}
+  },
+  "vanosCell": {
+   "type": "object",
+   "required": ["map", "rpm", "row_pct", "stock", "proposal", "steps", "beyond_window"],
+   "additionalProperties": false,
+   "properties": {
+    "map": {"$ref": "#/$defs/cam"}, "rpm": {"type": "number"}, "row_pct": {"type": "number"},
+    "stock": {"$ref": "#/$defs/angle"}, "proposal": {"$ref": "#/$defs/angle"},
+    "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/angle"}},
+    "beyond_window": {"type": "boolean"}
+   }
+  },
+  "camPair": {
+   "type": "object",
+   "required": ["intake", "exhaust"],
+   "additionalProperties": false,
+   "properties": {"intake": {"type": "number"}, "exhaust": {"type": "number"}}
+  },
+  "settingEstimate": {
+   "type": "object",
+   "required": ["inlet_gain_pct", "estimate_pct", "converged", "run_folder"],
+   "additionalProperties": false,
+   "properties": {"inlet_gain_pct": {"type": "number"}, "estimate_pct": {"type": "number"}, "converged": {"type": "boolean"}, "run_folder": {"type": "string"}}
+  },
+  "stepEstimate": {
+   "type": "object",
+   "required": ["status"],
+   "properties": {
+    "status": {"enum": ["not_computed", "same_as_proposal", "computed"]},
+    "C2": {"$ref": "#/$defs/settingEstimate"},
+    "D2": {"$ref": "#/$defs/settingEstimate"}
+   }
+  },
+  "fillCell": {
+   "type": "object",
+   "required": ["rpm", "ro", "table_pct", "angles", "estimate", "direction", "write_candidate_pct"],
+   "additionalProperties": false,
+   "properties": {
+    "rpm": {"type": "number"}, "ro": {"type": "number"}, "table_pct": {"type": "number"},
+    "angles": {
+     "type": "object",
+     "required": ["stock", "proposal", "steps"],
+     "additionalProperties": false,
+     "properties": {"stock": {"$ref": "#/$defs/camPair"}, "proposal": {"$ref": "#/$defs/camPair"}, "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/camPair"}}}
+    },
+    "estimate": {
+     "type": "object",
+     "required": ["proposal", "steps"],
+     "additionalProperties": false,
+     "properties": {
+      "proposal": {"type": "object", "additionalProperties": {"$ref": "#/$defs/settingEstimate"}},
+      "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/stepEstimate"}}
+     }
+    },
+    "direction": {"enum": ["up", "down", "split"]},
+    "write_candidate_pct": {"type": ["number", "null"]}
+   }
+  },
+  "range": {
+   "type": "object",
+   "required": ["rpm_from", "rpm_to", "reason"],
+   "properties": {"rpm_from": {"type": "number"}, "rpm_to": {"type": "number"}, "ro_from": {"type": "number"}, "ro_to": {"type": "number"}, "reason": {"type": "string"}}
+  }
+ }
+}

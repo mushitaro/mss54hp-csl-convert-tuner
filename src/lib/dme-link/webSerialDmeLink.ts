@@ -43,6 +43,7 @@ import {
     programmingWriteTimeoutFor,
     Ds2EncodingChecksum, parseEncodingChecksum, faultedAreas, DATA_TUNE_CHECKSUM_BITS,
     Ds2ReadBlockSize,
+    buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
 } from './ds2';
 import {
     parseSystemAddressTable, findPointer, parseAifEntries, latestPopulatedAifEntry,
@@ -3156,6 +3157,35 @@ export class WebSerialDmeLink implements DmeLink {
         // re-read after it is retried, which is what adaptationExchangeWithRetry already provides.
         await delay(ADAPT_SETTLE_MS);
         return this.readBothAdaptationBlocks();
+    }
+
+    /**
+     * Command one bank-1 VANOS cam to an absolute angle (signed whole °KW). See `DmeLink`.
+     *
+     * Under the gate like every user-initiated exchange, so it cannot interleave with a poll. The
+     * response echoes the pin in payload[0] and carries the I/O feedback code in payload[1].
+     */
+    async setVanosTarget(pin: VanosPinValue, angleDegKw: number): Promise<VanosAck> {
+        return this.withGate(async () => {
+            this.assertConnected();
+            const frame = await this.exchange(Ds2Control.SET_IO_STATUS, buildVanosTargetPayload(pin, angleDegKw));
+            if (!isPositiveResponse(frame)) {
+                throw new DmeLinkError(`DME rejected the VANOS command (status 0x${frame.controlOrStatus.toString(16)})`);
+            }
+            if (frame.payload.length < 2) throw new DmeLinkError('VANOS response carried no feedback byte');
+            return describeVanosAck(frame.payload[1]);
+        });
+    }
+
+    /** DS2 0x9F, under the gate. See `DmeLink.endDiagnosticMode`. A refusal throws; the caller decides. */
+    async endDiagnosticMode(): Promise<void> {
+        return this.withGate(async () => {
+            this.assertConnected();
+            const frame = await this.exchange(Ds2Control.END_DIAGNOSTIC_MODE, new Uint8Array(0));
+            if (!isPositiveResponse(frame)) {
+                throw new DmeLinkError(`DME refused to end the diagnostic mode (status 0x${frame.controlOrStatus.toString(16)})`);
+            }
+        });
     }
 
     /**

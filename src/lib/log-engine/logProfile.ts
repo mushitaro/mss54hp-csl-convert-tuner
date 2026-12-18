@@ -477,7 +477,7 @@ export function idleTorqueAgrees(
     return Math.abs(fromRam - fromBlock19) <= IDLE_TORQUE_TRUTH_GATE.toleranceNm;
 }
 
-export type ProcessId = 'VE' | 'EGT' | 'INERTIA' | 'IDLE' | 'LLS' | 'OBSERVE';
+export type ProcessId = 'VE' | 'EGT' | 'INERTIA' | 'IDLE' | 'LLS' | 'OBSERVE' | 'VANOS';
 
 /** A patch this run needs in the ECU before it means anything. Checked BEFORE the run, because
  *  finding out afterwards costs a drive. */
@@ -524,7 +524,9 @@ export interface LogProfile {
     runnable: boolean;
 }
 
-export const LOG_PROFILES: Record<ProcessId, LogProfile> = {
+/** Every profile written out. VANOS is built from VE below rather than written beside it — see
+ *  `vanosProfile`. */
+const WRITTEN_PROFILES = {
     IDLE: {
         id: 'IDLE', label: 'IDLE',
         // Polled by startIdleRun. Its own sample type, for the reason InertiaSample has one, plus a
@@ -888,6 +890,58 @@ export const LOG_PROFILES: Record<ProcessId, LogProfile> = {
         produces: 'Raw bytes at the addresses the plan names, beside rpm, load and throttle',
         runnable: true,
     },
+} satisfies Record<Exclude<ProcessId, 'VANOS'>, LogProfile>;
+
+/** The name of the 26-byte VANOS telegram on the VE list — the read `vanosProfile` promotes. */
+export const VANOS_CAM_READ_NAME = 'EVAN1_IST/EVAN_SOLL/AVAN1_IST/AVAN_SOLL';
+
+/**
+ * VANOS — the cam work (Motion design 0.7, TUNER ACW's VANOS tab; operator, 2026-12-18 D0/D3).
+ *
+ * A VE log with the cams on EVERY sample instead of one in eight. Built from the VE list rather than
+ * written beside it, for the reason the VE run is the reference: step 0 counts "usable samples" by
+ * the same filter a VE correction uses, and step 3 IS a VE run. A second hand-kept copy of that list
+ * would drift from it the first time a read is added to VE, and the two runs would stop describing
+ * the same car the same way.
+ *
+ * Why every sample. A cam test compares the air at one cam angle with the air at another, and a
+ * sample only counts once both banks' cams are where the command sent them (design §3.5 and §10.3).
+ * One read in eight would leave seven samples a second with no way to say so.
+ *
+ * Why RAM and not block 35. The design (§8.1) names block 35 for the cam positions. It does not
+ * carry bank 1: see the VANOS group in ramMap.ts, which traced selection 0x23 to its responder and
+ * found EVAN2/AVAN2 there but no reference to EVAN1_IST/AVAN1_IST anywhere in the DS2 handler. The
+ * RAM telegram carries the positions, the targets the map gave them, and the status bytes that say
+ * which target the controller followed.
+ *
+ * The fallback gets the same read. VE's fallback carries no RAM "deliberately": it exists for the
+ * car that refused the lambda-trim claim, and a second unproven claim would defeat it. A VANOS run
+ * has no question to answer without the cams, so the trade is the other way round here — a run on
+ * the fallback still reads them. The telegram itself is not new: the idle run reads it too.
+ *
+ * `requires: ['PATCH']` because the measurement is the VE one: the lambda trim, with the MAP
+ * compensation and the long-term learner out of the way.
+ */
+function vanosProfile(ve: LogProfile): LogProfile {
+    const isCamRead = (x: LogExchange) => x.kind === 'ram' && x.name === VANOS_CAM_READ_NAME;
+    const camRead = ve.exchanges.find(isCamRead);
+    if (!camRead) throw new Error('The VE profile no longer reads the VANOS telegram; the VANOS profile is built from it.');
+    // Every sample: the read without its lane.
+    const { every: _lane, ...everySample } = camRead;
+    void _lane;
+    return {
+        id: 'VANOS', label: 'VANOS',
+        exchanges: ve.exchanges.map(x => (isCamRead(x) ? everySample : x)),
+        fallback: [...(ve.fallback ?? []), everySample],
+        requires: ['PATCH'],
+        produces: 'The cam work: where the car can be driven, the air at each cam angle against the estimate, and the change the VANOS map and kf_rf_soll would make',
+        runnable: true,
+    };
+}
+
+export const LOG_PROFILES: Record<ProcessId, LogProfile> = {
+    ...WRITTEN_PROFILES,
+    VANOS: vanosProfile(WRITTEN_PROFILES.VE),
 };
 
 /**

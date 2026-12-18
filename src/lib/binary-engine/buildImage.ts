@@ -49,8 +49,8 @@ import { readIdleTables } from '@/lib/idle/idleTables';
 import { composeLlsTv } from '@/lib/lls/composeLlsTv';
 import type { LlsTvEdit } from '@/lib/lls/ringGain';
 import { writtenVeGrid } from '@/lib/ve-calculator/composeVeGrid';
-import type { ShapeArm } from '@/lib/ve-calculator/composeVeGrid';
-import { applyCalibrationEdits } from '@/lib/calibration/apply';
+import type { ShapeArm, VanosRfSeed } from '@/lib/ve-calculator/composeVeGrid';
+import { applyCalibrationEdits, type CalibrationApplyReport } from '@/lib/calibration/apply';
 import type { CalEdit, RunSpan } from '@/lib/calibration/edits';
 import { findEcuItem } from '@/lib/ecu-items/catalog';
 import { VECalculator } from '@/lib/ve-calculator/calculator';
@@ -87,6 +87,12 @@ export type PatchExtras = {
    * in the manifest's row locks (see lib/calibration/apply.ts).
    */
   calibrationEdits?: { edits: CalEdit[]; conflictSpans: RunSpan[] } | null;
+  /**
+   * The VANOS work's kf_rf_soll cells (step 2, Motion design §3.6). Composed with the derivation in
+   * `writtenVeGrid`, so the table keeps exactly one writer. The two VANOS maps travel beside it as
+   * `calibrationEdits`; the two are one row on the screen and are armed together.
+   */
+  vanosRfSeed?: VanosRfSeed | null;
 };
 
 /** The toggles a build reads — every one of them, resolved by the caller. No defaults in here: a
@@ -141,7 +147,23 @@ export interface BuildInput {
   extras?: PatchExtras;
 }
 
-export function buildImage({ source, base, newMap, toggles, extras }: BuildInput): ArrayBuffer {
+/** What a build did besides producing bytes. Only the CALIBRATION apply has anything to say today. */
+export interface BuildReport {
+  /** Null when no CALIBRATION edit was armed. A skipped edit is a write that would not carry what
+   *  the screen showed — the VANOS step refuses to write on one (review answer 09). */
+  calibration: CalibrationApplyReport | null;
+}
+
+export function buildImage(input: BuildInput): ArrayBuffer {
+  return buildImageReport(input).buffer;
+}
+
+/**
+ * `buildImage`, with the report the CALIBRATION apply used to throw away. Same bytes, always:
+ * `buildImage` is this with the report dropped.
+ */
+export function buildImageReport({ source, base, newMap, toggles, extras }: BuildInput): { buffer: ArrayBuffer; report: BuildReport } {
+  const report: BuildReport = { calibration: null };
   const patcher = new BinaryPatcher(source, base);
 
   // kf_rf_soll has exactly ONE writer, and everything that wants to change it passes through one
@@ -161,6 +183,7 @@ export function buildImage({ source, base, newMap, toggles, extras }: BuildInput
   const written = writtenVeGrid(
     toggles.writeVe ? newMap?.data ?? null : null,
     extras?.tunedShape ?? null,
+    extras?.vanosRfSeed ?? null,
   );
   if (written) patcher.setVETableData(written);
 
@@ -293,13 +316,13 @@ export function buildImage({ source, base, newMap, toggles, extras }: BuildInput
   // unrelated bytes, and an edit overlapping an armed writer's span is skipped inside apply
   // rather than winning by call order.
   if (extras?.calibrationEdits?.edits.length) {
-    applyCalibrationEdits(patcher, extras.calibrationEdits.edits, extras.calibrationEdits.conflictSpans);
+    report.calibration = applyCalibrationEdits(patcher, extras.calibrationEdits.edits, extras.calibrationEdits.conflictSpans);
   }
 
   // Recalculate checksum last, after all other patches have been applied
   patcher.applyChecksumCorrection();
 
-  return patcher.getBuffer();
+  return { buffer: patcher.getBuffer(), report };
 }
 
 /** Byte-for-byte equality of two images — the write gate's whole comparison. */

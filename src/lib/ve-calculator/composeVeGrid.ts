@@ -76,16 +76,43 @@ export interface ShapeArm {
 export function writtenVeGrid(
     veMap: number[][] | null,
     shape: ShapeArm | null,
+    vanosSeed: VanosRfSeed | null = null,
 ): number[][] | null {
     const composed = composeVeGrid(veMap);
-    if (!composed) return null;
-    const grid = composed.grid;
-    if (shape) {
+    // The VANOS seed alone still writes: it starts from the BASE grid it carries, so every cell it
+    // does not name is written back as BASE (and verified as such before a write — lib/vanos/change).
+    if (!composed && !vanosSeed) return null;
+    const grid = composed ? composed.grid : vanosSeed!.base.map(row => [...row]);
+    if (shape && composed) {
         for (let r = 0; r < grid.length; r++) {
             for (let c = 0; c < grid[r].length; c++) {
                 if (shape.shaped[r]?.[c]) grid[r][c] = shape.grid[r][c];
             }
         }
     }
+    if (vanosSeed) {
+        for (const cell of vanosSeed.cells) {
+            // One owner per cell: a cell the measured derivation moved off BASE is the measurement's,
+            // and the seed does not overwrite it. The plan's check before the write then finds that
+            // cell not holding the planned byte and stops the write, naming it.
+            const measured = composed && Math.abs(grid[cell.row][cell.col] - vanosSeed.base[cell.row][cell.col]) > 1e-9;
+            if (!measured) grid[cell.row][cell.col] = cell.value;
+        }
+    }
     return grid;
+}
+
+/**
+ * The VANOS work's contribution to `kf_rf_soll` (Motion design §3.6, D4): the cells whose fill the
+ * new cam angles change, each with the value it should hold — the BASE value times the air ratio
+ * the car measured at that angle (step 1) or the estimate gave. A third contributor beside the
+ * measurement and SHAPE, and like them it owns only the cells it names.
+ *
+ * It carries the BASE grid it was computed against because it can be armed with no derivation at
+ * all — the usual case: the cams change, the VE map does not otherwise.
+ */
+export interface VanosRfSeed {
+    /** 24x20 BASE values (x/1000), the grid the ratios multiply. */
+    base: number[][];
+    cells: { row: number; col: number; value: number }[];
 }

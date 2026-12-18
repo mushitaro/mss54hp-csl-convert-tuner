@@ -17,7 +17,7 @@ let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + (d ?? ''))); if (!c) fails++; };
 
 const ALL_TABS = ['startup', 'current', 'lambda', 'new', 'diff', 'log',
-    'rfkorr', 'warmup', 'inertia', 'shape', 'idle', 'lls', 'calibration', 'observe', 'cowork'];
+    'rfkorr', 'warmup', 'inertia', 'shape', 'idle', 'lls', 'calibration', 'observe', 'cowork', 'vanos'];
 
 console.log('\n[every tab has exactly one owner]');
 {
@@ -89,8 +89,10 @@ console.log('\n[MODE, which a tab set cannot speak for either]');
     const preview = selectableModes(true);
     // OBSERVE (2026-10-20): experimental, so ACW only — a research run that reads whatever the
     // operator points it at, never a tune. Production's line above is the one that must not move.
-    check('ACW offers all five',
-        JSON.stringify(preview) === JSON.stringify(['VE', 'IDLE', 'LLS', 'INERTIA', 'OBSERVE']), preview.join(', '));
+    // VANOS (2026-12-18, Motion D0/D6): experimental, ACW only — the cam work, which ends in a write
+    // of the VANOS maps and kf_rf_soll that production does not offer.
+    check('ACW offers all six',
+        JSON.stringify(preview) === JSON.stringify(['VE', 'IDLE', 'LLS', 'INERTIA', 'OBSERVE', 'VANOS']), preview.join(', '));
 
     // Every mode names a real, runnable profile -- and every runnable profile is reachable. The
     // second half is the one that would otherwise rot: a profile could be marked runnable and
@@ -227,6 +229,7 @@ console.log('\n[the WRITE rows each MODE offers]');
         EGT: ['alphan', 'shape', 'warmup', 'rfkorr'],
         IDLE: ['idle'],
         INERTIA: ['inertia'],
+        VANOS: ['vanos'],
     };
     for (const [mode, rows] of Object.entries(expect)) {
         check(`${mode} offers exactly ${rows.join(' ')}`,
@@ -243,6 +246,8 @@ console.log('\n[the WRITE rows each MODE offers]');
     check('...and VE does not', writeRowInMode('idle', 'VE') === false);
     check('INERTIA offers the inertia row', writeRowInMode('inertia', 'INERTIA') === true);
     check('...and IDLE does not', writeRowInMode('inertia', 'IDLE') === false);
+    check('VANOS offers the vanos row and no VE derivation', writeRowInMode('vanos', 'VANOS') === true && writeRowInMode('alphan', 'VANOS') === false);
+    check('...and VE does not offer the vanos row', writeRowInMode('vanos', 'VE') === false);
 
     // Rows no mode claims must survive every mode. The RESTORE and PATCH groups are not filtered at
     // all, but a typed value from the CALIBRATION tab sits in the WRITE group and is nobody's

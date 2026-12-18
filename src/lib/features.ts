@@ -36,13 +36,14 @@
  *  the page owns layout; this file only answers "may this render in this variant". */
 export type TabId =
     | 'startup' | 'current' | 'lambda' | 'new' | 'diff' | 'log'
-    | 'rfkorr' | 'warmup' | 'inertia' | 'shape' | 'idle' | 'lls' | 'calibration' | 'observe' | 'cowork';
+    | 'rfkorr' | 'warmup' | 'inertia' | 'shape' | 'idle' | 'lls' | 'calibration' | 'observe' | 'cowork'
+    | 'vanos';
 
 export type FeatureStage = 'stable' | 'experimental' | 'preview-only';
 
 export type FeatureName =
     | 've' | 'rfKorr' | 'shape' | 'idle' | 'lls' | 'inertia' | 'calibration' | 'observe' | 'sessionSync' | 'assistantBridge'
-    | 'cowork';
+    | 'cowork' | 'vanos';
 
 export const FEATURES: Record<FeatureName, { stage: FeatureStage; tabs: readonly TabId[] }> = {
     // The trunk. WARMUP is inside it, not beside it: the warmup table is generated from the VE
@@ -111,6 +112,19 @@ export const FEATURES: Record<FeatureName, { stage: FeatureStage; tabs: readonly
      * never opens its database (store.ts).
      */
     cowork: { stage: 'preview-only', tabs: ['cowork'] },
+    /**
+     * VANOS — the cam work (Motion, OpenWAM `CSL_Simulator/docs/MOTION_DESIGN.md`; operator,
+     * 2026-12-18). Drive the usual road, see where the car can be held, compare the air at the cam
+     * angles the OpenWAM calculation estimated, then write the VANOS maps and kf_rf_soll together and
+     * settle them with the VE run. The calculation stays in OpenWAM; this tab reads its estimate file
+     * (src/lib/vanos/estimate.ts).
+     *
+     * Experimental: ACW only, and in ACW open to anyone from the start (D6) — the safety lives in the
+     * code and its checks, not in an account. M1 is the shell: the mode, the record shape, the tab,
+     * and the estimate file read and checked against the loaded binary. The cam command (M5) and the
+     * writes (M6) are not here yet, so the mode owns no WRITE row.
+     */
+    vanos: { stage: 'experimental', tabs: ['vanos'] },
 };
 
 /**
@@ -148,6 +162,7 @@ export const MODE_FEATURES = {
     LLS: 'lls',
     INERTIA: 'inertia',
     OBSERVE: 'observe',
+    VANOS: 'vanos',
 } as const satisfies Record<string, FeatureName>;
 
 /** The MODE ids, as this registry knows them. */
@@ -208,6 +223,10 @@ export const MODE_TABS = {
     // The plan and the watched bytes first; LOG is the run behind them; CALIBRATION is where the
     // unnamed symbol was met, and where the name it earns is checked against the code.
     OBSERVE: ['startup', 'observe', 'log', 'calibration', 'cowork'],
+    // The drive is the screen, as in IDLE and LLS: VANOS second, LOG the evidence behind it,
+    // CALIBRATION the bytes (the two VANOS maps live in its catalog). Step 3 is not here — it is a
+    // VE run, and runs in the VE mode with the VE tabs.
+    VANOS: ['startup', 'vanos', 'log', 'calibration', 'cowork'],
 } as const satisfies Record<string, readonly TabId[]>;
 
 /**
@@ -239,6 +258,9 @@ export const MODE_WRITES = {
     INERTIA: ['inertia'],
     // Nothing. An observation run names a symbol; it never derives a value to write.
     OBSERVE: [],
+    // One row for three tables: the two VANOS maps and the kf_rf_soll cells their change reaches,
+    // written together (design §3.6, M6) through CALIBRATION edits and the ALPHA-N composition.
+    VANOS: ['vanos'],
 } as const satisfies Record<string, readonly string[]>;
 
 /**

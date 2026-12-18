@@ -240,6 +240,7 @@ function entryLine(e, entries) {
         case 'ask': what = `ASK → ${WHO[b.to]}: ${b.text}${b.about ? ` [${evidenceLine(b.about)}]` : ''}`; break;
         case 'answer': what = `ANSWER to ${b.re}: ${said(e, b.text)}`; break;
         case 'status': what = `STATUS ${b.re} → ${b.to}`; break;
+        case 'estimate': what = `ESTIMATE v${b.version} (${b.schema}) — ${b.title} [${b.attach === 'next' ? 'for the NEXT session from this car image' : 'for this session'}; file ${b.sha256.slice(0, 16)}, ${b.bytes} bytes; computed on car image ${b.base.slice(0, 16)}]${b.carriedFrom ? ` — carried from ${b.carriedFrom}` : ''}`; break;
         default: what = JSON.stringify(b);
     }
     return `- \`${where}\` ${tag}${who} ${what}  <sub>${e.id}</sub>`;

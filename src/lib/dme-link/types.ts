@@ -2,7 +2,7 @@ import { AdaptationSnapshot } from './adaptationBlocks';
 import type { SpotWindow } from './spotCheck';
 import { FlashCounterInfo } from './flashCounter';
 import { ServiceBlockPointers } from './serviceBlockReport';
-import type { Ds2EncodingChecksum, Ds2SupportedBaud } from './ds2';
+import type { Ds2EncodingChecksum, Ds2SupportedBaud, VanosAck, VanosPinValue } from './ds2';
 import type { SeedMap } from './fastEntry';
 import type { LinkEventLogSnapshot } from './linkEventLog';
 import type { TransferTimingReport } from './transferTiming';
@@ -899,6 +899,24 @@ export interface DmeLink {
      * health check a caller can act on.
      */
     keepAlive(): Promise<boolean>;
+    /**
+     * Command one bank-1 VANOS cam to an absolute angle — signed whole °KW, the live convention, not
+     * the map display (DS2 0x0C, `buildVanosTargetPayload`). The VANOS work's cam test (Motion M5).
+     *
+     * A refusal is the DME's verdict and comes back as a value: every non-zero ack is semantic, so
+     * re-sending the same command is refused the same way. Transport faults throw. The override
+     * bypasses the DME's own limits and rate limiter; the caller owns the window and the ramp
+     * (`lib/vanos/camCommand.ts`). Optional: a link without it cannot run the cam test.
+     */
+    setVanosTarget?(pin: VanosPinValue, angleDegKw: number): Promise<VanosAck>;
+    /**
+     * End the DS2 diagnostic mode (0x9F). The slave drops a VANOS override on the background cycle
+     * after `b_diag` falls (`FUN_0002c4a2`), so this is the second rung of the cam test's stop
+     * ladder (`lib/vanos/camController.ts`) — for when stopping the keep-alive alone does not end
+     * the session because the datalog's own polling keeps it open. Whether it does is the first
+     * idle test's item ③. Optional.
+     */
+    endDiagnosticMode?(): Promise<void>;
     /** Requests cancellation of an in-progress readPartialBin. Safe to call any time; no-op if idle. */
     abort(): void;
     /**

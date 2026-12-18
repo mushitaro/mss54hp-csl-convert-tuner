@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CamLink } from '@/lib/vanos/camController';
 import {
     DmeLink, DmeIdentity, LiveMeasurement, InertiaSample, RamProbeResult, TransferPhase, AdaptationSnapshot, FlashCounterInfo,
     DmeLinkError, DmeErrorKind, isServiceBlockErasedCause, ServiceBlockDump,
@@ -1188,7 +1189,30 @@ export function useDmeLink() {
         }
     }, [clearError, failWith, publishLast, setState, settleIdle]);
 
+    /**
+     * The cam test's link (Motion M5, `lib/vanos/camController.ts`). Each call reads `linkRef` when
+     * it is made, never a link pinned at render: a reconnect in the middle of a run replaces the
+     * link, and a stop that went to the old one would go nowhere. A link that cannot command the
+     * cams throws, which the controller turns into a stop.
+     */
+    const camLink = useMemo<CamLink>(() => ({
+        setVanosTarget: async (pin, angle) => {
+            const link = linkRef.current;
+            if (!link?.setVanosTarget) throw new DmeLinkError('This link cannot command the VANOS cams');
+            return link.setVanosTarget(pin, angle);
+        },
+        keepAlive: async () => (linkRef.current ? linkRef.current.keepAlive() : false),
+        endDiagnosticMode: async () => {
+            const link = linkRef.current;
+            if (!link?.endDiagnosticMode) throw new DmeLinkError('This link cannot end the diagnostic mode');
+            await link.endDiagnosticMode();
+        },
+    }), []);
+
     return {
+        camLink,
+        /** Whether the link up now can command the cams. A render-time fact, for enabling buttons. */
+        canCommandCams: state !== 'disconnected' && !!linkRef.current?.setVanosTarget,
         state,
         mockMode,
         setMockMode,

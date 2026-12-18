@@ -48,6 +48,13 @@ export async function resolve(specifier, context, nextResolve) {
  */
 let ts;
 export async function load(url, context, nextLoad) {
+    // `.json` under src/: the bundler imports JSON without an import attribute and Node refuses to.
+    // The VANOS estimate schema is the one such import (src/lib/vanos/estimate.ts) — a file shared
+    // byte for byte with OpenWAM, so it stays a .json rather than becoming a .ts copy of itself.
+    if (url.startsWith('file:') && new URL(url).pathname.endsWith('.json') && !context.importAttributes?.type) {
+        const text = await readFile(fileURLToPath(url), 'utf8');
+        return { format: 'module', source: `export default ${text};`, shortCircuit: true };
+    }
     if (!url.startsWith('file:') || !new URL(url).pathname.endsWith('.tsx')) return nextLoad(url, context);
     ts ??= (await import('typescript')).default;
     const path = fileURLToPath(url);

@@ -60,6 +60,7 @@ const KIND: Record<string, { label: string; cls: string }> = {
     answer: { label: 'ANSWER', cls: 'text-slate-300' },
     plan: { label: 'PLAN', cls: 'text-blue-400' },
     status: { label: 'STATUS', cls: 'text-slate-500' },
+    estimate: { label: 'ESTIMATE', cls: 'text-emerald-400' },
 };
 
 const WHO: Record<NotebookAuthor, string> = { driver: 'DRIVER', chat: 'CHAT', desk: 'DESK', owner: 'OWNER' };
@@ -95,6 +96,8 @@ function textOf(e: NotebookEntry, entries: readonly NotebookEntry[]): string {
         case 'note': return `「${b.text}」`;
         case 'answer': return b.text;
         case 'status': return b.to.toUpperCase();
+        // The file itself is read in the VANOS tab; the notebook says which one arrived.
+        case 'estimate': return `VANOS v${b.version} · ${b.title}`;
         default: return b.text;
     }
 }

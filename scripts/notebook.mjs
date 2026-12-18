@@ -10,6 +10,7 @@
  *   npm run notebook -- finding <session> fact "<text>" --evidence RUN:FROM-TO:CH,CH[:DECODE]
  *   npm run notebook -- finding <session> read "<text>" --sure low|mid|high [--evidence …] [--re ID]
  *   npm run notebook -- status <session> <entry id> withdrawn | agreed | disputed
+ *   npm run notebook -- estimate <session> <estimate.json> [--dry]
  *
  * Add --local to work on the local D1 (`npm run db:migrate:local` first) instead of the store.
  * Write `982`, not `#982`: PowerShell reads everything after # as a comment.
@@ -24,12 +25,25 @@
  * session.json, log.json (the current run) with binaries.json beside it — the directory the
  * analyze:* scripts read — run-<n>.json for every run, and base.bin / tuned.bin. notebook.md follows
  * the session's parents and lists their plans, questions and answers too.
+ *
+ * `pull` also writes car.bin, the session's CAR IMAGE resolved as the tab resolves it
+ * (lib/db/carImage.ts), and vanos-target.json: where a VANOS estimate computed from that image
+ * belongs. A draft is still being tuned, so the estimate is for it (`this`). A finished session's
+ * car image is the confirmed BIN: its draft NEXT child whose BASE is those bytes takes the estimate
+ * if there is one, and otherwise the session itself does, as `next`, and the tab makes the child the
+ * way NEXT always does. Nobody is asked: the session's state decides (operator, 2026-12-18).
+ * OpenWAM's `vanos_estimate.py` reads both files and computes only from car.bin.
+ *
+ * `estimate` sends a VANOS estimate file into a session as a DESK entry, gzipped
+ * (src/lib/notebook/rules.ts EstimateBody), where vanos-target.json says it belongs. It refuses a
+ * file computed on another car image than that session's.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { resolveCarImage } from '../src/lib/db/carImage.ts';
 import {
     answerBody, deskEntry, entriesOf, insertSql, mustExist, parseEvidence, parsePlanFile, planBody, renderNotebook,
 } from './notebook-desk.mjs';
@@ -145,7 +159,45 @@ function add(id, body) {
     console.log(`added ${body.kind} ${entry.id} to ${id} as DESK. The owner's device takes it in when it next opens or syncs the session.`);
 }
 
-function pull(id) {
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const arrayBuffer = (b64) => { const b = Buffer.from(b64, 'base64'); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+
+/** The session's car image, resolved from its stored records exactly as the tab resolves it. */
+async function carOf(session, bins) {
+    if (!bins?.base) return null;
+    const car = await resolveCarImage({
+        flashHistory: session.flashHistory ?? [],
+        base: arrayBuffer(bins.base),
+        tuned: bins.tuned ? arrayBuffer(bins.tuned) : null,
+        stored: bins.car ? arrayBuffer(bins.car) : null,
+    });
+    const bytes = Buffer.from(car.image);
+    return { bytes, source: car.source, sha256: sha256(bytes) };
+}
+
+/**
+ * Where an estimate computed from this session's car image belongs, from the session's state alone
+ * (see the file header): the draft itself; a finished session's draft NEXT child on those bytes; or
+ * the finished session, for the tab to make that child.
+ */
+function vanosTarget(session, car) {
+    const me = { id: session.id, seq: session.seq, label: session.label, status: session.status };
+    if (!car) return { session: me, car: null, attach: null, to: null, why: 'このセッションには BIN が無い。TUNER で現車から READ して SYNC してから計算する。' };
+    const carInfo = { sha256: car.sha256, source: car.source };
+    if (session.status === 'draft') return { session: me, car: carInfo, attach: 'this', to: me, why: 'チューニング中のセッション（下書き）なので、このセッションに付ける。' };
+    const created = query(`SELECT created_at FROM sessions WHERE id = ${q(session.id)}`)[0]?.created_at ?? 0;
+    const later = query(`SELECT id FROM sessions WHERE created_at >= ${Number(created)} AND id <> ${q(session.id)} ORDER BY created_at LIMIT 60`);
+    for (const r of later) {
+        const s = readBlob(r.id, 'session_json_gz');
+        if (s?.parentSessionId === session.id && s.status === 'draft' && s.baseSha256?.toLowerCase() === car.sha256) {
+            const child = { id: s.id, seq: s.seq, label: s.label, status: s.status };
+            return { session: me, car: carInfo, attach: 'this', to: child, why: `確定したセッションなので、その車の BIN から NEXT で作った下書き #${s.seq} に付ける。` };
+        }
+    }
+    return { session: me, car: carInfo, attach: 'next', to: me, why: '確定したセッションで、その車の BIN から始めた下書きがまだ無い。TUNER がこのセッションを開いたとき、NEXT と同じ作法で子のセッションを作り、見積もりをそこへ移す。' };
+}
+
+async function pull(id) {
     const session = readBlob(id, 'session_json_gz');
     if (!session || session.id !== id) fail('the session record does not match its id');
     const record = readBlob(id, 'log_json_gz');
@@ -181,6 +233,9 @@ function pull(id) {
         if (expected && expected.toLowerCase() !== sha) console.warn(`${kind}.bin: SHA-256 differs from the session record`);
         writeFileSync(path.join(dir, `${kind}.bin`), bytes);
     }
+    const car = await carOf(session, bins);
+    if (car) writeFileSync(path.join(dir, 'car.bin'), car.bytes);
+    writeFileSync(path.join(dir, 'vanos-target.json'), JSON.stringify(vanosTarget(session, car), null, 1));
     json('notebook.json', { session: { id, seq: session.seq, label: session.label }, entries, parents: parents.map(p => ({ id: p.session.id, seq: p.session.seq, label: p.session.label, entries: p.entries })) });
     writeFileSync(path.join(dir, 'notebook.md'), renderNotebook({ session, runs, entries, parents }));
     console.log(`#${session.seq} ${session.label}: ${runs.length} run(s), ${entries.length} notebook entries${parents.length ? `, ${parents.length} earlier session(s)` : ''}.`);
@@ -191,8 +246,33 @@ const [command, ref, ...rest] = words;
 try {
     switch (command) {
         case 'pull':
-            pull(resolveSession(ref));
+            await pull(resolveSession(ref));
             break;
+        case 'estimate': {
+            const file = rest[0];
+            if (!file || !existsSync(file)) fail('estimate needs the estimate file: estimate <session> <estimate.json>');
+            const bytes = readFileSync(file);
+            const data = JSON.parse(bytes.toString('utf8'));
+            const from = data?.identity?.session;
+            if (data?.schema !== 'vanos-estimate/2' || !from?.car_image_sha256) {
+                fail('only an estimate computed from a session\'s car image can be sent (vanos-estimate/2 with identity.session)');
+            }
+            const id = resolveSession(ref);
+            if (from.id !== id) fail(`the file was computed from session ${from.id}, not ${id}`);
+            const session = readBlob(id, 'session_json_gz');
+            const car = await carOf(session, readBlob(id, 'binaries_json_gz'));
+            if (!car || car.sha256 !== from.car_image_sha256) {
+                fail(`the session's car image is now ${car?.sha256 ?? 'missing'}; the file was computed on ${from.car_image_sha256}. Compute it again.`);
+            }
+            const target = vanosTarget(session, car);
+            add(target.to.id, {
+                kind: 'estimate', schema: data.schema, version: data.identity.version, title: data.identity.title,
+                sha256: sha256(bytes), bytes: bytes.length, base: car.sha256, attach: target.attach,
+                gz: gzipSync(bytes, { level: 9 }).toString('base64'),
+            });
+            console.log(target.why);
+            break;
+        }
         case 'plan': {
             const file = rest[0];
             if (!file || !existsSync(file)) fail('plan needs a plan file (plan.md or plan.json)');

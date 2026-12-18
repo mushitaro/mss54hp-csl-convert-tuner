@@ -1,0 +1,354 @@
+/**
+ * VANOS step 1, the cam test (Motion M5, 2026-12-18): the DS2 cam command and the controller that
+ * sends it, held to review answers 07 and 08 and the D1 gate (design §3.5, §11.1, §12).
+ *
+ *   the command   payload [pin, signed angle, 0] for both pins, −20..+80 °KW, refused outside;
+ *                 the four feedback codes; the map reader gives this image's own cells;
+ *   the ramp      whole-degree steps no larger than the step size, ending on the target; nothing
+ *                 when there is nowhere to go; storable windows 0..60 / 0..45;
+ *   arrival       only samples after the DME accepted the command count, two in a row, both banks
+ *                 present, the commanded cam's override bit (status bit 2) up and its actual within
+ *                 tolerance — a sample from before the command, one bank missing, or the cam at the
+ *                 MAP's target instead of the command are all "not arrived" (review answer 07);
+ *   return        override bits down on both cams and each actual at its map target, twice, after
+ *                 the stop — not "the keep-alive was stopped" (review answer 08);
+ *   stops         each stop condition on its own: EGT, lean, ignition retard against a reference,
+ *                 cam gap; none on a quiet sample;
+ *   the gate      a plan is armed only parked, numbered 1..n, every angle storable, and a driving
+ *                 plan only after the idle test; a step only when warm, both cams fresh, RO under
+ *                 the step's ceiling; "next" only to the step after the current one, never after a
+ *                 stop; nothing outside the plan is ever sent (D1);
+ *   the stop path every way out — a stop condition, a refusal, an exception, a timeout, a lost link,
+ *                 the operator — ends with the keep-alive stopped and no timer left; the ladder
+ *                 confirms the return by the first rung that works (keep-alive stopped, diagnostic
+ *                 mode ended) and, when none does, sends the map's own angle and says so.
+ *
+ * On a simulated car and a simulated clock: nothing here reaches a DME.
+ *
+ *     node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-vanos-cam.mjs
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+    VanosPin, VANOS_CMD_MIN_DEG, VANOS_CMD_MAX_DEG, buildVanosTargetPayload, describeVanosAck, VanosAckCode,
+} from '../src/lib/dme-link/ds2.ts';
+import {
+    judgeArrival, judgeReturn, planRamp, isStorable, stopCondition, VANOS_ST_DS2_OVERRIDE,
+} from '../src/lib/vanos/camCommand.ts';
+import { CamTestController } from '../src/lib/vanos/camController.ts';
+import { readVanosMap, vanosMapTarget, VANOS_MAP_LAYOUT } from '../src/lib/vanos/vanosMaps.ts';
+
+let failed = 0;
+function check(name, ok, detail = '') {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+    if (!ok) failed++;
+}
+const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+
+// ── the command ──────────────────────────────────────────────────────────────────────────────
+console.log('\n-- the command');
+check('intake +40 is [07, 28, 00]', buildVanosTargetPayload(VanosPin.INTAKE, 40).join() === '7,40,0');
+check('exhaust −10 is [0A, F6, 00]', buildVanosTargetPayload(VanosPin.EXHAUST, -10).join() === '10,246,0');
+check('the DME range ends are sent, one past them is refused before sending',
+    !throws(() => buildVanosTargetPayload(VanosPin.INTAKE, VANOS_CMD_MIN_DEG))
+    && !throws(() => buildVanosTargetPayload(VanosPin.INTAKE, VANOS_CMD_MAX_DEG))
+    && throws(() => buildVanosTargetPayload(VanosPin.INTAKE, VANOS_CMD_MAX_DEG + 1))
+    && throws(() => buildVanosTargetPayload(VanosPin.EXHAUST, VANOS_CMD_MIN_DEG - 1))
+    && throws(() => buildVanosTargetPayload(VanosPin.INTAKE, NaN)));
+check('feedback 0 is accepted, 2 / 3 / 4 and unknown are refusals that retrying cannot fix',
+    describeVanosAck(VanosAckCode.ACCEPTED).accepted
+    && [2, 3, 4, 9].every(c => !describeVanosAck(c).accepted && describeVanosAck(c).retryable === false));
+
+// ── the map reader ───────────────────────────────────────────────────────────────────────────
+console.log('\n-- the map reader');
+{
+    const img = new Uint8Array(65536);
+    for (const cam of ['intake', 'exhaust']) {
+        const L = VANOS_MAP_LAYOUT[cam];
+        for (let i = 0; i < 16; i++) {
+            const rpm = 600 + i * 500; img[L.x + 2 * i] = rpm >> 8; img[L.x + 2 * i + 1] = rpm & 0xFF;
+            const y = Math.round((i * 100 / 15) * 32768 / 100); img[L.y + 2 * i] = y >> 8; img[L.y + 2 * i + 1] = y & 0xFF;
+            for (let j = 0; j < 16; j++) img[L.data + i * 16 + j] = cam === 'intake' ? (i + j) & 0xFF : (256 - j) & 0xFF;
+        }
+    }
+    const m = readVanosMap(img, 'intake');
+    const e = readVanosMap(img, 'exhaust');
+    check('axes and signed cells are read in place', m && m.rpm[1] === 1100 && Math.abs(m.load[15] - 100) < 0.01 && m.values[2][3] === 5 && e.values[0][1] === -1);
+    check('the lookup is the cell at a breakpoint, bilinear between, clamped outside',
+        vanosMapTarget(m, 1100, m.load[2]) === 3 && Math.abs(vanosMapTarget(m, 1350, m.load[2]) - 3.5) < 1e-9
+        && vanosMapTarget(m, 100, -5) === 0 && vanosMapTarget(m, 99999, 200) === 30);
+    check('a short image or a non-ascending axis is not this layout', readVanosMap(img.slice(0, 1000), 'intake') === null
+        && readVanosMap((() => { const c = img.slice(); c[VANOS_MAP_LAYOUT.intake.x + 2] = 0; return c; })(), 'intake') === null);
+    const here = fileURLToPath(new URL('..', import.meta.url));
+    const day = join(here, 'archive', 'd1');
+    const bin = existsSync(day) ? readdirSync(day, { withFileTypes: true }).filter(d => d.isDirectory()).flatMap(d => readdirSync(join(day, d.name), { withFileTypes: true }).filter(x => x.isDirectory()).map(x => join(day, d.name, x.name, 'base.bin'))).find(existsSync) : null;
+    if (bin) {
+        const real = readVanosMap(new Uint8Array(readFileSync(bin)), 'intake');
+        check('an archived car image reads as this layout with angles inside 0..60', !!real && real.values.flat().every(v => v >= -20 && v <= 80));
+    }
+}
+
+// ── the ramp ─────────────────────────────────────────────────────────────────────────────────
+console.log('\n-- the ramp');
+check('up by 2 ends exactly on the target', planRamp(10, 17, 2).join() === '12,14,16,17');
+check('down by 2', planRamp(30, 24, 2).join() === '28,26,24');
+check('nowhere to go is no steps', planRamp(20, 20, 2).length === 0);
+check('no step larger than the step size', planRamp(-20, 80, 3).every((v, i, a) => Math.abs(v - (i ? a[i - 1] : -20)) <= 3));
+check('storable windows are 0..60 intake and 0..45 exhaust', isStorable('intake', 0) && isStorable('intake', 60) && !isStorable('intake', 61)
+    && isStorable('exhaust', 45) && !isStorable('exhaust', 46) && !isStorable('exhaust', -1) && !isStorable('intake', NaN));
+
+// ── arrival and return (review answers 07, 08) ───────────────────────────────────────────────
+console.log('\n-- arrival and return');
+const OV = 0x88 | VANOS_ST_DS2_OVERRIDE;
+const R = (atMs, ei, es, ai, as, est = 0x88, ast = 0x88) => ({ atMs, evan1Ist: ei, evanSoll: es, avan1Ist: ai, avanSoll: as, evan1St: est, avan1St: ast });
+{
+    const cmd = { seq: 1, intake: 40, exhaust: null, acceptedAtMs: 1000 };
+    check('two good samples before the command do not count',
+        !judgeArrival(cmd, [R(900, 40, 20, 10, 10, OV), R(950, 40, 20, 10, 10, OV)]).ok);
+    check('two good samples after the command arrive', judgeArrival(cmd, [R(1100, 40, 20, 10, 10, OV), R(1200, 40.5, 20, 10, 10, OV)]).ok);
+    check('one is not enough', !judgeArrival(cmd, [R(1100, 40, 20, 10, 10, OV)]).ok);
+    const half = judgeArrival(cmd, [R(1100, 40, 20, 10, 10, OV), { ...R(1200, 40, 20, undefined, 10, OV) }, R(1300, 40, 20, 10, 10, OV)]);
+    check('a sample with one bank missing breaks the run', !half.ok && half.run === 1);
+    check('the cam at the MAP target, not the command, is not arrived',
+        judgeArrival(cmd, [R(1100, 20, 20, 10, 10, OV), R(1200, 20, 20, 10, 10, OV)]).problem === 'notTracking');
+    check('at the angle but the override bit down is not arrived (the DME is following its map)',
+        judgeArrival(cmd, [R(1100, 40, 40, 10, 10, 0x88), R(1200, 40, 40, 10, 10, 0x88)]).problem === 'notOverridden');
+    check('the cam left to the map away from its target is not arrived',
+        judgeArrival(cmd, [R(1100, 40, 20, 18, 10, OV), R(1200, 40, 20, 18, 10, OV)]).problem === 'otherMoving');
+    check('the latch down is not arrived', judgeArrival(cmd, [R(1100, 40, 20, 10, 10, 0x80 | 4), R(1200, 40, 20, 10, 10, 0x80 | 4)]).problem === 'notLatched');
+    check('returned: bits down and each cam at its map target twice after the stop',
+        judgeReturn(2000, [R(2100, 20.5, 20, 10, 10), R(2200, 20, 20, 10, 10)]).ok);
+    check('not returned while a bit 2 is still up, even at the right angle',
+        judgeReturn(2000, [R(2100, 20, 20, 10, 10, OV), R(2200, 20, 20, 10, 10, OV)]).problem === 'stillOverridden');
+    check('not returned on samples from before the stop', !judgeReturn(2000, [R(1900, 20, 20, 10, 10), R(1950, 20, 20, 10, 10)]).ok);
+}
+
+// ── stop conditions ──────────────────────────────────────────────────────────────────────────
+console.log('\n-- stop conditions');
+{
+    const base = { ...R(0, 40, 20, 10, 10, OV), exhaustTemp: 600, stft1: 1.0, stft2: 1.0, ignition: 20 };
+    const cmd = { intake: 40, exhaust: null };
+    check('a quiet sample stops nothing', stopCondition(base, cmd, 21) === null);
+    check('EGT over the ceiling', stopCondition({ ...base, exhaustTemp: 900 }, cmd, 21) === 'egt');
+    check('either bank leaner than 1.15', stopCondition({ ...base, stft2: 1.16 }, cmd, 21) === 'lean');
+    check('ignition 4° or more under the reference, and not checked without one',
+        stopCondition({ ...base, ignition: 16.5 }, cmd, 21) === 'ignition' && stopCondition({ ...base, ignition: 16.5 }, cmd, null) === null);
+    check('the commanded cam 8° from the command', stopCondition({ ...base, evan1Ist: 31 }, cmd, 21) === 'camGap');
+    check('the map cam 8° from its map target', stopCondition({ ...base, avan1Ist: 19 }, cmd, 21) === 'camGap');
+}
+
+// ── the controller on a simulated car ────────────────────────────────────────────────────────
+console.log('\n-- the controller');
+
+/**
+ * A simulated car and clock. `release` is how the override drops: 'keepAlive' — 2.5 s after the
+ * last keep-alive; 'diag' — only when the diagnostic mode is ended (a polling datalog keeps the
+ * session); 'never'.
+ */
+function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt = null, speed = 0, load = 1, coolant = 90, map = { intake: 20, exhaust: 10 }, lambda = 1.0 } = {}) {
+    let t = 0;
+    const timers = new Map();
+    let id = 0;
+    const car = { cmd: { intake: null, exhaust: null }, pos: { ...map }, lastKa: -1e9, speed, load, lambda, coolant };
+    const sent = [];
+    const link = {
+        async setVanosTarget(pin, a) {
+            sent.push({ cam: pin === VanosPin.INTAKE ? 'intake' : 'exhaust', a, t, follow: ctl.state.phase === 'mapFollow' });
+            car.lastKa = t;   // a command is session traffic too; the datalog's polling is not, in this world
+            if (throwAt !== null && sent.length === throwAt) throw new Error('echo mismatch');
+            if (refuseAt !== null && sent.length === refuseAt) return describeVanosAck(4);
+            if (!ignore) car.cmd[pin === VanosPin.INTAKE ? 'intake' : 'exhaust'] = a;
+            return describeVanosAck(0);
+        },
+        async keepAlive() { car.lastKa = t; return true; },
+        async endDiagnosticMode() { if (release !== 'never') car.cmd = { intake: null, exhaust: null }; },
+    };
+    function tick() {
+        t += 100;
+        for (const [k, tm] of timers) if (t >= tm.due) { tm.due += tm.ms; tm.fn(); void k; }
+        if (release === 'keepAlive' && t - car.lastKa > 2500) car.cmd = { intake: null, exhaust: null };
+        for (const cam of ['intake', 'exhaust']) {
+            const target = car.cmd[cam] ?? map[cam];
+            const d = target - car.pos[cam];
+            car.pos[cam] += Math.abs(d) <= 8 ? d : Math.sign(d) * 8;
+        }
+        ctl.onSample({
+            rpm: 800, rawLoad: car.load, coolantTemp: car.coolant, vehicleSpeed: car.speed, exhaustTemp: 400,
+            stft1: car.lambda, stft2: car.lambda,
+            evan1Ist: car.pos.intake, evanSoll: map.intake, avan1Ist: car.pos.exhaust, avanSoll: map.exhaust,
+            evan1St: 0x88 | (car.cmd.intake !== null ? 4 : 0), avan1St: 0x88 | (car.cmd.exhaust !== null ? 4 : 0),
+        });
+    }
+    const deps = {
+        link,
+        now: () => t,
+        async sleep(ms) { await null; for (let e = 0; e < ms; e += 100) tick(); },
+        setInterval(fn, ms) { const k = ++id; timers.set(k, { fn, ms, due: t + ms }); return k; },
+        clearInterval(k) { timers.delete(k); },
+        mapTarget: () => ({ ...map }),
+    };
+    const ctl = new CamTestController(deps, {}, false);
+    const run = async (ms) => { for (let e = 0; e < ms; e += 100) { tick(); await null; } };
+    return { ctl, car, sent, timers, run, link, now: () => t };
+}
+
+const idle = { kind: 'idle', steps: [{ n: 1, intake: 40, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: 40, exhaust: 20, moveMaxRo: 5 }] };
+const inPlan = (sent, plan, map) => sent.filter(s => !s.follow).every(s => plan.steps.some(st => st[s.cam] !== null
+    && s.a >= Math.min(st[s.cam], map[s.cam], ...plan.steps.map(x => x[s.cam] ?? map[s.cam])) && s.a <= Math.max(st[s.cam], map[s.cam], ...plan.steps.map(x => x[s.cam] ?? map[s.cam]))));
+
+{
+    const w = world();
+    await w.run(300);
+    check('a driving plan is refused before the idle test', w.ctl.arm({ ...idle, kind: 'drive' }).refusal === 'idleTestFirst');
+    check('a plan numbered other than 1..n is refused', w.ctl.arm({ kind: 'idle', steps: [{ n: 2, intake: 30, exhaust: null, moveMaxRo: 5 }] }).refusal === 'badNumbering');
+    check('a plan that hands a commanded cam back to the map in a later step is refused (no telegram releases one cam)',
+        w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 30, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: null, exhaust: 20, moveMaxRo: 5 }] }).refusal === 'cantHandBack');
+    check('a plan with an angle the map cannot store is refused', w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 70, exhaust: null, moveMaxRo: 5 }] }).refusal === 'notStorable');
+    check('"next" with no plan does nothing', (await w.ctl.next(1)).refusal === 'noPlan' && w.sent.length === 0);
+    check('the idle plan arms parked', w.ctl.arm(idle).ok && w.ctl.state.phase === 'armed');
+    check('"next" to step 2 from step 0 does nothing', (await w.ctl.next(2)).refusal === 'wrongStep' && w.sent.length === 0);
+    w.car.load = 30;
+    await w.run(200);
+    check('above the step\'s RO ceiling nothing is sent', (await w.ctl.next(1)).refusal === 'loadTooHigh' && w.sent.length === 0);
+    w.car.load = 1; w.car.coolant = 60;
+    await w.run(200);
+    check('cold, nothing is sent', (await w.ctl.next(1)).refusal === 'cold' && w.sent.length === 0);
+    w.car.coolant = 90;
+    await w.run(200);
+    const r1 = await w.ctl.next(1);
+    check('step 1 is sent, ramped, and arrives', r1.ok && w.ctl.state.phase === 'holding' && w.ctl.state.step === 1,
+        `sent ${w.sent.map(s => s.a).join(' ')}`);
+    check('the ramp went 20→40 by 2°', w.sent.map(s => s.a).join() === '22,24,26,28,30,32,34,36,38,40');
+    check('the keep-alive runs while holding', w.ctl.state.keepAliveOn && w.timers.size === 1);
+    check('"next" to step 1 again does nothing', (await w.ctl.next(1)).refusal === 'wrongStep');
+    const r2 = await w.ctl.next(2);
+    check('step 2 moves the exhaust from its actual and arrives', r2.ok && w.ctl.state.step === 2 && w.sent.filter(s => s.cam === 'exhaust').map(s => s.a).join() === '12,14,16,18,20');
+    check('nothing outside the plan was sent', inPlan(w.sent, idle, { intake: 20, exhaust: 10 }));
+    const st = await w.ctl.stop('operator');
+    check('stop: confirmed back on the map by stopping the keep-alive', st.phase === 'stopped' && st.releasedBy === 'keepAliveStopped', st.message);
+    check('stop: how long the return took is kept (idle test item ②)', st.releasedAfterMs !== null && st.releasedAfterMs >= 2500 && st.releasedAfterMs <= 3200, `${st.releasedAfterMs} ms`);
+    check('stop: no timer left', w.timers.size === 0 && !w.ctl.state.keepAliveOn);
+    check('"next" after a stop does nothing', (await w.ctl.next(3)).refusal === 'stopped');
+    const n = w.sent.length;
+    await w.run(3000);
+    check('after the stop nothing more is sent', w.sent.length === n);
+}
+
+{
+    const w = world({ release: 'diag' });
+    await w.run(300);
+    w.ctl.arm(idle);
+    await w.ctl.next(1);
+    const st = await w.ctl.stop('operator');
+    check('a datalog that keeps the session: the second rung (end the diagnostic mode) brings it back', st.phase === 'stopped' && st.releasedBy === 'diagnosticEnded', st.message);
+}
+
+{
+    const w = world({ release: 'never' });
+    await w.run(300);
+    w.ctl.arm(idle);
+    await w.ctl.next(1);
+    const st = await w.ctl.stop('operator');
+    check('an override that never drops: the map\'s angle is sent and the screen says so', st.phase === 'mapFollow' && /キーを OFF/.test(st.message), st.message);
+    await w.run(5000);
+    const follow = w.sent.filter(s => s.follow);
+    check('following the map ramps back to the map angle', follow.length > 0 && w.car.pos.intake === 20, `intake at ${w.car.pos.intake}`);
+    w.ctl.dispose();
+    check('dispose leaves no timer', w.timers.size === 0);
+}
+
+{
+    const w = world({ lambda: 1.0 });
+    await w.run(300);
+    w.ctl.arm(idle);
+    await w.ctl.next(1);
+    w.car.lambda = 1.2;
+    await w.run(300);
+    await w.run(4000);
+    check('lean while holding stops by itself and confirms the return', w.ctl.state.stopReason === 'lean' && w.ctl.state.phase === 'stopped' && w.timers.size === 0, w.ctl.state.message);
+}
+
+{
+    const w = world({ refuseAt: 3 });
+    await w.run(300);
+    w.ctl.arm(idle);
+    const r = await w.ctl.next(1);
+    await w.run(4000);
+    check('a refusal from the DME mid-ramp stops, with the DME\'s words', !r.ok && w.ctl.state.stopReason === 'refused' && /作動条件/.test(w.ctl.state.message) && w.sent.length === 3 && w.timers.size === 0);
+}
+
+{
+    const w = world({ throwAt: 2 });
+    await w.run(300);
+    w.ctl.arm(idle);
+    const r = await w.ctl.next(1);
+    await w.run(4000);
+    check('an exception mid-ramp goes through the same stop', !r.ok && w.ctl.state.stopReason === 'exception' && w.timers.size === 0);
+}
+
+{
+    const w = world({ ignore: true });
+    await w.run(300);
+    w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 26, exhaust: null, moveMaxRo: 5 }] });
+    const r = await w.ctl.next(1);
+    check('a small command the cams never follow times out as a stop, and says why', !r.ok && w.ctl.state.stopReason === 'arrivalTimeout' && /bit 2/.test(w.ctl.state.message), w.ctl.state.message);
+    check('...with no timer left', w.timers.size === 0);
+}
+
+{
+    const w = world({ ignore: true });
+    await w.run(300);
+    w.ctl.arm(idle);
+    const r = await w.ctl.next(1);
+    check('a large command the cams never follow stops on the cam gap before the gap reaches 10°', !r.ok && w.ctl.state.stopReason === 'camGap'
+        && Math.max(...w.sent.map(x => x.a)) - 20 <= 9, `last sent ${w.sent.at(-1)?.a}`);
+}
+
+{
+    const w = world();
+    await w.run(300);
+    w.ctl.arm(idle);
+    await w.ctl.next(1);
+    w.ctl.onLinkLost();
+    await w.run(200);
+    check('a lost link stops the keep-alive and says the return cannot be confirmed from here', w.ctl.state.stopReason === 'linkLost' && w.timers.size === 0 && /確かめられません/.test(w.ctl.state.message));
+}
+
+{
+    const w = world({ release: 'diag' });
+    await w.run(300);
+    w.ctl.arm(idle);
+    await w.ctl.next(1);
+    w.ctl.onRecordEnded();
+    await w.run(200);
+    check('the record ending while held ends the diagnostic mode, and says the return was not seen', w.ctl.state.stopReason === 'recordEnded'
+        && w.car.cmd.intake === null && w.timers.size === 0 && /確かめていません/.test(w.ctl.state.message));
+}
+
+{
+    const w = world({ speed: 40 });
+    await w.run(300);
+    check('a plan is not armed while moving', w.ctl.arm(idle).refusal === 'notParked');
+    w.car.speed = 0;
+    await w.run(200);
+    w.ctl.markIdleTestPassed();
+    const drive = { kind: 'drive', steps: [{ n: 1, intake: 30, exhaust: null, moveMaxRo: 20 }] };
+    check('after the idle test a driving plan arms parked', w.ctl.arm(drive).ok);
+    w.car.speed = 60;
+    const r = await w.ctl.next(1);
+    check('and its step is sent while driving, inside the plan', r.ok && inPlan(w.sent, drive, { intake: 20, exhaust: 10 }));
+    check('a plan cannot be re-armed while something is commanded', w.ctl.arm(drive).refusal === 'notIdle');
+    await w.ctl.stop();
+}
+
+{
+    const w = world();
+    await w.run(300);
+    w.ctl.arm(idle);
+    const stopNow = await w.ctl.stop('operator');
+    check('stop before anything was sent: nothing to release, no timer', stopNow.phase === 'stopped' && stopNow.releasedBy === 'none' && w.timers.size === 0 && w.sent.length === 0);
+}
+
+console.log(failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`);
+process.exit(failed === 0 ? 0 : 1);

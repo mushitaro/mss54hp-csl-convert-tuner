@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BinaryParser } from '@/lib/binary-engine/parser';
 import { readPatchStatus } from '@/lib/binary-engine/patcher';
-import { buildImage, type PatchExtras } from '@/lib/binary-engine/buildImage';
+import { buildImageReport, type BuildReport, type PatchExtras } from '@/lib/binary-engine/buildImage';
 import type { VEMap } from '@/lib/types';
 import type { LlsTvEdit } from '@/lib/lls/ringGain';
 import { MAP_DIMENSIONS } from '@/config/constants';
@@ -104,7 +104,8 @@ export function writeClaimsTune(
     || !!extras?.tunedShape
     || !!extras?.tunedIdleTv
     || !!extras?.tunedLlsTv?.length
-    || (extras?.calibrationEdits?.edits.length ?? 0) > 0;
+    || (extras?.calibrationEdits?.edits.length ?? 0) > 0
+    || !!extras?.vanosRfSeed;
 }
 
 export function useBinaryFile() {
@@ -294,9 +295,21 @@ export function useBinaryFile() {
     settings?: ToggleOverrides,
     extras?: PatchExtras,
     source?: ArrayBuffer | null,
-  ): ArrayBuffer | null => {
+  ): ArrayBuffer | null => buildPatchedReport(newMap, settings, extras, source)?.buffer ?? null;
+
+  /**
+   * `buildPatchedBuffer` with the build's report — what the CALIBRATION apply applied and skipped.
+   * The VANOS step checks a write against its plan with it before the device is touched (review
+   * answer 09). Same inputs, same bytes: `buildPatchedBuffer` is this with the report dropped.
+   */
+  const buildPatchedReport = (
+    newMap: VEMap | null,
+    settings?: ToggleOverrides,
+    extras?: PatchExtras,
+    source?: ArrayBuffer | null,
+  ): { buffer: ArrayBuffer; report: BuildReport } | null => {
     if (!binaryBuffer) return null;
-    return buildImage({
+    return buildImageReport({
       source: source ?? carImage ?? binaryBuffer,
       base: binaryBuffer,
       newMap,
@@ -440,6 +453,7 @@ export function useBinaryFile() {
     loadFromBuffer,
     clear,
     buildPatchedBuffer,
+    buildPatchedReport,
     buildFileName,
     downloadBin,
   };
