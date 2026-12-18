@@ -36,9 +36,10 @@ import { readSupporters } from '@/lib/supporters';
  * reads as a bibliography honours no one, and this is the one screen in the app whose whole purpose
  * is to honour someone.
  *
- * The supporters — people who bought MILE for this tool on MESH and agreed to be named — are in the
+ * The supporters — people who brewed MOROMI for this tool on MESH and agreed to be named — are in the
  * colophon, not among the entries: the entries record whose work this rests on, the colophon where
- * the work goes and who carries it. Names only, most MILE first, never a figure. They are written
+ * the work goes and who carries it. Names only, most MOROMI first, never a figure. MESH names no one
+ * since 2026-12-02 (operator), so the list is empty and only the MESH line shows. They are written
  * into the page at build time (scripts/inject-supporters.mjs), so reading them costs no request and
  * production still makes only its update check; a dev server has none and shows only the MESH line.
  *
@@ -82,11 +83,11 @@ const TEXT = {
             + '同文書では、コミュニティによる報告と、本解析による導出（未検証を含む）とを'
             + '区別しています。',
         build: 'ビルド',
-        meshLead: '本ツールは TSUNAGI のコミュニティに繋がっています。研究の続きと、支えてくださる方々の一覧は',
+        meshLead: '本ツールは TSUNAGI のコミュニティに繋がっています。研究の続きは',
         meshTail: 'に。',
         supportersLead: 'このツールを支えてくださっている方々',
         supportersOthers: 'ほか、名前を出さずに支えてくださっている方々',
-        supportersAsOf: (date: string) => `${date} 時点・MILE の多い順`,
+        supportersAsOf: (date: string) => `${date} 時点・MOROMI の多い順`,
     },
     en: {
         title: 'CREDITS',
@@ -121,11 +122,11 @@ const TEXT = {
             + 'docs/ecu-logic/90-sources.md, which distinguishes what was reported by the community '
             + 'from what was derived here and remains unverified.',
         build: 'Build',
-        meshLead: 'This tool is part of the TSUNAGI community. The research continues, and the people who carry it are listed, at',
+        meshLead: 'This tool is part of the TSUNAGI community. The research continues at',
         meshTail: '.',
         supportersLead: 'Carried by',
         supportersOthers: '…and others who chose not to be named',
-        supportersAsOf: (date: string) => `As of ${date}, most MILE first`,
+        supportersAsOf: (date: string) => `As of ${date}, most MOROMI first`,
     },
 };
 
