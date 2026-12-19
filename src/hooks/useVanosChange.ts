@@ -4,6 +4,10 @@
  * Step 2 of the VANOS work, CHANGE (Motion design §3.6): the cells to write and whether they are on
  * the next write. Owned by the page, because the write path reads it — the tab only edits it.
  *
+ * When the session's simulation puts a map on other breakpoints, the page offers them here and the
+ * plan is on them by default: the cells are found on the new axes, and the write rebuilds the table
+ * on them, axes and values together (owner, 2026-12-18). Taking them off returns to the car's axes.
+ *
  * One plan, one manifest row (VANOS): the two VANOS maps and kf_rf_soll are armed and disarmed
  * together, so a person cannot send cams without the fuel that goes with them.
  *
@@ -15,11 +19,15 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import {
-    nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, withTables,
-    type ChangePlan, type TablesSnapshot, type VanosRow,
+    axesFor, nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, withTables,
+    type AxisInput, type ChangePlan, type TablesSnapshot, type VanosAxes, type VanosRow,
 } from '@/lib/vanos/change';
+import type { CamName } from '@/lib/vanos/vanosMaps';
 
 export type { VanosRow };
+
+/** Breakpoints a simulation puts the maps on, offered to the plan (owner, 2026-12-18: axes are written). */
+export interface OfferedAxes { axes: AxisInput[]; label: string }
 
 const BEFORE_KEY = 'tuner.vanos.beforeTest';
 const HISTORY_KEY = 'tuner.vanos.history';
@@ -40,6 +48,27 @@ function save(key: string, value: unknown) {
 export function useVanosChange(source: ArrayBuffer | null) {
     const [rows, setRows] = useState<VanosRow[]>([]);
     const [armed, setArmedState] = useState(false);
+    // The simulation's breakpoints, and whether the plan is on them. A row's cell is a row and column
+    // of the axes it was added on, so changing the axes empties the plan rather than re-labelling it.
+    const [offered, setOffered] = useState<OfferedAxes | null>(null);
+    const [onOffered, setOnOffered] = useState(true);
+    const active = useMemo<AxisInput[]>(() => (offered && onOffered ? offered.axes : []), [offered, onOffered]);
+    const offerAxes = useCallback((o: OfferedAxes | null) => {
+        setOffered(prev => {
+            if (JSON.stringify(prev) === JSON.stringify(o)) return prev;
+            setRows([]);
+            setArmedState(false);
+            return o;
+        });
+    }, []);
+    const setOfferedAxesOn = useCallback((on: boolean) => {
+        setOnOffered(on);
+        setRows([]);
+        setArmedState(false);
+    }, []);
+    /** The axes the plan's cells are on: the image's, or the simulation's when the plan uses them. */
+    const axesOf = useCallback((cam: CamName): VanosAxes | null =>
+        (source ? axesFor(new Uint8Array(source), cam, active) : null), [source, active]);
     const [restore, setRestore] = useState<{ target: RestoreTarget; plan: ChangePlan } | null>(null);
     const [beforeTest, setBeforeTest] = useState<TablesSnapshot | null>(() => load(BEFORE_KEY, null));
     const [history, setHistory] = useState<TablesSnapshot[]>(() => load(HISTORY_KEY, []));
@@ -48,10 +77,10 @@ export function useVanosChange(source: ArrayBuffer | null) {
         if (restore) return restore.plan;
         if (!source || rows.length === 0) return null;
         const img = new Uint8Array(source);
-        const { input, refused } = rowsToInput(img, rows);
+        const { input, refused } = rowsToInput(img, rows, active);
         const p = planChange(img, input);
         return { ...p, refused: [...refused, ...p.refused] };
-    }, [source, rows, restore]);
+    }, [source, rows, restore, active]);
 
     /** Armed only with a plan that refuses nothing and changes something. */
     const armable = !!plan && plan.refused.length === 0 && plan.cells.length > 0;
@@ -65,16 +94,16 @@ export function useVanosChange(source: ArrayBuffer | null) {
         for (const cam of ['intake', 'exhaust'] as const) {
             const deg = cam === 'intake' ? step.intake : step.exhaust;
             if (deg === null) continue;
-            const cell = nearestVanosCell(img, cam, step.rpm, step.ro);
+            const cell = nearestVanosCell(img, cam, step.rpm, step.ro, axesFor(img, cam, active));
             add.push({
                 id: `${cam}:${cell.row}:${cell.col}`, cam, row: cell.row, col: cell.col, degKw: deg,
-                ratio: step.ratio, why: `手順 1 の段 ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %）`,
+                ratio: step.ratio, why: `カム角を比べた段 ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %）`,
             });
         }
         setRestore(null);
         setArmedState(false);
         setRows(prev => [...prev.filter(r => !add.some(a => a.id === r.id)), ...add]);
-    }, [source]);
+    }, [source, active]);
 
     const updateRow = useCallback((id: string, patch: Partial<Pick<VanosRow, 'degKw' | 'ratio' | 'why'>>) => {
         setArmedState(false);
@@ -121,6 +150,7 @@ export function useVanosChange(source: ArrayBuffer | null) {
     }, [source]);
 
     return {
+        offered, onOffered: !!offered && onOffered, offerAxes, setOfferedAxesOn, axesOf,
         rows, addFromStep, updateRow, removeRow,
         plan, armable, armed: isArmed, setArmed,
         restore: restore?.target ?? null, planRestore, cancelRestore,

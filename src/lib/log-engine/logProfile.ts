@@ -934,7 +934,7 @@ function vanosProfile(ve: LogProfile): LogProfile {
         exchanges: ve.exchanges.map(x => (isCamRead(x) ? everySample : x)),
         fallback: [...(ve.fallback ?? []), everySample],
         requires: ['PATCH'],
-        produces: 'The cam work: where the car can be driven, the air at each cam angle against the estimate, and the change the VANOS map and kf_rf_soll would make',
+        produces: 'The cam work: where the car can be driven, the air at each cam angle against the simulation, and the change the VANOS map and kf_rf_soll would make',
         runnable: true,
     };
 }

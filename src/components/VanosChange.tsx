@@ -11,8 +11,10 @@ import type { StepRatio } from '@/lib/vanos/stepResult';
 /**
  * CHANGE — step 2 of the VANOS work (Motion design §3.6; M6).
  *
- * Builds the plan the next write carries: the VANOS cells step 1 compared, each at the nearest
- * breakpoint, and the kf_rf_soll cells their change reaches at the air ratio step 1 measured. It
+ * Builds the plan the next write carries: the VANOS cells the cam test compared, each at the nearest
+ * breakpoint, and the kf_rf_soll cells their change reaches at the air ratio the car measured. When
+ * the session's simulation puts a map on other breakpoints, the plan is on them (a checkbox takes
+ * it back to the car's) and the write rebuilds that table on them, axes and values together. It
  * goes on the write as ONE manifest row (VANOS), and the page checks the built bytes against the
  * plan before the device is touched; this panel shows that check. Writing is a person's press on
  * the hub, as every write is.
@@ -23,8 +25,11 @@ const LABEL = 'text-[10px] font-bold tracking-widest uppercase';
 const TEXT = {
     en: {
         title: 'CHANGE',
-        what: 'Write only the angles step 1 compared, into the VANOS cell nearest where each was held, with kf_rf_soll multiplied by the air ratio step 1 measured in every cell that change reaches. One manifest row, VANOS, carries both: off is both off.',
-        results: 'STEP 1 RESULTS',
+        what: 'Write only the angles the cam test compared, into the VANOS cell nearest where each was held, with kf_rf_soll multiplied by the air ratio the car measured in every cell that change reaches. One manifest row, VANOS, carries both: off is both off.',
+        axesOn: 'Write on the simulation\'s axes',
+        axesWhat: 'The axis and the values are written together, as one table rebuilt on the new axis: each cell is the car\'s map read where the DME would read it, then the angles of the plan go in. Taking this off puts the plan back on the car\'s axes (the plan empties).',
+        shift: 'Rebuilding alone moves the DME\'s target here (kf_rf_soll does not follow it):',
+        results: 'CAM TEST RESULTS',
         noResults: 'No held step yet in this page.',
         add: 'Add to the plan',
         plan: 'PLAN',
@@ -34,7 +39,7 @@ const TEXT = {
         cells: (v: number, r: number) => `${v} VANOS cell(s), ${r} kf_rf_soll cell(s) change.`,
         refused: 'Not writable until fixed:',
         arm: 'On the next write (manifest row VANOS)',
-        checkOk: (n: number) => `Checked against a dry build: exactly the ${n} planned cells change, nothing else in the three tables.`,
+        checkOk: (n: number, axes: number) => `Checked against a dry build: exactly the ${n} planned cells${axes ? ` and ${axes} axis run(s)` : ''} change, nothing else in the three tables.`,
         checkBad: 'The dry build does not match the plan; the write will stop before the device:',
         restoreTitle: 'GO BACK',
         before: 'Before the test',
@@ -49,8 +54,11 @@ const TEXT = {
     },
     ja: {
         title: 'CHANGE',
-        what: '手順 1 で比べ終えた角度だけを、それを保った所にいちばん近い VANOS のセルへ書き、その変更が届く kf_rf_soll のセルを手順 1 で測った空気の比で掛けます。マニフェストの一つの行（VANOS）が両方を運び、切れば両方切れます。',
-        results: '手順 1 の結果',
+        what: 'カム角を指令して比べ終えた角度だけを、それを保った所にいちばん近い VANOS のセルへ書き、その変更が届く kf_rf_soll のセルを、車で測った空気の比で掛けます。マニフェストの一つの行（VANOS）が両方を運び、切れば両方切れます。',
+        axesOn: 'シミュレーションの軸で書く',
+        axesWhat: '軸と値をまとめて、一つの表として作り直して書きます。新しい軸の上の各セルは、いまのマップを DME が読むのと同じ読み方で読んだ値にし、そこへ案の角度を入れます。外すと、車のいまの軸の案に戻ります（案は空になります）。',
+        shift: '軸を作り直すだけで、DME の目標角がここで変わります（kf_rf_soll はこの分を追いません）：',
+        results: 'カム角を比べた結果',
         noResults: 'このページでは、まだ保った段がありません。',
         add: '案に入れる',
         plan: '案',
@@ -60,7 +68,7 @@ const TEXT = {
         cells: (v: number, r: number) => `VANOS のセル ${v} 個、kf_rf_soll のセル ${r} 個が変わります。`,
         refused: '直すまで書けません：',
         arm: '次の書き込みに載せる（マニフェストの VANOS の行）',
-        checkOk: (n: number) => `組み立てを試して照合しました：予定の ${n} セルだけが変わり、三つの表のほかは何も変わりません。`,
+        checkOk: (n: number, axes: number) => `組み立てを試して照合しました：予定の ${n} セル${axes ? `と軸 ${axes} 本` : ''}だけが変わり、三つの表のほかは何も変わりません。`,
         checkBad: '試しに組み立てたバイトが案と合いません。書き込みは機器に触る前に止まります：',
         restoreTitle: '戻す',
         before: '試験の前',
@@ -85,6 +93,10 @@ function problemText(p: CheckProblem, ja: boolean): string {
             return ja
                 ? `${p.table} の 0x${p.address.toString(16).toUpperCase()} が予定の外で ${p.before} → ${p.found}`
                 : `${p.table} 0x${p.address.toString(16).toUpperCase()} changed outside the plan, ${p.before} → ${p.found}`;
+        case 'axisNotPlanned':
+            return ja
+                ? `${p.axis.table} の${p.axis.axis === 'x' ? '回転数' : '開度'}の軸（0x${p.axis.address.toString(16).toUpperCase()}）が予定の ${p.axis.after.join(' ')} ではなく ${p.found.join(' ')}`
+                : `${p.axis.table} ${p.axis.axis === 'x' ? 'rpm' : 'AQ_REL'} axis (0x${p.axis.address.toString(16).toUpperCase()}) holds ${p.found.join(' ')}, planned ${p.axis.after.join(' ')}`;
         case 'baseMoved':
             return ja ? '案を作ったあとで、元の BIN の三つの表が変わった（案を作り直す）' : 'The three tables changed since the plan was made (make it again)';
         case 'skipped':
@@ -117,10 +129,10 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
         return () => clearInterval(id);
     }, []);
 
-    const maps = cam.maps;
+    // On the axes the plan is on, which are the simulation's when it uses them.
     const cellLabel = (c: 'intake' | 'exhaust', row: number, col: number) => {
-        const m = maps?.[c];
-        return m ? `${m.rpm[col]} × ${m.load[row].toFixed(1)}` : `[${row}][${col}]`;
+        const m = change.axesOf(c);
+        return m ? `${m.rpm[col]} × ${m.ro[row].toFixed(1)}` : `[${row}][${col}]`;
     };
     const plan = change.plan;
     const vCells = plan?.cells.filter(c => c.table !== 'kf_rf_soll').length ?? 0;
@@ -144,11 +156,22 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
                             {r.ratio === null ? r.missing : `${t.ratio} ${r.ratio.toFixed(3)} (n ${r.heldN}/${r.baseN})`}
                         </span>
                         <button type="button" disabled={r.rpm === null || !!change.restore}
-                            className={`${LABEL} flex items-center gap-1 text-blue-400 hover:text-blue-300 disabled:opacity-30`}
+                            className={`${LABEL} flex items-center gap-1 text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}
                             onClick={() => change.addFromStep(r)}><ListPlus className="w-3 h-3" />{t.add}</button>
                     </div>
                 ))}
             </div>
+
+            {change.offered && !restoreName && (
+                <div className="space-y-1">
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-200">
+                        <input type="checkbox" checked={change.onOffered} onChange={e => change.setOfferedAxesOn(e.target.checked)} />
+                        {t.axesOn}
+                    </label>
+                    <p className="text-[11px] text-slate-300">{change.offered.label}</p>
+                    <p className="text-[11px] leading-relaxed text-slate-500">{t.axesWhat}</p>
+                </div>
+            )}
 
             <div className="space-y-1">
                 <div className={`${LABEL} text-slate-500`}>{t.plan}</div>
@@ -172,13 +195,18 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
                                     <td><input className="w-16 rounded bg-slate-800 px-1 font-mono" value={r.ratio === null ? '' : String(r.ratio)}
                                         onChange={e => { const s = e.target.value.trim(); const v = Number(s); change.updateRow(r.id, { ratio: s === '' || !Number.isFinite(v) ? null : v }); }} /></td>
                                     <td className="text-slate-500">{r.why}</td>
-                                    <td><button type="button" className="text-[10px] text-slate-500 hover:text-red-400" onClick={() => change.removeRow(r.id)}>{t.remove}</button></td>
+                                    <td><button type="button" className="text-[10px] text-slate-500 hover:text-red-400 max-[899px]:min-h-[40px] max-[899px]:min-w-[40px]" onClick={() => change.removeRow(r.id)}>{t.remove}</button></td>
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 )}
                 {plan && <p className="text-[11px] text-slate-300">{t.cells(vCells, rCells)}</p>}
+                {plan && plan.axisShift.length > 0 && (
+                    <p className="text-[11px] text-amber-300">
+                        {t.shift} {plan.axisShift.map(s => `${s.table} ${s.rpm.toLocaleString('en-US')} rpm ${ja ? '最大' : 'up to'} ${s.maxDeg}°`).join('、')}
+                    </p>
+                )}
                 {plan && plan.refused.length > 0 && (
                     <div className="text-[11px] text-amber-400">
                         {t.refused}
@@ -191,7 +219,7 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
                 </label>
                 {lockReason && <p className="text-[11px] text-amber-400">{lockReason}</p>}
                 {check && (check.ok
-                    ? <p className="text-[11px] text-emerald-400">{t.checkOk(plan?.cells.length ?? 0)}</p>
+                    ? <p className="text-[11px] text-emerald-400">{t.checkOk(plan?.cells.length ?? 0, plan?.axes.length ?? 0)}</p>
                     : (
                         <div className="text-[11px] text-red-400">
                             {t.checkBad}
@@ -207,14 +235,14 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
                     <div key={key} className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
                         <span>{name}：<span className="font-mono">{at ? at.slice(0, 16).replace('T', ' ') : t.notYet}</span></span>
                         <button type="button" disabled={!at}
-                            className={`${LABEL} flex items-center gap-1 text-blue-400 hover:text-blue-300 disabled:opacity-30`}
+                            className={`${LABEL} flex items-center gap-1 text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}
                             onClick={() => setRestoreMsg(change.planRestore(key))}><RotateCcw className="w-3 h-3" />{t.planBack}</button>
                     </div>
                 ))}
                 {restoreMsg && <p className="text-[11px] text-amber-400">{restoreMsg}</p>}
                 <div className="flex flex-wrap items-center gap-3">
-                    {change.restore && <button type="button" className={`${LABEL} text-slate-400 hover:text-slate-200`} onClick={change.cancelRestore}>{t.cancel}</button>}
-                    <button type="button" className={`${LABEL} text-slate-400 hover:text-slate-200`} onClick={change.markBeforeTest}>{t.markBefore}</button>
+                    {change.restore && <button type="button" className={`${LABEL} text-slate-400 hover:text-slate-200 max-[899px]:min-h-[40px]`} onClick={change.cancelRestore}>{t.cancel}</button>}
+                    <button type="button" className={`${LABEL} text-left text-slate-400 hover:text-slate-200 max-[899px]:min-h-[40px]`} onClick={change.markBeforeTest}>{t.markBefore}</button>
                 </div>
                 <p className="text-[11px] text-slate-500">{t.stock}</p>
             </div>

@@ -10,6 +10,12 @@ import { useEdgeFade } from '@/hooks/useEdgeFade';
 interface Props {
     mapData: VEMap;
     diffData?: number[][]; // Percentage diff
+    /**
+     * The unit a diff is written in, after the number. '%' unless the caller says otherwise: every
+     * diff this grid drew was a percentage until the VANOS tabs, whose CHANGE of a cam angle or of
+     * the valve overlap is in degrees and was printed as "+15.0%" (2026-12-19).
+     */
+    diffUnit?: string;
     hitData?: number[][]; // Hit counts
     weightData?: number[][]; // [NEW] Cell Weights
     className?: string;
@@ -42,6 +48,13 @@ interface Props {
     cellNote?: (row: number, col: number) => string | undefined;
     /** Cells to render as inert — present, readable, and not part of the result. */
     mutedCells?: boolean[][];
+    /**
+     * Cells that have NO value, drawn as a dot with no fill. Not the same as muted: a muted cell
+     * holds a number that is not part of the result, a blank one holds nothing. VANOS DIFFERENCE
+     * needs it — ACTUAL exists only where the field test drove, and an empty cell printed as
+     * "0.0%" would read as "measured, and no different" (2026-12-19).
+     */
+    blankCells?: boolean[][];
     /**
      * Which cells the evidence gate accepted, straight from the calculation that made this map.
      *
@@ -196,10 +209,10 @@ const LEGEND = {
         written: '書き換え対象',
         full: (n: number) => `${n} サンプル以上 — これ以上走っても得るものは少ない`,
         evidence: '濃さは値ではなく証拠の量です。同じタブの 3D 面は逆に、値そのもので塗ります。',
-        deadBand: (p: string) => `${p}% 未満 — 無色。動かす意味のない差`,
+        deadBand: (p: string, u: string) => `${p}${u} 未満 — 無色。動かす意味のない差`,
         leaner: '減量側（値が下がった）',
         richer: '増量側（値が上がった）',
-        ramp: (p: string) => `濃さは差の大きさで、${p}% で上限に達します。`,
+        ramp: (p: string, u: string) => `濃さは差の大きさで、${p}${u} で上限に達します。`,
         plain: 'このグリッドは塗りません。色は文字色だけが意味を持ちます。',
     },
     en: {
@@ -211,10 +224,10 @@ const LEGEND = {
         full: (n: number) => `${n}+ samples — little left to gain by driving it again`,
         evidence: 'The fill is how much EVIDENCE a cell has, not its value. The 3D surface on the '
             + 'same tab is the other way round: it colours by the value.',
-        deadBand: (p: string) => `under ${p}% — left unpainted, not a difference worth acting on`,
+        deadBand: (p: string, u: string) => `under ${p}${u} — left unpainted, not a difference worth acting on`,
         leaner: 'less (the value came down)',
         richer: 'more (the value went up)',
-        ramp: (p: string) => `Depth is the size of the difference, and stops deepening at ${p}%.`,
+        ramp: (p: string, u: string) => `Depth is the size of the difference, and stops deepening at ${p}${u}.`,
         plain: 'This grid is not filled. Only the text colour carries meaning here.',
     },
 };
@@ -225,11 +238,11 @@ const LEGEND = {
  * state change in the page rebuilt the whole grid twice over.
  */
 export const MapEditor: React.FC<Props> = React.memo(function MapEditor({
-    mapData, diffData, hitData, weightData, className, bottomInset, zoom = 1,
+    mapData, diffData, diffUnit = '%', hitData, weightData, className, bottomInset, zoom = 1,
     rowLabel = 'RO %', colLabel = 'RPM', valueLabel = 'RF %',
     rowFormat = (v: number) => v.toFixed(2),
     valueFormat = (v: number) => v.toFixed(3),
-    cellNote, mutedCells, acceptedData,
+    cellNote, mutedCells, blankCells, acceptedData,
     coverageThin = COVERAGE_THIN_DEFAULT, coverageOk = COVERAGE_OK_DEFAULT,
     onCellSelect, selected, rowRange, cellTint,
 }) {
@@ -255,11 +268,11 @@ export const MapEditor: React.FC<Props> = React.memo(function MapEditor({
         if (diffData) {
             return {
                 bands: [
-                    { fill: 'transparent', label: lg.deadBand(String(DIFF_DEAD_BAND)) },
+                    { fill: 'transparent', label: lg.deadBand(String(DIFF_DEAD_BAND), diffUnit) },
                     { fill: swatch(DIFF_BLUE, 0.45), label: lg.leaner },
                     { fill: swatch(DIFF_RED, 0.45), label: lg.richer },
                 ],
-                footer: lg.ramp(DIFF_SATURATES_AT.toFixed(1)),
+                footer: lg.ramp(DIFF_SATURATES_AT.toFixed(1), diffUnit),
             };
         }
         if (hitData) {
@@ -277,7 +290,7 @@ export const MapEditor: React.FC<Props> = React.memo(function MapEditor({
             };
         }
         return { bands: [], footer: lg.plain };
-    }, [diffData, hitData, acceptedData, coverageThin, coverageOk, lg]);
+    }, [diffData, diffUnit, hitData, acceptedData, coverageThin, coverageOk, lg]);
 
     // The rows to draw, as indices into the full map. Clamped rather than validated: a range that
     // runs off the end of a shorter table should show what there is, not throw in a render.
@@ -442,6 +455,8 @@ export const MapEditor: React.FC<Props> = React.memo(function MapEditor({
                                 }
 
                                 const muted = mutedCells?.[rowIdx]?.[colIdx] ?? false;
+                                const blank = blankCells?.[rowIdx]?.[colIdx] ?? false;
+                                if (blank) { style = {}; textColor = 'text-slate-600'; }
                                 const note = cellNote?.(rowIdx, colIdx);
                                 // Last word on the text colour, after the coverage and diff rules
                                 // have had theirs — a caller supplying this knows something about
@@ -480,7 +495,7 @@ export const MapEditor: React.FC<Props> = React.memo(function MapEditor({
                                             + (note ? `\n${note}` : '')}
                                     >
                                         <span className={textColor}>
-                                            {diffData ? `${val > 0 ? '+' : ''}${val.toFixed(1)}%` : valueFormat(val)}
+                                            {blank ? '·' : diffData ? `${val > 0 ? '+' : ''}${val.toFixed(1)}${diffUnit}` : valueFormat(val)}
                                         </span>
                                         {diff !== 0 && Math.abs(val - diff) > 0.001 && (!diffData) && ( /* Only show small diff tag if val != diff (i.e. not in Diff View) */
                                             <span className="absolute bottom-0 right-0 text-[8px] opacity-70 px-0.5">

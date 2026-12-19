@@ -184,17 +184,22 @@ function vanosTarget(session, car) {
     const me = { id: session.id, seq: session.seq, label: session.label, status: session.status };
     if (!car) return { session: me, car: null, attach: null, to: null, why: 'このセッションには BIN が無い。TUNER で現車から READ して SYNC してから計算する。' };
     const carInfo = { sha256: car.sha256, source: car.source };
-    if (session.status === 'draft') return { session: me, car: carInfo, attach: 'this', to: me, why: 'チューニング中のセッション（下書き）なので、このセッションに付ける。' };
+    // A session can show the VANOS tab only in MODE VANOS, and MODE is fixed by its first log. So a
+    // draft takes the estimate itself only while it is VANOS or still has no log; otherwise the
+    // estimate goes to a draft continuing from it on the same car image (operator, 2026-12-18:
+    // 「まだチューニング中のBINなら継続紐づきセッションで」), made by NEXT when there is none yet.
+    const fits = s => s.status === 'draft' && (s.process === 'VANOS' || !s.hasLog);
+    if (fits(session)) return { session: me, car: carInfo, attach: 'this', to: me, why: session.process === 'VANOS' ? 'チューニング中で VANOS のモードのセッションなので、このセッションに付ける。' : 'チューニング中で、まだ走行の記録が無いセッションなので、このセッションに付ける（VANOS タブを見るには MODE を VANOS に）。' };
     const created = query(`SELECT created_at FROM sessions WHERE id = ${q(session.id)}`)[0]?.created_at ?? 0;
     const later = query(`SELECT id FROM sessions WHERE created_at >= ${Number(created)} AND id <> ${q(session.id)} ORDER BY created_at LIMIT 60`);
     for (const r of later) {
         const s = readBlob(r.id, 'session_json_gz');
-        if (s?.parentSessionId === session.id && s.status === 'draft' && s.baseSha256?.toLowerCase() === car.sha256) {
+        if (s?.parentSessionId === session.id && fits(s) && s.baseSha256?.toLowerCase() === car.sha256) {
             const child = { id: s.id, seq: s.seq, label: s.label, status: s.status };
-            return { session: me, car: carInfo, attach: 'this', to: child, why: `確定したセッションなので、その車の BIN から NEXT で作った下書き #${s.seq} に付ける。` };
+            return { session: me, car: carInfo, attach: 'this', to: child, why: `${session.status === 'draft' ? '走行の記録があってモードが変えられない' : '確定した'}セッションなので、その車の BIN から NEXT で作った下書き #${s.seq} に付ける。` };
         }
     }
-    return { session: me, car: carInfo, attach: 'next', to: me, why: '確定したセッションで、その車の BIN から始めた下書きがまだ無い。TUNER がこのセッションを開いたとき、NEXT と同じ作法で子のセッションを作り、見積もりをそこへ移す。' };
+    return { session: me, car: carInfo, attach: 'next', to: me, why: `${session.status === 'draft' ? '走行の記録があってモードが変えられない' : '確定した'}セッションで、その車の BIN から続く下書きがまだ無い。TUNER がこのセッションを開いたとき、NEXT と同じ作法で子のセッションを作り、MODE を VANOS にしてシミュレーションをそこへ移す。` };
 }
 
 async function pull(id) {
@@ -250,7 +255,7 @@ try {
             break;
         case 'estimate': {
             const file = rest[0];
-            if (!file || !existsSync(file)) fail('estimate needs the estimate file: estimate <session> <estimate.json>');
+            if (!file || !existsSync(file)) fail('estimate needs the simulation file: estimate <session> <estimate.json>');
             const bytes = readFileSync(file);
             const data = JSON.parse(bytes.toString('utf8'));
             const from = data?.identity?.session;

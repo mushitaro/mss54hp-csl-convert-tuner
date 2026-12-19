@@ -59,7 +59,7 @@ const TEXT = {
         excludedAs: 'left out:',
         mapHead: 'Where the drives went (VE-usable samples per cell; colour = share that is model-usable)',
         checksHead: 'What can be checked with this driving',
-        needEstimate: 'Load an estimate file to see which cells the cams matter in.',
+        needEstimate: 'Load a simulation to see which cells the cams matter in.',
         possible: 'Possible',
         notPossible: 'Not possible this time',
         proposals: 'Small additions that would open more',
@@ -108,7 +108,7 @@ const TEXT = {
         excludedAs: '除いた理由：',
         mapHead: '走れた領域（セルごとの VE に使えるサンプル数。色はそのうちモデルに使える割合）',
         checksHead: 'この走り方で、今回できる検証',
-        needEstimate: '見積もりファイルを読むと、カムが効くセルと重ねて出します。',
+        needEstimate: 'シミュレーションのファイルを読むと、カムが効くセルと重ねて出します。',
         possible: 'できる検証',
         notPossible: '今回はできないもの',
         proposals: '少し足すと見られるようになる所',
@@ -118,7 +118,7 @@ const TEXT = {
         hold: (per: number, total: number, perPass: number) => `保つ形：1 設定に ${per} 回、全部で ${total} 回（いまは 1 回あたり使えるサンプル ${perPass.toFixed(1)}）`,
         pull: (per: number, total: number, gear: number, rate: number) => `${gear} 速で引く形：1 設定に ${per} 本、全部で ${total} 本（${rate.toFixed(0)} rpm/秒）`,
         measureOnly: 'C2 と D2 で向きが割れる：書かずに測る点',
-        effect: '見積もり',
+        effect: 'シミュレーション',
         notReason: {
             notDriven: '走れていない',
             noUsable: '通ったが、使えるサンプルが無い',
@@ -133,7 +133,8 @@ interface Props {
     sessionId: string | null;
     /** Reads the session's stored runs. Null when nothing can be read (no session). */
     loadRuns: (() => Promise<VanosRunInput[]>) | null;
-    estimate: VanosEstimate | null;
+    /** Version 1's cells, or version 2's read as them (fillView). */
+    estimate: Pick<VanosEstimate, 'fill'> | null;
 }
 
 export default function VanosBaseline({ sessionId, loadRuns, estimate }: Props) {
@@ -195,7 +196,7 @@ export default function VanosBaseline({ sessionId, loadRuns, estimate }: Props) 
                 <button
                     type="button"
                     disabled={!loadRuns || busy}
-                    className={`${LABEL} flex items-center gap-1.5 text-blue-400 transition hover:text-blue-300 disabled:text-slate-600`}
+                    className={`${LABEL} flex items-center gap-1.5 text-blue-400 transition hover:text-blue-300 disabled:text-slate-600 max-[899px]:min-h-[40px]`}
                     onClick={() => void recount()}
                 >
                     <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />{t.recount}
@@ -245,10 +246,10 @@ export default function VanosBaseline({ sessionId, loadRuns, estimate }: Props) 
                                             </span>
                                             <span className="font-mono text-slate-500">{r.samples.length} / {usable} / {model}</span>
                                             {r.excluded === undefined ? (
-                                                <button type="button" className="text-blue-400 hover:text-blue-300"
+                                                <button type="button" className="text-blue-400 hover:text-blue-300 max-[899px]:min-h-[40px]"
                                                     onClick={() => { setAsking(r.run); setReason(''); }}>{t.exclude}</button>
                                             ) : (
-                                                <button type="button" className="text-blue-400 hover:text-blue-300"
+                                                <button type="button" className="text-blue-400 hover:text-blue-300 max-[899px]:min-h-[40px]"
                                                     onClick={() => mark(r.run, null)}>{t.restore}</button>
                                             )}
                                             {r.excluded !== undefined && <span className="text-slate-500">{t.excludedAs} {r.excluded}</span>}
@@ -262,9 +263,9 @@ export default function VanosBaseline({ sessionId, loadRuns, estimate }: Props) 
                                                     placeholder={t.reasonPrompt}
                                                     className="min-w-0 flex-1 rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-600"
                                                 />
-                                                <button type="button" disabled={!reason.trim()} className="text-blue-400 disabled:text-slate-600"
+                                                <button type="button" disabled={!reason.trim()} className="text-blue-400 disabled:text-slate-600 max-[899px]:min-h-[40px]"
                                                     onClick={() => { mark(r.run, reason.trim()); setAsking(null); }}>{t.ok}</button>
-                                                <button type="button" className="text-slate-400" onClick={() => setAsking(null)}>{t.cancel}</button>
+                                                <button type="button" className="text-slate-400 max-[899px]:min-h-[40px]" onClick={() => setAsking(null)}>{t.cancel}</button>
                                             </div>
                                         )}
                                     </li>

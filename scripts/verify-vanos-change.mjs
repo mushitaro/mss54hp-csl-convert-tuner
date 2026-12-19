@@ -8,7 +8,9 @@
  *     a byte that is not the planned one, a change outside the plan, a BASE that moved, an edit the
  *     CALIBRATION apply skipped, a cell the measured derivation owns;
  *   - nothing outside the three tables and the checksum slots changes;
- *   - "before the test" restores the three tables byte for byte through the same build and check.
+ *   - "before the test" restores the three tables byte for byte through the same build and check;
+ *   - a VANOS map's breakpoints are written WITH its values, as one table rebuilt on the new axes
+ *     (owner, 2026-12-18), checked whole, and restored whole.
  */
 import { readFileSync } from 'node:fs';
 import { buildImage, buildImageReport, sameBytes } from '../src/lib/binary-engine/buildImage.ts';
@@ -16,9 +18,10 @@ import { readLogicPatches } from '../src/lib/binary-engine/patcher.ts';
 import {
     CHANGE_TABLES, VANOS_PARAM_IDS, planChange, checkBuild, restorePlan, readRfGrid, tablesFingerprint,
     readRfAxes, nearestVanosCell, reachedRfCells, snapshotTables, withTables, rowsToInput,
+    rebuildOnAxes, axesFor, readVanosAxes,
 } from '../src/lib/vanos/change.ts';
 import { stepRatios } from '../src/lib/vanos/stepResult.ts';
-import { readVanosMap } from '../src/lib/vanos/vanosMaps.ts';
+import { readVanosMap, vanosMapTarget } from '../src/lib/vanos/vanosMaps.ts';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -189,9 +192,84 @@ console.log('\n[back to "before the test"]');
 }
 {
     const otherAxes = base.slice();
-    otherAxes[CHANGE_TABLES.KF_EVAN1_SOLL.x + 1] ^= 1;
+    otherAxes[CHANGE_TABLES.kf_rf_soll.x + 1] ^= 1;
     const back = restorePlan(B, otherAxes, 'before the test');
-    check('a target with other breakpoints is refused, not half-restored', back.refused.some(r => r.what.includes('KF_EVAN1_SOLL')));
+    check('a target with other kf_rf_soll breakpoints is refused, not half-restored', back.refused.some(r => r.what.includes('kf_rf_soll')));
+}
+
+console.log('\n[a VANOS map\'s axis written with its values: 7,000 rpm out, 3,500 rpm in (owner, 2026-12-18)]');
+{
+    const g = CHANGE_TABLES.KF_EVAN1_SOLL;
+    const oldX = readVanosAxes(base, 'intake').rpm;
+    check('the mock\'s intake axis has 7,000 and not 3,500', oldX.includes(7000) && !oldX.includes(3500), oldX.join(' '));
+    const newX = [...oldX.filter(v => v !== 7000), 3500].sort((a, b) => a - b);
+    const c35 = newX.indexOf(3500);
+    const ROW = 15;
+    const want = 25;
+    const ap = planChange(base, {
+        vanos: [{ cam: 'intake', row: ROW, col: c35, degKw: want, why: 'step 1 at 3,500 rpm' }],
+        rf: [],
+        axes: [{ cam: 'intake', x: newX, why: 'v3' }],
+    });
+    check('nothing refused', ap.refused.length === 0, JSON.stringify(ap.refused));
+    check('one breakpoint run planned: the intake rpm axis, old and new', ap.axes.length === 1 && ap.axes[0].axis === 'x'
+        && ap.axes[0].address === g.x && ap.axes[0].after.join() === newX.join() && ap.axes[0].before.join() === oldX.join());
+    const axisEdit = ap.edits.find(e => e.address === g.x);
+    check('the axis travels as its own edit: 16 × u16 at the x axis, catalog id of the map', !!axisEdit && axisEdit.bits === 16 && !axisEdit.signed
+        && axisEdit.count === 16 && axisEdit.paramId === VANOS_PARAM_IDS.intake);
+    check('...beside the values edit, and the exhaust map is not touched', ap.edits.length === 2 && ap.edits.every(e => e.paramId === VANOS_PARAM_IDS.intake));
+    const rebuilt = rebuildOnAxes(base, 'intake', newX, Array.from({ length: 16 }, (_, i) => u16(base, g.y + 2 * i)));
+    let kept = true;
+    newX.forEach((rpm, c) => {
+        const old = oldX.indexOf(rpm);
+        if (old < 0) return;
+        for (let r = 0; r < 16; r++) if (rebuilt[r * 16 + c] !== imap.values[r][old]) kept = false;
+    });
+    check('a kept breakpoint keeps its column, every row', kept);
+    let between = true;
+    for (let r = 0; r < 16; r++) if (rebuilt[r * 16 + c35] !== Math.round(vanosMapTarget(imap, 3500, imap.load[r]))) between = false;
+    check('the new 3,500 column is the car\'s map read at 3,500 rpm as the DME interpolates it', between);
+    const { buffer: b2, report: rep2 } = buildWith(MOCK, ap);
+    const B2 = u8(b2);
+    check('the apply wrote both runs and skipped nothing', rep2.calibration?.applied.length === 2 && rep2.calibration.skipped.length === 0);
+    check('the built image holds the new axis', readVanosAxes(B2, 'intake').rpm.join() === newX.join());
+    check('...and the planned angle in the 3,500 column', s8(B2[g.data + ROW * 16 + c35]) === want);
+    const ok2 = checkBuild(ap, base, B2, rep2);
+    check('the check passes', ok2.ok, JSON.stringify(ok2.problems.slice(0, 3)));
+    const ch = diff(MOCK, b2);
+    const axisByte = (a) => a >= g.x && a < g.x + 32;
+    check('every changed byte is a planned cell or a byte of the planned axis', ch.every(a => axisByte(a) || ap.cells.some(c => c.address === a)),
+        ch.filter(a => !axisByte(a) && !ap.cells.some(c => c.address === a)).map(a => a.toString(16)).join());
+    const off = B2.slice();
+    off[g.x + 2 * c35 + 1] ^= 1;
+    const r3 = checkBuild(ap, base, off, rep2);
+    check('an axis byte that is not the planned one: axisNotPlanned', !r3.ok && r3.problems.some(p => p.kind === 'axisNotPlanned' && p.axis.table === 'KF_EVAN1_SOLL'));
+    const noAxis = planChange(base, { vanos: [{ cam: 'intake', row: ROW, col: c35, degKw: want, why: '' }], rf: [] });
+    const r4 = checkBuild(noAxis, base, B2, rep2);
+    check('the same bytes against a plan without the axis: the axis is outside the plan', !r4.ok && r4.problems.some(p => p.kind === 'unplannedChange' && p.table === 'KF_EVAN1_SOLL' && axisByte(p.address)));
+    const bad1 = planChange(base, { vanos: [], rf: [], axes: [{ cam: 'intake', x: [...newX].reverse(), why: '' }] });
+    const bad2 = planChange(base, { vanos: [], rf: [], axes: [{ cam: 'intake', x: newX.slice(1), why: '' }] });
+    check('an axis not strictly ascending, or not 16 long: refused', bad1.refused.length === 1 && bad2.refused.length === 1);
+
+    // Where the next write puts a held step: on the new axis.
+    const on = axesFor(base, 'intake', [{ cam: 'intake', x: newX, why: '' }]);
+    const near = nearestVanosCell(base, 'intake', 3480, 99, on);
+    check('3,480 rpm lands in the new 3,500 column', near.rpm === 3500 && near.col === c35, `${near.rpm}`);
+    const reach = reachedRfCells(base, 'intake', near.row, near.col, on);
+    const rfAx = readRfAxes(base);
+    const rpms = [...new Set(reach.map(c => rfAx.rpm[c.col]))];
+    check('...and reaches kf_rf_soll strictly between its new neighbours (3,100 and 4,000): 3,900', rpms.join() === '3900', rpms.join());
+    const { input } = rowsToInput(base, [{ id: 'x', cam: 'intake', row: near.row, col: near.col, degKw: want, ratio: 1.03, why: 'step' }], [{ cam: 'intake', x: newX, why: 'v3' }]);
+    const ap2 = planChange(base, input);
+    check('rows on the new axis carry the axis into the plan', ap2.refused.length === 0 && ap2.axes.length === 1 && ap2.rfSeed !== null);
+
+    // Back to "before the test": axis and values together, byte for byte.
+    const back = restorePlan(B2, base, 'before the test');
+    check('restoring across a moved axis: nothing refused', back.refused.length === 0, JSON.stringify(back.refused));
+    check('...the old axis is planned back', back.axes.length === 1 && back.axes[0].after.join() === oldX.join());
+    const { buffer: b3, report: rep3 } = buildWith(b2, back, { source: b2, toggles: seeded(b2) });
+    check('...the restore build passes the same check', checkBuild(back, B2, u8(b3), rep3).ok);
+    check('...and the whole image is the mock again outside the checksum slots', diff(b3, MOCK).length === 0);
 }
 
 console.log('\n[a seed with nothing to change writes nothing]');

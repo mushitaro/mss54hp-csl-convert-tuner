@@ -67,7 +67,7 @@ interface FillEstimate {
     proposal?: { C2?: { inlet_gain_pct?: number }; D2?: { inlet_gain_pct?: number } };
 }
 
-export function cellEffects(estimate: VanosEstimate): CellEffect[] {
+export function cellEffects(estimate: Pick<VanosEstimate, 'fill'>): CellEffect[] {
     return estimate.fill.cells.map(c => {
         const e = (c as FillCell & { estimate?: FillEstimate }).estimate?.proposal;
         const c2 = typeof e?.C2?.inlet_gain_pct === 'number' ? e.C2.inlet_gain_pct : null;
@@ -142,7 +142,7 @@ function crosses(p: Pull, lo: number, hi: number): boolean {
 }
 
 export function todaysChecks(
-    estimate: VanosEstimate, baseline: Baseline, axes: MapAxes, options: Partial<CheckOptions> = {},
+    estimate: Pick<VanosEstimate, 'fill'>, baseline: Baseline, axes: MapAxes, options: Partial<CheckOptions> = {},
 ): TodaysChecks {
     const o: CheckOptions = { ...CHECK_DEFAULTS, ...options };
     const period = baseline.samplePeriodS;

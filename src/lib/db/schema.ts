@@ -6,7 +6,7 @@ import type { LogDataPoint, VEMap, LogFilterConfig, InterpolationPoint } from '@
 import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
 import type { EgasMeasurement, InertiaSample, IdleSample } from '@/lib/dme-link/types';
 import type { LlsSample } from '@/lib/lls/fromLog';
-import type { PlannedCell } from '@/lib/vanos/change';
+import type { PlannedAxis, PlannedCell } from '@/lib/vanos/change';
 import type { CalEdit } from '@/lib/calibration/edits';
 import type { HighDeltaGuard } from '@/lib/ve-calculator/highDeltaGuard';
 
@@ -161,7 +161,8 @@ export interface TuneSettings {
      * from, the fingerprint of the three tables it was planned on, and which restore it was if it
      * was one. A record of what was sent, not a way to re-arm it. Absent before the field existed.
      */
-    vanosChange?: { cells: PlannedCell[]; baseTables: string; restore: 'beforeTest' | 'previous' | null };
+    /** `axes`: breakpoint runs the write rebuilt its map on (absent before 2026-12-18, and when none moved). */
+    vanosChange?: { cells: PlannedCell[]; axes?: PlannedAxis[]; baseTables: string; restore: 'beforeTest' | 'previous' | null };
     /**
      * What a K HOLD drive says about the 300 / 400 rows of KF_RF_KORR_DRREL (highDeltaGuard.ts):
      * how many samples reached Δ* >= 300 with the loop running in cells the same drive showed

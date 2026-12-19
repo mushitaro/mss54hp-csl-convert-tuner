@@ -18,7 +18,12 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { axisChanges, checkBaseV2, compareTest, estimateMayWrite, parseEstimateV2, planFor } from '../src/lib/vanos/estimateV2.ts';
+import { axisChanges, checkBaseV2, compareTest, estimateMayWrite, fillView, parseEstimateV2, planFor, proposalAxes, testFillView } from '../src/lib/vanos/estimateV2.ts';
+import { cellEffects } from '../src/lib/vanos/checks.ts';
+import { scoreSteps } from '../src/lib/vanos/score.ts';
+import { CHANGE_TABLES, axesFor, checkBuild, nearestVanosCell, planChange, rebuildOnAxes, readVanosAxes } from '../src/lib/vanos/change.ts';
+import { buildImageReport } from '../src/lib/binary-engine/buildImage.ts';
+import { readLogicPatches } from '../src/lib/binary-engine/patcher.ts';
 import { carriedEstimates, forCarImage, sessionEstimates, unpackEstimate, wantsNext } from '../src/lib/vanos/notebookEstimate.ts';
 import { entryProblem } from '../src/lib/notebook/rules.ts';
 import { CamTestController } from '../src/lib/vanos/camController.ts';
@@ -66,8 +71,14 @@ if (!existsSync(`${DATA}/estimate.json`)) {
     check('it moves the intake axis: 7,000 out, 3,500 in; the exhaust axis stays', axisChanges(s)
         && JSON.stringify(s.maps.intake.axis_removed) === '[7000]' && JSON.stringify(s.maps.intake.axis_added) === '[3500]'
         && s.maps.exhaust.axis_added.length === 0 && s.maps.exhaust.axis_removed.length === 0);
-    check('so it is never writable, whatever the flag says', !estimateMayWrite(s) && !estimateMayWrite({ ...s, writable: true }));
+    // Owner, 2026-12-18: other breakpoints no longer stop a write; the file's own flag is what it says.
+    check('other breakpoints no longer decide: the flag does', !estimateMayWrite(s) && estimateMayWrite({ ...s, writable: true }));
     check('the reason is on the file', typeof s.not_writable_because === 'string' && s.not_writable_because.length > 20);
+    const offered = proposalAxes(s);
+    check('the breakpoints offered to CHANGE: the intake rpm axis only, as the proposal has it',
+        offered?.axes.length === 1 && offered.axes[0].cam === 'intake' && !offered.axes[0].y
+        && offered.axes[0].x.join() === s.maps.intake.proposal.x_axis.join(), JSON.stringify(offered?.axes));
+    check('...said in words: 7,000 out, 3,500 in', /7,000 rpm/.test(offered?.label ?? '') && /3,500 rpm/.test(offered?.label ?? ''), offered?.label);
     const pi = s.maps.intake.proposal;
     check('the proposal puts 100 in the 3,100 rpm column and 70 in the new 3,500 rpm column on the wide-open row',
         pi.values[15][pi.x_axis.indexOf(3100)] === 100 && pi.values[15][pi.x_axis.indexOf(3500)] === 70);
@@ -80,6 +91,39 @@ if (!existsSync(`${DATA}/estimate.json`)) {
         check('its two VANOS tables are that car image\'s, axes and bytes', c.every(x => !x.outOfImage && x.axesMatch && x.differingBytes === 0));
         const moved = image.slice(); moved[s.base.tables.KF_AVAN1_SOLL.address + 7] ^= 1;
         check('one changed exhaust byte is seen', checkBaseV2(s, moved)[1].differingBytes === 1);
+
+        console.log('\n[version 3 on the car image: axes and values written together, up to the check before the device]');
+        const live = (cam, d) => (cam === 'intake' ? d - 70 : 128 - d);
+        const y = readVanosAxes(image, 'intake').ro.map(r => Math.round((r * 32768) / 100));
+        const rebuilt = rebuildOnAxes(image, 'intake', offered.axes[0].x, y);
+        const want = s.maps.intake.car_on_proposal_axis.values.flat().map(d => live('intake', d));
+        const off = rebuilt.map((v, i) => v - want[i]).filter(d => d !== 0);
+        check('TUNER\'s rebuild of the car\'s intake map on those axes is OpenWAM\'s car_on_proposal_axis, cell for cell', off.length === 0,
+            off.length ? `${off.length} cells differ, largest ${Math.max(...off.map(Math.abs))}°` : '');
+        const on = axesFor(image, 'intake', offered.axes);
+        const cell = nearestVanosCell(image, 'intake', 3500, 99, on);
+        check('a step held at 3,500 rpm, RO 99 lands in the new 3,500 column, wide-open row', cell.rpm === 3500 && cell.row === 15, `${cell.rpm} × ${cell.ro}`);
+        const tried = live('intake', 85);
+        const plan = planChange(image, { vanos: [{ cam: 'intake', row: cell.row, col: cell.col, degKw: tried, why: 'test' }], rf: [], axes: offered.axes });
+        check('the plan refuses nothing and carries the axis', plan.refused.length === 0 && plan.axes.length === 1, JSON.stringify(plan.refused));
+        // Taking 7,000 out turns two straight pieces into one between 6,800 and 7,800; putting 3,500 in
+        // moves nothing but the rounding to a whole degree the map stores (under half a degree).
+        const rm = plan.axisShift.find(a => a.rpm === 7000);
+        check('it says where taking 7,000 out moves the DME\'s target, and the rest is the whole-degree rounding at 3,500',
+            !!rm && plan.axisShift.every(a => (a.rpm > 6800 && a.rpm < 7800) || (a.rpm === 3500 && a.maxDeg <= 0.5)), JSON.stringify(plan.axisShift));
+        const ab = image.buffer.slice(image.byteOffset, image.byteOffset + image.byteLength);
+        const p = readLogicPatches(ab);
+        const { buffer, report } = buildImageReport({
+            source: ab, base: ab, newMap: null,
+            toggles: { applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable, applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold,
+                writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false },
+            extras: { calibrationEdits: { edits: plan.edits, conflictSpans: [] }, vanosRfSeed: plan.rfSeed },
+        });
+        const built = new Uint8Array(buffer);
+        const r = checkBuild(plan, image, built, report);
+        check('built on the car image, the check before the device passes', r.ok, JSON.stringify(r.problems.slice(0, 3)));
+        check('...the image holds the new axis at 0x18D0', readVanosAxes(built, 'intake').rpm.join() === offered.axes[0].x.join());
+        check('...and the tried angle at 3,500 rpm wide open', ((built[CHANGE_TABLES.KF_EVAN1_SOLL.data + 15 * 16 + cell.col] << 24) >> 24) === tried);
     }
 
     console.log('\n[a wrong file is refused]');
@@ -124,10 +168,26 @@ if (!existsSync(`${DATA}/estimate.json`)) {
     const done = { id: session.id, status: 'archived' };
     check('a finished session with an estimate for its NEXT asks for that child', wantsNext(done, [nextEntry], session.car_image_sha256, []));
     check('...but not when a child on those bytes exists', !wantsNext(done, [nextEntry], session.car_image_sha256, [{ parentSessionId: session.id, baseSha256: session.car_image_sha256.toUpperCase() }]));
-    check('...nor a draft, nor one whose estimate is for itself, nor on other bytes',
+    check('...nor a draft that can still show it, nor on other bytes',
         !wantsNext({ ...done, status: 'draft' }, [nextEntry], session.car_image_sha256, [])
-        && !wantsNext(done, [good], session.car_image_sha256, [])
         && !wantsNext(done, [nextEntry], 'b'.repeat(64), []));
+    // #984 (2026-12-19): v3 was sent as `this` to a draft whose log had fixed MODE VE; only a child can show it.
+    check('an estimate sent as `this` to a session that cannot show it asks for the child too',
+        wantsNext(done, [good], session.car_image_sha256, [])
+        && wantsNext({ ...done, status: 'draft', process: 'VE', hasLog: true }, [good], session.car_image_sha256, []));
+
+    console.log('\n[BASELINE and RESULT read version 2 (design-flow test, 2026-12-19)]');
+    const fv = fillView(s).fill.cells;
+    check('BASELINE gets a cell per computed (rpm, RO), C2 and D2 at reverse flow 1',
+        fv.length > 0 && fv.every(c => 'C2' in c.estimate.proposal || 'D2' in c.estimate.proposal)
+        && cellEffects({ fill: { cells: fv } }).length === fv.length);
+    const tv = testFillView(s).fill.cells;
+    const heldAt = (kw, ratio) => ({ n: 2, intake: kw, exhaust: null, rpm: 3120, ro: 98, heldN: 40, baseN: 40, ratio, missing: null });
+    const rows = scoreSteps({ fill: { cells: tv } }, [heldAt(15, 1.10), heldAt(15, 1.11), heldAt(30, 1.20)]);
+    const r85 = rows.find(r => r.intake === 15), r100 = rows.find(r => r.intake === 30);
+    check('RESULT grades a step held at 85 against the 85 calculations, and one at 100 against the 100 ones',
+        !!r85 && !!r100 && r85.models.length === 6 && r100.models.length === 6
+        && r85.models.some(m => Math.abs(m.estimatePct - 12.95) < 1e-9) && r100.models.some(m => Math.abs(m.estimatePct - 26.13) < 1e-9));
 
     console.log('\n[the test as a step-1 plan]');
     const c3100 = s.test.cells.find(c => c.rpm === 3100 && c.cam === 'intake');
@@ -172,14 +232,18 @@ if (!existsSync(`${DATA}/estimate.json`)) {
     check('the reference steps get no verdict', r.every(x => x.angle_display !== 70));
 }
 
-console.log('\n[nothing on the write path reads an estimate of version 2]');
+console.log('\n[who reads an estimate of version 2: the three VANOS tabs, the page (only its breakpoints, for CHANGE) and the notebook]');
 {
     const files = [];
     const walk = d => { for (const f of readdirSync(d)) { const p = join(d, f); statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(f) && files.push(p); } };
     walk('src');
-    const importers = files.filter(f => /from ['"][^'"]*(vanos\/estimateV2|vanos\/notebookEstimate|VanosStudy)['"]/.test(readFileSync(f, 'utf8'))).map(f => f.replace(/\\/g, '/'));
-    const allowed = ['src/components/VanosStudy.tsx', 'src/components/VanosPanel.tsx', 'src/app/page.tsx', 'src/lib/vanos/notebookEstimate.ts'];
-    check('only the VANOS tab, the page and the notebook reader import it', importers.every(f => allowed.includes(f)), importers.join(', '));
+    const importers = files.filter(f => /from ['"][^'"]*(vanos\/estimateV2|vanos\/notebookEstimate)['"]/.test(readFileSync(f, 'utf8'))).map(f => f.replace(/\\/g, '/'));
+    // Look-only readers (the layers, the tabs' shared state) and the page; none of them writes. The
+    // write is CHANGE's (useVanosChange), which takes only the breakpoints through the page.
+    const allowed = ['src/components/vanos/shared.tsx', 'src/components/vanos/VanosFieldTest.tsx', 'src/components/vanos/VanosDifference.tsx',
+        'src/components/vanos/VanosSimMap.tsx', 'src/hooks/useVanosTabs.ts', 'src/lib/vanos/simLayers.ts', 'src/app/page.tsx', 'src/lib/vanos/notebookEstimate.ts'];
+    check('only the VANOS tabs, the page and the notebook reader import it', importers.every(f => allowed.includes(f)), importers.join(', '));
+    check('the single VANOS panel is gone (three tabs)', !existsSync('src/components/VanosPanel.tsx') && !existsSync('src/components/VanosStudy.tsx'));
     check('the study of version 1 is gone (one format)', !existsSync('src/lib/vanos/study.ts') && !existsSync('src/lib/vanos/vanos_study.schema.json'));
 }
 

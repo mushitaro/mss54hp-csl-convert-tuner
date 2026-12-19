@@ -89,7 +89,7 @@ const nearRo = (ro: number) => Math.max(2, ro * 0.2);
 
 /** The fill cell nearest (rpm, RO), in the estimate's own breakpoints; null when none is near —
  *  a step held at idle is not a 1,400 rpm cell however the nearest one is chosen. */
-function nearestFill(est: VanosEstimate, rpm: number, ro: number) {
+function nearestFill(est: Pick<VanosEstimate, 'fill'>, rpm: number, ro: number) {
     let best: VanosEstimate['fill']['cells'][number] | null = null;
     let d = Infinity;
     for (const c of est.fill.cells) {
@@ -103,7 +103,7 @@ function nearestFill(est: VanosEstimate, rpm: number, ro: number) {
 const ANGLE_TOL = 0.75;
 
 /** Group step 1's held steps by cell and angles and grade each group against the estimate. */
-export function scoreSteps(est: VanosEstimate | null, steps: StepRatio[], opts = SCORE_DEFAULTS): ScoreRow[] {
+export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepRatio[], opts = SCORE_DEFAULTS): ScoreRow[] {
     const rows = new Map<string, ScoreRow>();
     for (const s of steps) {
         if (s.ratio === null || s.rpm === null || s.ro === null) continue;
@@ -120,16 +120,20 @@ export function scoreSteps(est: VanosEstimate | null, steps: StepRatio[], opts =
         row.samples += s.heldN;
     }
     for (const row of rows.values()) {
-        if (!est) { row.missing = '見積もりファイルが読まれていない'; continue; }
-        const cell = est.fill.cells.find(c => c.rpm === row.rpm && c.ro === row.ro);
-        if (!cell) { row.missing = 'このセルの見積もりが無い'; continue; }
+        if (!est) { row.missing = 'シミュレーションのファイルが読まれていない'; continue; }
+        // Version 2 has one cell per test step at the same rpm and RO: the one at the held angles.
+        const here = est.fill.cells.filter(c => c.rpm === row.rpm && c.ro === row.ro);
+        const heldAt = (c: (typeof here)[number]) => (['intake', 'exhaust'] as const).every(cam =>
+            Math.abs((row[cam] ?? displayToDegKw(cam, c.angles.stock[cam])) - displayToDegKw(cam, c.angles.proposal[cam])) <= ANGLE_TOL);
+        const cell = here.find(heldAt) ?? here[0];
+        if (!cell) { row.missing = 'このセルのシミュレーションが無い'; continue; }
         // The estimate exists for the PROPOSAL's angles (the steps between are not computed yet).
         // The angles a step was held at, in °KW, must be the proposal's for its numbers to apply.
         const want = { intake: displayToDegKw('intake', cell.angles.proposal.intake), exhaust: displayToDegKw('exhaust', cell.angles.proposal.exhaust) };
         const stock = { intake: displayToDegKw('intake', cell.angles.stock.intake), exhaust: displayToDegKw('exhaust', cell.angles.stock.exhaust) };
         const at = (cam: 'intake' | 'exhaust') => row[cam] ?? stock[cam];
         if (Math.abs(at('intake') - want.intake) > ANGLE_TOL || Math.abs(at('exhaust') - want.exhaust) > ANGLE_TOL) {
-            row.missing = `見積もりは確定案の角度（吸気 ${want.intake.toFixed(1)}、排気 ${want.exhaust.toFixed(1)} °KW）にしかない`;
+            row.missing = `シミュレーションは確定案の角度（吸気 ${want.intake.toFixed(1)}、排気 ${want.exhaust.toFixed(1)} °KW）にしかない`;
             continue;
         }
         for (const [name, m] of Object.entries(cell.estimate.proposal)) {
@@ -155,7 +159,7 @@ export function summaryLine(rows: ScoreRow[]): string {
         return Math.abs(hi - lo) < 0.05 ? `${f(lo)} %` : `${f(lo)}〜${f(hi)} %`;
     };
     const span = Math.min(...rpms) === Math.max(...rpms) ? `${rpms[0]} 回転` : `${Math.min(...rpms)}〜${Math.max(...rpms)} 回転`;
-    return `手順 1：${span}で、空気は ${range(car)} 変わりました。` + (est.length ? `見積もりは ${range(est)} でした。` : '比べられる見積もりはありません。');
+    return `手順 1：${span}で、空気は ${range(car)} 変わりました。` + (est.length ? `シミュレーションは ${range(est)} でした。` : '比べられるシミュレーションはありません。');
 }
 
 export const VERDICT_WORDS: Record<Verdict, { ja: string; en: string }> = {

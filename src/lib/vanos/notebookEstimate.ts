@@ -2,15 +2,17 @@
  * VANOS estimates as they arrive: in the open session's notebook, never as a file someone picks.
  *
  * The PC computes an estimate from a session's car image (OpenWAM `vanos_estimate.py`, operator
- * 2026-12-18: "見積をつくるときは、セッションのBINを使う") and the desk adds it to that session's
+ * 2026-12-18: "シミュレーションをつくるときは、セッションのBINを使う") and the desk adds it to that session's
  * notebook (`npm run notebook -- estimate`, rules.ts EstimateBody). The device takes it in when it
  * opens or syncs the session, the same way it takes in a plan. Which session it lands in is decided
  * on the desk from the session's state, so this tab asks nothing:
  *
- *   a draft (still being tuned)   the estimate is for it (`attach: 'this'`)
- *   a finished session            the estimate is for the NEXT child on its car image
- *                                 (`attach: 'next'`): the page makes that child the way NEXT always
- *                                 does and carries the entry into it (`carriedFrom`)
+ *   a draft in MODE VANOS, or     the estimate is for it (`attach: 'this'`)
+ *   one with no log yet
+ *   a draft whose mode a log      the estimate is for the NEXT child on its car image
+ *   has fixed, or a finished      (`attach: 'next'`): the page makes that child the way NEXT always
+ *   session                       does, puts it in MODE VANOS and carries the entry into it
+ *                                 (`carriedFrom`) — the VANOS tab exists only in that mode
  *
  * An estimate is used only where the session's car image is the bytes it was computed on (`base`).
  * Pure apart from the platform's gzip and SHA-256, so the verify scripts run it in Node.
@@ -104,17 +106,28 @@ export function carriedEstimates(parent: readonly NotebookEntry[], childId: stri
 }
 
 /**
- * Whether opening this session should make the NEXT child its estimate asks for: the session is
- * finished, an estimate in it says `next` on its car image, and no session already continues from
- * it on those bytes.
+ * Whether a session can show an estimate itself: the VANOS tab is in MODE VANOS only, and MODE is
+ * fixed by the first log — so a draft that is VANOS, or still has no log.
+ */
+export function holdsEstimate(session: { status: 'draft' | 'archived'; process?: string; hasLog?: boolean }): boolean {
+    return session.status === 'draft' && (session.process === 'VANOS' || !session.hasLog);
+}
+
+/**
+ * Whether opening this session should make a NEXT child for its estimate: the session cannot show it
+ * itself (finished, or its mode fixed by a log), an estimate in it is on its car image (`next`, or a
+ * `this` the session can no longer hold), and no session already continues from it on those bytes.
  */
 export function wantsNext(
-    session: { id: string; status: 'draft' | 'archived' },
+    session: { id: string; status: 'draft' | 'archived'; process?: string; hasLog?: boolean },
     entries: readonly NotebookEntry[],
     carSha256: string | null,
     sessions: readonly { parentSessionId?: string; baseSha256?: string }[],
 ): boolean {
-    if (session.status !== 'archived' || !carSha256) return false;
-    if (!entries.some(e => isEstimate(e) && e.body.attach === 'next' && e.body.base === carSha256)) return false;
+    if (holdsEstimate(session) || !carSha256) return false;
+    // `this` too: an estimate addressed to a session that cannot show it reaches the person only through
+    // that child. #984's v3 was sent as `this` to a draft whose log had fixed MODE VE (before the desk
+    // knew to say `next`), and nothing on the page could open it (design-flow test, 2026-12-19).
+    if (!entries.some(e => isEstimate(e) && e.body.base === carSha256)) return false;
     return !sessions.some(s => s.parentSessionId === session.id && s.baseSha256?.toLowerCase() === carSha256);
 }

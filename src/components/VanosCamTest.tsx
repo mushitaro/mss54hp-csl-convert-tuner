@@ -98,7 +98,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
     const lang = useDialogLang();
     const t = TEXT[lang];
     const st = cam.state;
-    // An estimate's test (VanosStudy) arrives as `initialPlan`; the panel remounts this section with it,
+    // A simulation's test (FIELD TEST's PLAN) arrives as `initialPlan`; the tab remounts this section with it,
     // so it is the editor's starting point and stays editable like any typed plan.
     const [kind, setKind] = useState<CamPlan['kind']>(initialPlan?.kind ?? 'idle');
     const [steps, setSteps] = useState<CamStep[]>(initialPlan?.steps.map(s => ({ ...s })) ?? [
@@ -160,7 +160,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                 <button
                     type="button"
                     onClick={() => { void cam.controller.stop('operator'); }}
-                    className={`${LABEL} flex items-center gap-1.5 rounded px-3 py-1.5 transition ${held ? 'bg-red-600 text-white hover:bg-red-500' : 'bg-slate-800 text-slate-500'}`}
+                    className={`${LABEL} flex items-center gap-1.5 rounded px-3 py-1.5 transition ${held ? 'bg-red-600 text-white hover:bg-red-500' : 'bg-slate-800 text-slate-500'} max-[899px]:min-h-[40px]`}
                 >
                     <Octagon className="w-3 h-3" />{t.stop}
                 </button>
@@ -215,7 +215,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                                     <input className="w-full rounded bg-slate-800 px-1 disabled:opacity-50" disabled={!editable} value={s.label ?? ''} onChange={e => setCell(i, 'label', e.target.value)} />
                                 </td>
                                 <td>
-                                    <button type="button" disabled={!editable || steps.length < 2} className="text-[10px] text-slate-500 hover:text-red-400 disabled:opacity-30"
+                                    <button type="button" disabled={!editable || steps.length < 2} className="text-[10px] text-slate-500 hover:text-red-400 disabled:opacity-30 max-[899px]:min-h-[40px] max-[899px]:min-w-[40px]"
                                         onClick={() => setSteps(prev => prev.filter((_, j) => j !== i))}>{t.remove}</button>
                                 </td>
                             </tr>
@@ -223,14 +223,14 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                     </tbody>
                 </table>
                 <div className="flex flex-wrap items-center gap-3">
-                    <button type="button" disabled={!editable} className={`${LABEL} text-slate-400 hover:text-slate-200 disabled:opacity-30`}
+                    <button type="button" disabled={!editable} className={`${LABEL} text-slate-400 hover:text-slate-200 disabled:opacity-30 max-[899px]:min-h-[40px]`}
                         onClick={() => setSteps(prev => [...prev, { ...blankStep(prev.length + 1), intake: prev.at(-1)?.intake ?? null, exhaust: prev.at(-1)?.exhaust ?? null }])}>{t.add}</button>
                     <button type="button" disabled={!editable || !canCommand || !recording} onClick={arm}
-                        className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-blue-400 hover:text-blue-300 disabled:opacity-30`}>
+                        className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}>
                         <ShieldCheck className="w-3 h-3" />{t.arm}
                     </button>
                     <button type="button" disabled={nextStep === null || st.phase === 'moving' || !canCommand || !recording} onClick={() => { void next(); }}
-                        className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-emerald-400 hover:text-emerald-300 disabled:opacity-30`}>
+                        className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-emerald-400 hover:text-emerald-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}>
                         <Play className="w-3 h-3" />{t.next} {nextStep ?? '—'}
                     </button>
                 </div>
@@ -250,7 +250,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                                 <input type="checkbox" checked={unplug} onChange={e => setUnplug(e.target.checked)} />{t.i4}
                             </label>
                             <button type="button" disabled={!idleReady}
-                                className={`${LABEL} text-blue-400 hover:text-blue-300 disabled:opacity-30`}
+                                className={`${LABEL} text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}
                                 onClick={() => cam.saveIdleTest({
                                     at: new Date().toISOString(), moved, returnSeconds: st.releasedAfterMs === null ? null : st.releasedAfterMs / 1000,
                                     releasedBy: st.releasedBy, unplugReleases: unplug,

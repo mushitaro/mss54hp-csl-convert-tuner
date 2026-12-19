@@ -35,8 +35,13 @@ import { idleReachIfLlsTakes } from '@/lib/lls/composeLlsTv';
 import { summariseSession, type LlsSample } from '@/lib/lls/fromLog';
 import LlsPanel from '@/components/LlsPanel';
 import ObservePanel from '@/components/ObservePanel';
-import VanosPanel, { loadedV1 } from '@/components/VanosPanel';
-import { carriedEstimates, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { loadedV1 } from '@/components/vanos/shared';
+import VanosSimMap, { VanosSimMapGraph } from '@/components/vanos/VanosSimMap';
+import VanosFieldTest, { VanosFieldTestGraph } from '@/components/vanos/VanosFieldTest';
+import VanosDifference, { VanosDifferenceGraph } from '@/components/vanos/VanosDifference';
+import { useVanosTabs } from '@/hooks/useVanosTabs';
+import { carriedEstimates, forCarImage, holdsEstimate, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { proposalAxes } from '@/lib/vanos/estimateV2';
 import { useCamTest } from '@/hooks/useCamTest';
 import { useVanosChange } from '@/hooks/useVanosChange';
 import { CHANGE_TABLES, VANOS_PARAM_IDS, checkBuild, type CheckResult } from '@/lib/vanos/change';
@@ -211,6 +216,8 @@ const SPLIT_ONLY_GROW = '[@media(max-width:899px)_and_(max-height:560px)]:flex-1
  * The copy itself is `MANIFEST_TEXT.tankVentNote` — this note is the ARGUMENT for it, which is not
  * a thing to translate.
  */
+
+const NO_SESSION_ESTIMATES: SessionEstimate[] = [];
 
 export default function Home() {
   /** The manifest's explanations follow the reader; its control names never do. See manifest-text. */
@@ -1444,7 +1451,22 @@ export default function Home() {
     void sessionEstimates(notebook.entries).then(list => { if (live) setVanosLoaded({ of: notebook.entries, list }); });
     return () => { live = false; };
   }, [notebook.entries]);
-  const vanosEstimates = vanosLoaded.of === notebook.entries ? vanosLoaded.list : [];
+  // One empty list, not a new one per render: the VANOS tabs memoise on it.
+  const vanosEstimates = vanosLoaded.of === notebook.entries ? vanosLoaded.list : NO_SESSION_ESTIMATES;
+  // The newest simulation on this car image puts the maps on its breakpoints: offered to CHANGE, which
+  // writes them with the values (owner, 2026-12-18). Only the breakpoints cross here; every angle and
+  // every byte still goes through CHANGE's plan and its check.
+  const vanosOfferedAxes = useMemo(() => {
+    const e = forCarImage(vanosEstimates, vanosCarSha).find(x => x.kind === 'v2');
+    return e && e.kind === 'v2' ? proposalAxes(e.estimate) : null;
+  }, [vanosEstimates, vanosCarSha]);
+  const offerVanosAxes = vanosChange.offerAxes;
+  useEffect(() => { offerVanosAxes(vanosOfferedAxes); }, [offerVanosAxes, vanosOfferedAxes]);
+  // The three VANOS tabs (SIMULATION MAP, FIELD TEST, DIFFERENCE; owner, 2026-12-19) read one state,
+  // held here so the grid in MAP and the surface in GRAPH never disagree about what is chosen. BASE is
+  // the car image — the bytes the simulation was computed on and CHANGE writes over.
+  const vanosTabOn = activeTab === 'vanosmap' || activeTab === 'vanostest' || activeTab === 'vanosdiff';
+  const vanosTabs = useVanosTabs({ binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn });
   const coworkSteps = coworkPlan?.body.kind === 'plan' ? coworkPlan.body.steps : null;
   const coworkCounts = useMemo(() => stepCounts(notebook.entries, workspaceRun), [notebook.entries, workspaceRun]);
   const dialogLang = useDialogLang();
@@ -2384,9 +2406,13 @@ export default function Home() {
     // Always enabled: the plan is written before there is a log or a car, and the bytes it watched
     // are read off whatever log is loaded.
     { id: 'observe', label: 'OBSERVE (EXP.)', enabled: true },
-    // Always enabled, like OBSERVE: the estimate file is read before there is a log, and the run
-    // that counts the cells is started from here.
-    { id: 'vanos', label: 'VANOS (EXP.)', enabled: true },
+    // VANOS in three tabs, the VE tabs' way (owner, 2026-12-19): the maps the simulation would write,
+    // the drive that checks it, and the difference between BASE, SIMULATION and what the car did.
+    // Always enabled, like OBSERVE: each says itself what it is waiting for (a BIN, a simulation, a
+    // drive), and the cam test is armed from FIELD TEST before there is a log.
+    { id: 'vanosmap', label: 'SIMULATION MAP (EXP.)', enabled: true },
+    { id: 'vanostest', label: 'FIELD TEST (EXP.)', enabled: true },
+    { id: 'vanosdiff', label: 'DIFFERENCE (EXP.)', enabled: true },
     // On a session, whatever it holds: a plan is written before there is a log, and the questions the
     // desk left are read before the next drive.
     { id: 'cowork', label: 'CO-WORK', enabled: !!currentSession },
@@ -2578,7 +2604,7 @@ export default function Home() {
     calibrationEdits: calEdits.armedEdits.length ? calEdits.armedEdits : undefined,
     // The VANOS row as it reached the bytes: the planned cells, and the BASE they were planned on.
     vanosChange: vanosArmed && vanosChange.plan
-      ? { cells: vanosChange.plan.cells, baseTables: vanosChange.plan.baseTables, restore: vanosChange.restore }
+      ? { cells: vanosChange.plan.cells, axes: vanosChange.plan.axes, baseTables: vanosChange.plan.baseTables, restore: vanosChange.restore }
       : undefined,
     // What this drive says about the 300 / 400 rows, kept for the DRREL drive that follows it —
     // see ancestorHighDeltaGuard. Only a K HOLD drive has one (the guard is null otherwise, and a
@@ -3121,19 +3147,39 @@ export default function Home() {
   };
 
   /**
-   * A finished session whose notebook holds a VANOS estimate for its NEXT (`attach: 'next'`, on this
-   * car image) gets that child made when it is opened, the way NEXT always makes one, and the child
-   * takes the estimate (carryNotebookEstimates). Nobody is asked: the operator's rule is that an
-   * estimate on a finished BIN continues in a new session from it (2026-12-18). Once per session per
-   * page load, and never when a child on those bytes already exists (wantsNext).
+   * A session whose notebook holds a VANOS estimate for its NEXT (`attach: 'next'`, on this car
+   * image) — finished, or a draft whose mode a log has fixed — gets that child made when it is
+   * opened, the way NEXT always makes one, in MODE VANOS, and the child takes the estimate
+   * (carryNotebookEstimates) and lands on the VANOS tab. Nobody is asked: the operator's rule is that
+   * an estimate continues in a session linked to the one it was made from (2026-12-18). Once per
+   * session per page load, and never when a child on those bytes already exists (wantsNext).
    */
   const vanosNextTried = useRef(new Set<string>());
+  // The tab is set in the same update as the mode, not armed: an armed move is released by the
+  // effect that runs just before the bounce guard, and the guard still holds the tab the page was on
+  // (CURRENT MAP, which MODE VANOS does not have) and sends the page back to STARTUP.
+  const landOnVanos = () => { goToTab('vanosmap'); setNarrowPane('map'); };
   useEffect(() => {
     if (!currentSession || !notebookOn) return;
     if (vanosNextTried.current.has(currentSession.id)) return;
+    // A draft with no log yet can still take MODE VANOS itself: an estimate on its car image puts it
+    // there, once, so the tab it is for is the one on screen.
+    if (holdsEstimate(currentSession) && currentSession.process !== 'VANOS' && !currentSession.hasLog
+      && notebook.entries.some(e => e.body.kind === 'estimate' && e.body.base === vanosCarSha)) {
+      vanosNextTried.current.add(currentSession.id);
+      handleModeChange('VANOS');
+      landOnVanos();
+      return;
+    }
     if (!wantsNext(currentSession, notebook.entries, vanosCarSha, sessionDb.sessions)) return;
     vanosNextTried.current.add(currentSession.id);
-    void handleNext(currentSession);
+    void handleNext(currentSession).then(async child => {
+      if (!child) return;
+      // The child exists for the VANOS work: its mode is free (no log yet), and the tab is there.
+      await sessionDb.setProcess(child.id, 'VANOS').catch(() => { /* label only */ });
+      setLogProcess('VANOS');
+      landOnVanos();
+    });
     // handleNext is this render's; the trigger is the estimate arriving on this session's car image.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSession, notebookOn, notebook.entries, vanosCarSha, sessionDb.sessions]);
@@ -3617,7 +3663,7 @@ export default function Home() {
     // arming is for; the first sample's unthrottled flush releases it.
     // OBSERVE and VANOS go to their own tab: neither mode has LAMBDA FEEDBACK, and the drive is
     // read where it is planned.
-    pendingTabRef.current = logProcess === 'OBSERVE' ? 'observe' : logProcess === 'VANOS' ? 'vanos' : 'lambda';
+    pendingTabRef.current = logProcess === 'OBSERVE' ? 'observe' : logProcess === 'VANOS' ? 'vanostest' : 'lambda';
     dmeLink.startTuning(
       (sample, meta) => {
         const point: LogDataPoint = {
@@ -3913,18 +3959,21 @@ export default function Home() {
         const first = vc?.problems.slice(0, 5).map(p => p.kind === 'notPlanned'
           ? `${p.cell.table}[${p.cell.row}][${p.cell.col}] ${p.found} ≠ ${p.cell.after}`
           : p.kind === 'unplannedChange' ? `${p.table} 0x${p.address.toString(16).toUpperCase()} ${p.before} → ${p.found}`
+            : p.kind === 'axisNotPlanned' ? `${p.axis.table} ${p.axis.axis} axis ${p.found.join(' ')} ≠ ${p.axis.after.join(' ')}`
             : p.kind === 'skipped' ? `${p.name}: ${p.reason}` : 'BASE').join('\n') ?? '';
         alert(tV
-          ? `VANOS の照合に外れたので、書き込みを止めました（機器には触っていません）。\n${first}\nVANOS のタブの CHANGE で案を作り直してください。`
-          : `The VANOS check failed, so the write stopped (the device was not touched).\n${first}\nMake the plan again on the VANOS tab (CHANGE).`);
+          ? `VANOS の照合に外れたので、書き込みを止めました（機器には触っていません）。\n${first}\nDIFFERENCE のタブの CHANGE で案を作り直してください。`
+          : `The VANOS check failed, so the write stopped (the device was not touched).\n${first}\nMake the plan again on the DIFFERENCE tab (CHANGE).`);
         return;
       }
       const count = (t: string) => vanosPlan!.cells.filter(c => c.table === t).length;
+      const axesJa = vanosPlan!.axes.map(a => `${a.table} の${a.axis === 'x' ? '回転数' : '開度'}の軸（0x${a.address.toString(16).toUpperCase()}）を ${a.after.join(' ')} に書き換え、表を作り直します。`).join('');
+      const axesEn = vanosPlan!.axes.map(a => `${a.table} ${a.axis === 'x' ? 'rpm' : 'AQ_REL'} axis (0x${a.address.toString(16).toUpperCase()}) becomes ${a.after.join(' ')}, with the table rebuilt on it. `).join('');
       const ok = await ask({
         title: 'VANOS', icon: <Zap className="w-3 h-3" />,
         body: tV
-          ? `この書き込みは VANOS の案を運びます：KF_EVAN1_SOLL（0x1910）${count('KF_EVAN1_SOLL')} セル、KF_AVAN1_SOLL（0x1C36）${count('KF_AVAN1_SOLL')} セル、kf_rf_soll（0xD356）${count('kf_rf_soll')} セル。組み立てたバイトは案と全部合いました。前の三つの表は「一つ前」として記録し、VANOS のタブから同じ道で戻せます。DME の学習値は BIN に無いので、書いたあとにリセットしてください。`
-          : `This write carries the VANOS plan: KF_EVAN1_SOLL (0x1910) ${count('KF_EVAN1_SOLL')} cells, KF_AVAN1_SOLL (0x1C36) ${count('KF_AVAN1_SOLL')} cells, kf_rf_soll (0xD356) ${count('kf_rf_soll')} cells. The built bytes match the plan exactly. The three tables before it are kept as "one before" and can be put back from the VANOS tab the same way. The DME's adaptations are not in the BIN: reset them after the write.`,
+          ? `この書き込みは VANOS の案を運びます：${axesJa}KF_EVAN1_SOLL（0x1910）${count('KF_EVAN1_SOLL')} セル、KF_AVAN1_SOLL（0x1C36）${count('KF_AVAN1_SOLL')} セル、kf_rf_soll（0xD356）${count('kf_rf_soll')} セル。組み立てたバイトは案と全部合いました。前の三つの表は「一つ前」として記録し、DIFFERENCE のタブから同じ道で戻せます。DME の学習値は BIN に無いので、書いたあとにリセットしてください。`
+          : `This write carries the VANOS plan: ${axesEn}KF_EVAN1_SOLL (0x1910) ${count('KF_EVAN1_SOLL')} cells, KF_AVAN1_SOLL (0x1C36) ${count('KF_AVAN1_SOLL')} cells, kf_rf_soll (0xD356) ${count('kf_rf_soll')} cells. The built bytes match the plan exactly. The three tables before it are kept as "one before" and can be put back from the DIFFERENCE tab the same way. The DME's adaptations are not in the BIN: reset them after the write.`,
         confirmLabel: tV ? '続ける' : 'Continue', cancelLabel: dialogText().btnCancel,
       });
       if (!ok) return;
@@ -5057,6 +5106,10 @@ export default function Home() {
     (activeTab === 'log' && processedLog && logProcess !== 'IDLE') ||
     // CALIBRATION: the selected parameter's chart/table, once it has decodable values.
     (activeTab === 'calibration' && calSelectedDef?.run && binaryBuffer) ||
+    // VANOS: the map's surface and the difference's surface need a BIN; the field test's λ chart
+    // needs a simulation with test cells.
+    ((activeTab === 'vanosmap' || activeTab === 'vanosdiff') && !!vanosTabs.tables) ||
+    (activeTab === 'vanostest' && !!vanosTabs.sim?.estimate.test.cells.length) ||
     // CO-WORK: what the assistant put there, or the step board on the CO-WORK tab.
     !!coworkOnScreen
   );
@@ -5077,7 +5130,8 @@ export default function Home() {
     (activeTab === 'diff' && mapData) ||
     (activeTab === 'lambda' && lambdaVisualMap) ||
     (activeTab === 'rfkorr' && tunedRfKorr) ||
-    (activeTab === 'warmup' && warmupMap)
+    (activeTab === 'warmup' && warmupMap) ||
+    ((activeTab === 'vanosmap' || activeTab === 'vanosdiff') && !!vanosTabs.tables)
   );
 
   /** Standing on a destination that has stopped existing. Two ways to get there: the view changed
@@ -5357,8 +5411,8 @@ export default function Home() {
             checked: vanosArmed,
             disabled: !vanosChange.armable || !!vanosLock,
             lockReason: vanosLock ?? (vanosChange.armable ? undefined
-              : dialogLang === 'ja' ? 'VANOS のタブの CHANGE で、書くセルの案を作ると載せられます。'
-                : 'Make a plan on the VANOS tab (CHANGE) to arm this row.'),
+              : dialogLang === 'ja' ? 'DIFFERENCE のタブの CHANGE で、書くセルの案を作ると載せられます。'
+                : 'Make a plan on the DIFFERENCE tab (CHANGE) to arm this row.'),
             status: vanosChange.plan && vanosChange.armable ? `${vanosChange.plan.cells.length} cells` : undefined,
             onToggle: vanosChange.setArmed,
           },
@@ -7265,24 +7319,44 @@ export default function Home() {
                 </div>
               )}
 
-              {activeTab === 'vanos' && (
-                <div className="h-full w-full overflow-y-auto p-3">
-                  <VanosPanel
-                    binary={binaryFileState.binaryBuffer}
-                    estimates={vanosEstimates}
-                    carSha256={vanosCarSha}
-                    onRead={dmeLink.state === 'connected' ? () => { void handleDmeRead(); } : null}
-                    practice={dmeLink.mockMode}
-                    sessionId={activeSessionId}
-                    loadRuns={vanosLoadRuns}
-                    camTest={camTest}
-                    canCommandCams={dmeLink.canCommandCams}
-                    recording={dmeLink.state === 'tuning' && logProcess === 'VANOS'}
-                    vanosChange={vanosChange}
-                    vanosDryCheck={vanosDryCheck}
-                    vanosLock={vanosLock}
-                  />
-                </div>
+              {activeTab === 'vanosmap' && (
+                <VanosSimMap
+                  tabs={vanosTabs}
+                  estimates={vanosEstimates}
+                  hasBinary={!!vanosCarBytes}
+                  onRead={dmeLink.state === 'connected' ? () => { void handleDmeRead(); } : null}
+                  zoom={mapZoom.zoom}
+                />
+              )}
+
+              {activeTab === 'vanostest' && (
+                <VanosFieldTest
+                  tabs={vanosTabs}
+                  estimates={vanosEstimates}
+                  hasBinary={!!vanosCarBytes}
+                  onRead={dmeLink.state === 'connected' ? () => { void handleDmeRead(); } : null}
+                  onScreen={wideLayout || narrowPane === 'map'}
+                  camTest={camTest}
+                  canCommandCams={dmeLink.canCommandCams}
+                  recording={dmeLink.state === 'tuning' && logProcess === 'VANOS'}
+                  sessionId={activeSessionId}
+                  loadRuns={vanosLoadRuns}
+                  practice={dmeLink.mockMode}
+                />
+              )}
+
+              {activeTab === 'vanosdiff' && (
+                <VanosDifference
+                  tabs={vanosTabs}
+                  estimates={vanosEstimates}
+                  hasBinary={!!vanosCarBytes}
+                  onRead={dmeLink.state === 'connected' ? () => { void handleDmeRead(); } : null}
+                  zoom={mapZoom.zoom}
+                  camTest={camTest}
+                  vanosChange={vanosChange}
+                  vanosDryCheck={vanosDryCheck}
+                  vanosLock={vanosLock}
+                />
               )}
 
               {activeTab === 'cowork' && notebookOn && (
@@ -7616,6 +7690,10 @@ export default function Home() {
                 />
               )}
               {graphOnScreen && (activeTab === 'warmup' && deferredCharts.warmupMap) && <MapVisualizer mapData={deferredCharts.warmupMap} title="" zAxisLabel="RF %" />}
+              {/* VANOS: each tab's picture follows the choice made over its grid (useVanosTabs). */}
+              {graphOnScreen && activeTab === 'vanosmap' && <VanosSimMapGraph tabs={vanosTabs} />}
+              {graphOnScreen && activeTab === 'vanostest' && <VanosFieldTestGraph tabs={vanosTabs} />}
+              {graphOnScreen && activeTab === 'vanosdiff' && <VanosDifferenceGraph tabs={vanosTabs} />}
               {/* CALIBRATION: the ported SVG chart + editable grid, not Plotly — it fits this
                   pane via viewBox and the diagram next door is the main view anyway. */}
               {graphOnScreen && activeTab === 'calibration' && (

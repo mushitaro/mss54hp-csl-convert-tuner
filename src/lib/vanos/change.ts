@@ -10,13 +10,27 @@
  *                 `KF_EVAN1_SOLL` / `KF_AVAN1_SOLL` already have in TUNER) and a `kf_rf_soll` seed
  *                 for the ALPHA-N composition (D4). One plan, one row on the screen: arming it arms
  *                 both, so a person cannot write cams without the fuel that goes with them.
- *   checkBuild    after `buildImageReport`, before the device is touched: ① every planned cell holds
- *                 its planned bytes, ② nothing else in the three tables (values or breakpoints)
- *                 changed, ③ the BASE the plan was made on is still the BASE, ④ the CALIBRATION
- *                 apply skipped nothing. Any miss names the cell and refuses the write.
+ *   checkBuild    after `buildImageReport`, before the device is touched: ① every planned cell and
+ *                 every planned breakpoint holds its planned bytes, ② nothing else in the three
+ *                 tables (values or breakpoints) changed, ③ the BASE the plan was made on is still
+ *                 the BASE, ④ the CALIBRATION apply skipped nothing. Any miss names the cell and
+ *                 refuses the write.
  *   restorePlan   the same three tables put back to a named image — "before the test" (the BASE
- *                 the VANOS work started from) or "one before" (the previous write). The CSL 0401
- *                 reference is TUNER's own RESTORE VE and does not hold the VANOS maps.
+ *                 the VANOS work started from) or "one before" (the previous write), breakpoints
+ *                 included. The CSL 0401 reference is TUNER's own RESTORE VE and does not hold the
+ *                 VANOS maps.
+ *
+ * Breakpoints (owner, 2026-12-18: 「軸を変えろってオーナーのおれが言ってるんだから変えろよ」). A VANOS
+ * map's axes are written, but only WITH its values, as one table rebuilt on the new axes
+ * (`rebuildOnAxes`): every cell is read off the car's map at its new breakpoints the way the DME
+ * interpolates it, so a kept breakpoint keeps its column and only the region around a moved one
+ * changes; then the angles of the plan go into the cells of the new axes. Moving a breakpoint alone
+ * would silently re-label the values beside it, which is what the old rule ("axes are never written")
+ * was protecting against; writing the two together removes that, and the check covers both.
+ * The DME reads a map's breakpoints from the table itself (`Map_Interpolation_US_US_SB`, slave
+ * 0x40C12: counts from the header, a search over the stored axis, clamped at the ends), so any
+ * strictly ascending axis of the same length is looked up as written. kf_rf_soll's axes are not
+ * rebuilt by this path yet.
  *
  * Angles are live °KW, the DS2 / EVAN1_IST convention, which is the signed byte the map stores
  * (K_*_SOLL_OFFSET is 0 on this car). Not the display convention (intake 70 + x, exhaust 128 − x).
@@ -24,7 +38,7 @@
 import type { CalEdit } from '@/lib/calibration/edits';
 import type { CalibrationApplyReport } from '@/lib/calibration/apply';
 import type { VanosRfSeed } from '@/lib/ve-calculator/composeVeGrid';
-import { VANOS_MAP_LAYOUT, type CamName } from './vanosMaps';
+import { VANOS_MAP_LAYOUT, readVanosMap, vanosMapTarget, type CamName } from './vanosMaps';
 import { isStorable } from './camCommand';
 
 export type ChangeTable = 'KF_EVAN1_SOLL' | 'KF_AVAN1_SOLL' | 'kf_rf_soll';
@@ -64,10 +78,24 @@ export interface PlannedCell {
 }
 
 export interface ChangeInput {
-    /** VANOS cells: live °KW to write. */
+    /** VANOS cells: live °KW to write. Row and column are on the map's axes AFTER `axes`. */
     vanos: { cam: CamName; row: number; col: number; degKw: number; why: string }[];
     /** kf_rf_soll cells: the ratio to multiply the BASE value by. */
     rf: { row: number; col: number; ratio: number; why: string }[];
+    /** A VANOS map rebuilt on other breakpoints, raw u16 as stored (x rpm, y AQ_REL × 32768 / 100). */
+    axes?: AxisInput[];
+}
+
+export interface AxisInput { cam: CamName; x?: number[]; y?: number[]; why: string }
+
+/** A breakpoint run the plan writes, with the values of its table. */
+export interface PlannedAxis {
+    table: ChangeTable;
+    axis: 'x' | 'y';
+    address: number;
+    before: number[];
+    after: number[];
+    why: string;
 }
 
 export interface ChangePlan {
@@ -78,6 +106,15 @@ export interface ChangePlan {
     edits: CalEdit[];
     /** For `buildImageReport`: `extras.vanosRfSeed`. Null when no kf_rf_soll cell is planned. */
     rfSeed: VanosRfSeed | null;
+    /** Breakpoint runs written with their table's values; empty when the axes stay as they are. */
+    axes: PlannedAxis[];
+    /**
+     * Where rebuilding on new breakpoints alone moves what the DME commands (before any cell of the
+     * plan): a breakpoint taken out turns two straight pieces into one, so between its neighbours the
+     * target follows the new line. The largest move over every load, at each rpm where it is not
+     * zero. kf_rf_soll is not changed for it: say it, do not hide it.
+     */
+    axisShift: { table: ChangeTable; rpm: number; maxDeg: number }[];
     /** Inputs refused, with why; a plan with any is not offered for writing. */
     refused: { what: string; why: string }[];
 }
@@ -108,6 +145,60 @@ export function readRfGrid(image: Uint8Array): number[][] {
     return Array.from({ length: g.rows }, (_, r) => raw.slice(r * g.cols, (r + 1) * g.cols).map(v => v / 1000));
 }
 
+function readAxisRaw(image: Uint8Array, address: number, n: number): number[] {
+    return Array.from({ length: n }, (_, i) => u16(image, address + 2 * i));
+}
+
+const ascending = (a: number[]) => a.every((v, i) => Number.isInteger(v) && v >= 0 && v <= 0xFFFF && (i === 0 || v > a[i - 1]));
+
+/**
+ * The map's cells on other breakpoints, live °KW (whole degrees, as stored): each read off the
+ * map the image holds at its new (rpm, AQ_REL) the way the DME interpolates it — bilinear, clamped
+ * at the axis ends. At a breakpoint the map already has, that is its cell exactly. Null when the
+ * image's own axes are not a map (not strictly ascending).
+ */
+export function rebuildOnAxes(image: Uint8Array, cam: CamName, x: number[], y: number[]): number[] | null {
+    const map = readVanosMap(image, cam);
+    if (!map) return null;
+    const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
+    const out: number[] = [];
+    for (let r = 0; r < g.rows; r++) {
+        for (let c = 0; c < g.cols; c++) out.push(Math.round(vanosMapTarget(map, x[c], (y[r] * 100) / 32768)));
+    }
+    return out;
+}
+
+/**
+ * The DME's target before and after a rebuild, compared where either map has a breakpoint (both are
+ * piecewise bilinear, so the largest difference sits on one of those): per rpm, the largest over
+ * every load, in °KW, where it is at least 0.05.
+ */
+function shiftOf(base: Uint8Array, cam: CamName, x: number[], y: number[], rebuilt: number[]): { rpm: number; maxDeg: number }[] {
+    const before = readVanosMap(base, cam);
+    if (!before) return [];
+    const after = {
+        cam, rpm: x, load: y.map(v => (v * 100) / 32768),
+        values: Array.from({ length: y.length }, (_, r) => rebuilt.slice(r * x.length, (r + 1) * x.length)),
+    };
+    const rpms = [...new Set([...before.rpm, ...after.rpm])].sort((a, b) => a - b);
+    const loads = [...new Set([...before.load, ...after.load])];
+    const out: { rpm: number; maxDeg: number }[] = [];
+    for (const rpm of rpms) {
+        const maxDeg = Math.max(...loads.map(l => Math.abs(vanosMapTarget(after, rpm, l) - vanosMapTarget(before, rpm, l))));
+        if (maxDeg >= 0.05) out.push({ rpm, maxDeg: Math.round(maxDeg * 10) / 10 });
+    }
+    return out;
+}
+
+function axisEdit(cam: CamName, axis: 'x' | 'y', raw: number[], baseRaw: number[]): CalEdit {
+    const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
+    return {
+        paramId: VANOS_PARAM_IDS[cam], name: `${g.name} ${axis === 'x' ? 'rpm' : 'AQ_REL'} axis`,
+        address: axis === 'x' ? g.x : g.y, bits: 16, signed: false, count: raw.length,
+        dims: { rows: 1, cols: raw.length }, raw, baseRaw,
+    };
+}
+
 function vanosEdit(cam: CamName, raw: number[], baseRaw: number[]): CalEdit {
     const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
     return {
@@ -123,10 +214,47 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
     const edits: CalEdit[] = [];
     const seen = new Set<string>();
 
+    const axes: PlannedAxis[] = [];
+    const axisShift: ChangePlan['axisShift'] = [];
     for (const cam of ['intake', 'exhaust'] as const) {
         const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
         const baseRaw = readTableRaw(base, g);
-        const raw = [...baseRaw];
+        let raw = [...baseRaw];
+        // Why each cell differs from the BASE when the axes move: the rebuild, unless a cell of the
+        // plan sets it.
+        const whyAt = new Map<number, string>();
+        const ax = (input.axes ?? []).filter(a => a.cam === cam);
+        if (ax.length > 1) refused.push({ what: `${g.name} axes`, why: 'named twice' });
+        const a = ax[0];
+        if (a) {
+            const baseX = readAxisRaw(base, g.x, g.cols);
+            const baseY = readAxisRaw(base, g.y, g.rows);
+            const x = a.x ?? baseX;
+            const y = a.y ?? baseY;
+            const bad = (v: number[], n: number) => v.length !== n || !ascending(v);
+            if (bad(x, g.cols) || bad(y, g.rows)) {
+                refused.push({ what: `${g.name} axes`, why: `an axis must be ${g.cols} breakpoints, whole numbers, strictly ascending` });
+                continue;
+            }
+            const rebuilt = rebuildOnAxes(base, cam, x, y);
+            if (!rebuilt) { refused.push({ what: `${g.name} axes`, why: 'the map in the BIN has no ascending axes to read it from' }); continue; }
+            const xMoved = x.some((v, i) => v !== baseX[i]);
+            const yMoved = y.some((v, i) => v !== baseY[i]);
+            if (xMoved) {
+                axes.push({ table: g.name, axis: 'x', address: g.x, before: baseX, after: [...x], why: a.why });
+                edits.push(axisEdit(cam, 'x', [...x], baseX));
+            }
+            if (yMoved) {
+                axes.push({ table: g.name, axis: 'y', address: g.y, before: baseY, after: [...y], why: a.why });
+                edits.push(axisEdit(cam, 'y', [...y], baseY));
+            }
+            if (xMoved || yMoved) {
+                raw = rebuilt;
+                const rebuildWhy = `軸を作り直した（${a.why}）`;
+                raw.forEach((v, i) => { if (v !== baseRaw[i]) whyAt.set(i, rebuildWhy); });
+                axisShift.push(...shiftOf(base, cam, x, y, rebuilt).map(s => ({ table: g.name, ...s })));
+            }
+        }
         for (const c of input.vanos.filter(v => v.cam === cam)) {
             const key = `${g.name}:${c.row}:${c.col}`;
             const what = `${g.name}[${c.row}][${c.col}]`;
@@ -136,10 +264,14 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
             const deg = Math.round(c.degKw);
             if (!Number.isFinite(c.degKw) || !isStorable(cam, deg)) { refused.push({ what, why: `${c.degKw}°KW is outside what the map can hold (${cam === 'intake' ? '0..60' : '0..45'})` }); continue; }
             const i = c.row * g.cols + c.col;
-            if (raw[i] === deg) continue;
             raw[i] = deg;
-            cells.push({ table: g.name, row: c.row, col: c.col, address: g.data + i, before: baseRaw[i], after: deg, why: c.why });
+            whyAt.set(i, c.why);
         }
+        raw.forEach((v, i) => {
+            if (v === baseRaw[i]) return;
+            if (!isStorable(cam, v)) { refused.push({ what: `${g.name}[${Math.floor(i / g.cols)}][${i % g.cols}]`, why: `${v}°KW from the rebuild is outside what the map can hold` }); return; }
+            cells.push({ table: g.name, row: Math.floor(i / g.cols), col: i % g.cols, address: g.data + i, before: baseRaw[i], after: v, why: whyAt.get(i) ?? '' });
+        });
         if (raw.some((v, i) => v !== baseRaw[i])) edits.push(vanosEdit(cam, raw, baseRaw));
     }
 
@@ -166,12 +298,15 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
         cells,
         edits,
         rfSeed: seedCells.length ? { base: grid, cells: seedCells } : null,
+        axes,
+        axisShift,
         refused,
     };
 }
 
 export type CheckProblem =
     | { kind: 'notPlanned'; cell: PlannedCell; found: number }
+    | { kind: 'axisNotPlanned'; axis: PlannedAxis; found: number[] }
     | { kind: 'unplannedChange'; table: ChangeTable; address: number; before: number; found: number }
     | { kind: 'baseMoved'; planned: string; now: string }
     | { kind: 'skipped'; name: string; reason: string };
@@ -193,11 +328,19 @@ export function checkBuild(plan: ChangePlan, base: Uint8Array, built: Uint8Array
         const found = c.table === 'kf_rf_soll' ? u16(built, c.address) : s8(built[c.address]);
         if (found !== c.after) problems.push({ kind: 'notPlanned', cell: c, found });
     }
+    // A planned breakpoint run is checked whole; its bytes are then not "outside the plan".
+    const axisBytes = new Set<number>();
+    for (const ax of plan.axes ?? []) {
+        const found = readAxisRaw(built, ax.address, ax.after.length);
+        if (found.some((v, i) => v !== ax.after[i])) problems.push({ kind: 'axisNotPlanned', axis: ax, found });
+        for (let k = 0; k < ax.after.length * 2; k++) axisBytes.add(ax.address + k);
+    }
     for (const g of Object.values(CHANGE_TABLES)) {
         for (const span of tableSpans(g)) {
             const valueSpan = span.start === g.data;
             for (let a = span.start; a < span.start + span.length; a += valueSpan ? g.cell : 1) {
                 if (valueSpan && planned.has(a)) continue;
+                if (!valueSpan && axisBytes.has(a)) continue;
                 const before = valueSpan && g.cell === 2 ? u16(base, a) : base[a];
                 const found = valueSpan && g.cell === 2 ? u16(built, a) : built[a];
                 if (before !== found) problems.push({ kind: 'unplannedChange', table: g.name, address: a, before, found });
@@ -212,11 +355,19 @@ export function checkBuild(plan: ChangePlan, base: Uint8Array, built: Uint8Array
  * through the same build and the same check. `current` is the image the restore build starts from.
  */
 export function restorePlan(current: Uint8Array, target: Uint8Array, why: string): ChangePlan {
-    const input: ChangeInput = { vanos: [], rf: [] };
+    const input: ChangeInput = { vanos: [], rf: [], axes: [] };
     const refused: ChangePlan['refused'] = [];
     for (const cam of ['intake', 'exhaust'] as const) {
         const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
-        const now = readTableRaw(current, g);
+        // The target's breakpoints, written with its values: the rebuild on them first, then every
+        // cell the target holds differently, so the table ends as the target's bytes exactly.
+        const tx = readAxisRaw(target, g.x, g.cols);
+        const ty = readAxisRaw(target, g.y, g.rows);
+        const moved = tx.some((v, i) => v !== readAxisRaw(current, g.x, g.cols)[i])
+            || ty.some((v, i) => v !== readAxisRaw(current, g.y, g.rows)[i]);
+        const now = moved ? rebuildOnAxes(current, cam, tx, ty) : readTableRaw(current, g);
+        if (!now) { refused.push({ what: `${g.name} breakpoints`, why: 'the map in the BIN has no ascending axes to read it from' }); continue; }
+        if (moved) input.axes!.push({ cam, x: tx, y: ty, why });
         const want = readTableRaw(target, g);
         want.forEach((v, i) => { if (v !== now[i]) input.vanos.push({ cam, row: Math.floor(i / g.cols), col: i % g.cols, degKw: v, why }); });
     }
@@ -234,11 +385,12 @@ export function restorePlan(current: Uint8Array, target: Uint8Array, why: string
         seed.push({ row, col, value: v / 1000 });
         plan.cells.push({ table: 'kf_rf_soll', row, col, address: g.data + 2 * i, before: now[i], after: v, why });
     });
-    // Breakpoints are never written by this path; a target with different axes cannot be restored here.
-    for (const t of Object.values(CHANGE_TABLES)) {
+    // kf_rf_soll's breakpoints are not rebuilt by this path; a target with other ones is refused whole.
+    {
+        const t = CHANGE_TABLES.kf_rf_soll;
         const a = current.slice(t.x, t.x + t.axisBytes);
         const b = target.slice(t.x, t.x + t.axisBytes);
-        if (a.some((v, i) => v !== b[i])) refused.push({ what: `${t.name} breakpoints`, why: 'the target image has different breakpoints; this path never writes axes' });
+        if (a.some((v, i) => v !== b[i])) refused.push({ what: `${t.name} breakpoints`, why: 'the target image has other kf_rf_soll breakpoints; this path rebuilds only the VANOS maps\' axes' });
     }
     return { ...plan, rfSeed: seed.length ? { base: grid, cells: seed } : null, refused: [...plan.refused, ...refused] };
 }
@@ -256,7 +408,10 @@ export function readRfAxes(image: Uint8Array): { rpm: number[]; ro: number[] } {
     };
 }
 
-function readVanosAxes(image: Uint8Array, cam: CamName): { rpm: number[]; ro: number[] } {
+/** A VANOS map's axes as the next write will hold them: the image's, or the plan's rebuild. */
+export interface VanosAxes { rpm: number[]; ro: number[] }
+
+export function readVanosAxes(image: Uint8Array, cam: CamName): VanosAxes {
     const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
     return {
         rpm: Array.from({ length: g.cols }, (_, i) => u16(image, g.x + 2 * i)),
@@ -267,8 +422,8 @@ function readVanosAxes(image: Uint8Array, cam: CamName): { rpm: number[]; ro: nu
 const nearest = (axis: number[], v: number) => axis.reduce((best, a, i) => (Math.abs(a - v) < Math.abs(axis[best] - v) ? i : best), 0);
 
 /** The VANOS cell whose breakpoints are nearest to a measured (rpm, RO) — nearest, never interpolated. */
-export function nearestVanosCell(image: Uint8Array, cam: CamName, rpm: number, ro: number): { row: number; col: number; rpm: number; ro: number } {
-    const ax = readVanosAxes(image, cam);
+export function nearestVanosCell(image: Uint8Array, cam: CamName, rpm: number, ro: number, on?: VanosAxes): { row: number; col: number; rpm: number; ro: number } {
+    const ax = on ?? readVanosAxes(image, cam);
     const col = nearest(ax.rpm, rpm);
     const row = nearest(ax.ro, ro);
     return { row, col, rpm: ax.rpm[col], ro: ax.ro[row] };
@@ -280,8 +435,8 @@ export function nearestVanosCell(image: Uint8Array, cam: CamName, rpm: number, r
  * breakpoints (and beyond an axis end, where the lookup clamps). Both tables are indexed by rpm and
  * RO, so the reach is a rectangle in kf_rf_soll's own breakpoints.
  */
-export function reachedRfCells(image: Uint8Array, cam: CamName, row: number, col: number): { row: number; col: number }[] {
-    const v = readVanosAxes(image, cam);
+export function reachedRfCells(image: Uint8Array, cam: CamName, row: number, col: number, on?: VanosAxes): { row: number; col: number }[] {
+    const v = on ?? readVanosAxes(image, cam);
     const rf = readRfAxes(image);
     const lo = (axis: number[], i: number) => (i === 0 ? -Infinity : axis[i - 1]);
     const hi = (axis: number[], i: number) => (i === axis.length - 1 ? Infinity : axis[i + 1]);
@@ -344,12 +499,12 @@ export interface VanosRow {
 }
 
 /** The plan's input from the rows: each VANOS cell, and the kf_rf_soll cells it reaches at its ratio. */
-export function rowsToInput(image: Uint8Array, rows: VanosRow[]): { input: ChangeInput; refused: ChangePlan['refused'] } {
+export function rowsToInput(image: Uint8Array, rows: VanosRow[], axes: AxisInput[] = []): { input: ChangeInput; refused: ChangePlan['refused'] } {
     const refused: ChangePlan['refused'] = [];
     const rf = new Map<string, { row: number; col: number; ratio: number; why: string }>();
     for (const r of rows) {
-        if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気の比が無い（手順 1 の結果か、見積もりの比を入れる）' }); continue; }
-        for (const c of reachedRfCells(image, r.cam, r.row, r.col)) {
+        if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気の比が無い（カム角を指令して比べた結果か、シミュレーションの比を入れる）' }); continue; }
+        for (const c of reachedRfCells(image, r.cam, r.row, r.col, axesFor(image, r.cam, axes))) {
             const key = `${c.row}:${c.col}`;
             const had = rf.get(key);
             if (had && Math.abs(had.ratio - r.ratio) > 1e-6) {
@@ -360,8 +515,20 @@ export function rowsToInput(image: Uint8Array, rows: VanosRow[]): { input: Chang
         }
     }
     return {
-        input: { vanos: rows.map(r => ({ cam: r.cam, row: r.row, col: r.col, degKw: r.degKw, why: r.why })), rf: [...rf.values()] },
+        input: {
+            vanos: rows.map(r => ({ cam: r.cam, row: r.row, col: r.col, degKw: r.degKw, why: r.why })),
+            rf: [...rf.values()],
+            ...(axes.length ? { axes } : {}),
+        },
         refused,
     };
+}
+
+/** The axes a cam's cells are on in the next write: the rebuild's when one is planned, else the image's. */
+export function axesFor(image: Uint8Array, cam: CamName, axes: AxisInput[] = []): VanosAxes {
+    const own = readVanosAxes(image, cam);
+    const a = axes.find(x => x.cam === cam);
+    if (!a) return own;
+    return { rpm: a.x ?? own.rpm, ro: a.y ? a.y.map(v => (v * 100) / 32768) : own.ro };
 }
 

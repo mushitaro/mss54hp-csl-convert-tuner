@@ -12,9 +12,12 @@ import type { GraphNode } from '@/lib/calibration-graph/types';
  *
  * One rule from the hand-written catalog carries over verbatim: the EDITABLE
  * thing is a single contiguous run of same-width numbers — the constant
- * itself, a curve's value row, a map's grid. Axes are never editable (moving a
- * breakpoint silently re-labels every value beside it), and the 2-byte block
- * size header at (first axis address − 2) is never part of any run.
+ * itself, a curve's value row, a map's grid. Axes are not editable here
+ * (moving a breakpoint on its own silently re-labels every value beside it),
+ * and the 2-byte block size header at (first axis address − 2) is never part
+ * of any run. A breakpoint is written only WITH its table's values, as one
+ * table rebuilt on the new axis — today the two VANOS maps, through VANOS
+ * CHANGE (lib/vanos/change.ts; owner, 2026-12-18).
  */
 
 /** Why a parameter cannot be edited. Shown to the user, so every reason has copy. */

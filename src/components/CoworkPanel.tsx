@@ -60,7 +60,7 @@ const KIND: Record<string, { label: string; cls: string }> = {
     answer: { label: 'ANSWER', cls: 'text-slate-300' },
     plan: { label: 'PLAN', cls: 'text-blue-400' },
     status: { label: 'STATUS', cls: 'text-slate-500' },
-    estimate: { label: 'ESTIMATE', cls: 'text-emerald-400' },
+    estimate: { label: 'SIMULATION', cls: 'text-emerald-400' },
 };
 
 const WHO: Record<NotebookAuthor, string> = { driver: 'DRIVER', chat: 'CHAT', desk: 'DESK', owner: 'OWNER' };

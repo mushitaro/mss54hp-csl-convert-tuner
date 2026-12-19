@@ -67,9 +67,9 @@ if (!existsSync(estPath)) {
     const off = scoreSteps(est, [held(1, 1.03, Math.round(inDeg) - 5)]);
     check('a step held at other angles has no estimate, and says which angles it has', off[0].models.length === 0 && /確定案の角度/.test(off[0].missing));
     const idleRow = scoreSteps(est, [{ ...held(1, 1.02), rpm: 800, ro: 3 }]);
-    check('a step held at idle is not snapped to a far estimate cell', idleRow[0].rpm === 800 && idleRow[0].models.length === 0 && /見積もりが無い/.test(idleRow[0].missing), JSON.stringify({ rpm: idleRow[0].rpm, missing: idleRow[0].missing }));
+    check('a step held at idle is not snapped to a far estimate cell', idleRow[0].rpm === 800 && idleRow[0].models.length === 0 && /シミュレーションが無い/.test(idleRow[0].missing), JSON.stringify({ rpm: idleRow[0].rpm, missing: idleRow[0].missing }));
     const line = summaryLine(rows);
-    check('the one line names the rpm and both numbers', /2100 回転/.test(line) && /\+2\.8 %/.test(line) && /見積もり/.test(line), line);
+    check('the one line names the rpm and both numbers', /2100 回転/.test(line) && /\+2\.8 %/.test(line) && /シミュレーション/.test(line), line);
     const split = est.fill.cells.find(c => Object.values(c.estimate.proposal).map(m => Math.sign(m.inlet_gain_pct)).some((s, i, a) => s !== a[0]));
     if (split) {
         const r = scoreSteps(est, [{ ...held(1, 1.01), rpm: split.rpm, ro: split.ro,

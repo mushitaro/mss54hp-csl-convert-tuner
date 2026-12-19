@@ -21,15 +21,15 @@ const LABEL = 'text-[10px] font-bold tracking-widest uppercase';
 const TEXT = {
     en: {
         title: 'RESULT',
-        what: 'The car\'s improvement in air against the estimate\'s, cell by cell. e = car − estimate, T = 2 × the spread of the car\'s runs. Too few runs → cannot tell → reversed → size differs → matched, the first that holds.',
-        cell: 'Cell', angles: 'Angles °KW', car: 'Car %', runs: 'Runs', spread: 'u', est: 'Estimate %', verdict: 'Verdict',
+        what: 'The car\'s improvement in air against the simulation\'s, cell by cell. e = car − simulation, T = 2 × the spread of the car\'s runs. Too few runs → cannot tell → reversed → size differs → matched, the first that holds.',
+        cell: 'Cell', angles: 'Angles °KW', car: 'Car %', runs: 'Runs', spread: 'u', est: 'Simulation %', verdict: 'Verdict',
         split: 'C2 and D2 disagree on the direction here: measure, do not write.',
         after: 'After the write, a VE run (VE mode) settles the written cells: its corrected kf_rf_soll against "before the test" is the car\'s ratio.',
     },
     ja: {
         title: 'RESULT',
-        what: '空気の改善を、車と見積もりでセルごとに比べます。e ＝ 車 − 見積もり、T ＝ 車の走行どうしのばらつきの 2 倍。サンプル不足 → 判定できない → 向きが逆 → 大きさが違う → 合った、の順に最初に当たったものです。',
-        cell: 'セル', angles: '角度 °KW', car: '車 %', runs: '本数', spread: 'u', est: '見積もり %', verdict: '分類',
+        what: '空気の改善を、車とシミュレーションでセルごとに比べます。e ＝ 車 − シミュレーション、T ＝ 車の走行どうしのばらつきの 2 倍。サンプル不足 → 判定できない → 向きが逆 → 大きさが違う → 合った、の順に最初に当たったものです。',
+        cell: 'セル', angles: '角度 °KW', car: '車 %', runs: '本数', spread: 'u', est: 'シミュレーション %', verdict: '分類',
         split: 'ここは C2 と D2 で向きが割れています。書かずに、測る点にします。',
         after: '書いたあとは、VE モードの走行で書いたセルを確かめます。補正後の kf_rf_soll ÷「試験の前」が車の比です。',
     },
@@ -37,7 +37,7 @@ const TEXT = {
 
 const fmt = (v: number | null, d = 1) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(d)}`);
 
-export default function VanosResult({ cam, estimate }: { cam: CamTest; estimate: VanosEstimate | null }) {
+export default function VanosResult({ cam, estimate }: { cam: CamTest; estimate: Pick<VanosEstimate, 'fill'> | null }) {
     const lang = useDialogLang();
     const ja = lang === 'ja';
     const t = TEXT[ja ? 'ja' : 'en'];

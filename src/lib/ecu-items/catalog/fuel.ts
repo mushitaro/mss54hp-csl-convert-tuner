@@ -72,7 +72,7 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + 'contributing, and then subtracts from the cylinder charge — which is how purge '
                 + 'reaches rf_p_saug and therefore RF.',
             ja: '全開時の TETV バルブ基準流量。純正 800 mg/min。m_calc はこの値を TETV でスケールして'
-                + 'パージ経路の空気量を見積もり、シリンダ充填から差し引く — パージが rf_p_saug、'
+                + 'パージ経路の空気量を推定し、シリンダ充填から差し引く — パージが rf_p_saug、'
                 + 'ひいては RF に届く経路がこれ。',
         },
     },

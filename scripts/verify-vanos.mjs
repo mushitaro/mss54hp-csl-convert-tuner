@@ -195,7 +195,9 @@ console.log('\n[the registry]');
     check('...so production does not show it', !featureEnabled('vanos', false));
     check('...and production does not offer the mode', !selectableModes(false).includes('VANOS'));
     check('ACW offers the mode', selectableModes(true).includes('VANOS'));
-    check('its own tab comes second', MODE_TABS.VANOS[1] === 'vanos', MODE_TABS.VANOS.join(', '));
+    // Three tabs since 2026-12-19 (owner): the VE tabs' way — the maps, the drive, the difference.
+    check('its three tabs come after STARTUP, in order', JSON.stringify(MODE_TABS.VANOS.slice(1, 4)) === JSON.stringify(['vanosmap', 'vanostest', 'vanosdiff']), MODE_TABS.VANOS.join(', '));
+    check('...and they are the vanos feature\'s tabs', JSON.stringify(FEATURES.vanos.tabs) === JSON.stringify(['vanosmap', 'vanostest', 'vanosdiff']), JSON.stringify(FEATURES.vanos.tabs));
     // Since M6: one WRITE row, VANOS, carrying both maps and kf_rf_soll (design §3.6).
     check('it offers exactly one WRITE row, vanos', MODE_WRITES.VANOS.length === 1 && MODE_WRITES.VANOS[0] === 'vanos', JSON.stringify(MODE_WRITES.VANOS));
 }

@@ -103,7 +103,7 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
             notPossibleCount: today.notPossible.length,
             proposals: today.proposals.slice(0, max).map(p => ({ ...cell(p.cell), gear: p.gear, expectedRpmPerS: p.expectedRpmPerS })),
             wanted: today.wanted,
-        } : { checks: 'No estimate file is loaded on the VANOS tab, so there is nothing to check against yet.' }),
+        } : { checks: 'No simulation file is loaded on the VANOS tab, so there is nothing to check against yet.' }),
     };
 }
 
@@ -114,7 +114,7 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     const unmeasured = cam.stepResults().filter(s => s.ratio === null);
     return {
         line: summaryLine(rows),
-        rule: 'e = car − estimate (points); T = 2 × the spread of the car\'s runs. First that holds: too few runs, cannot tell (T > half the estimate), reversed, size differs (|e| > T), matched.',
+        rule: 'e = car − simulation (points); T = 2 × the spread of the car\'s runs. First that holds: too few runs, cannot tell (T > half the simulation), reversed, size differs (|e| > T), matched.',
         banks: 'not compared: a step\'s ratio is the mean of both lambda integrators',
         cells: rows.map(r => ({
             rpm: r.rpm, ro: r.ro, intakeDegKw: r.intake, exhaustDegKw: r.exhaust,

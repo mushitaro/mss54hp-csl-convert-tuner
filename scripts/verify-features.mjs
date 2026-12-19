@@ -17,7 +17,7 @@ let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + (d ?? ''))); if (!c) fails++; };
 
 const ALL_TABS = ['startup', 'current', 'lambda', 'new', 'diff', 'log',
-    'rfkorr', 'warmup', 'inertia', 'shape', 'idle', 'lls', 'calibration', 'observe', 'cowork', 'vanos'];
+    'rfkorr', 'warmup', 'inertia', 'shape', 'idle', 'lls', 'calibration', 'observe', 'cowork', 'vanosmap', 'vanostest', 'vanosdiff'];
 
 console.log('\n[every tab has exactly one owner]');
 {

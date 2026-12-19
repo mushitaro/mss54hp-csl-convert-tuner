@@ -202,12 +202,14 @@ export class BinaryPatcher extends BinaryParser {
     }
 
     /**
-     * Writes the VALUES of a catalog map. Axes are never touched.
+     * Writes the VALUES of a catalog map. This path never touches the axes.
      *
      * That restriction is the point rather than an omission: a table's values only mean anything
      * against the breakpoints they were computed on, and the back-calculated KF_RF_KORR_DRREL is
-     * binned on the Δ axis read out of these very bytes. Moving a breakpoint would silently
-     * re-label every value beside it.
+     * binned on the Δ axis read out of these very bytes. Moving a breakpoint on its own would
+     * silently re-label every value beside it. Breakpoints are written only together with their
+     * values, as one table rebuilt on the new axis (VANOS CHANGE, lib/vanos/change.ts; owner,
+     * 2026-12-18).
      *
      * `bounds` is in physical units and is the caller's statement of what this table may hold —
      * enforced here, at the last point before bytes, so no path can reach the flash around it.

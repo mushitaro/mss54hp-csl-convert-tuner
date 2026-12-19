@@ -37,7 +37,7 @@
 export type TabId =
     | 'startup' | 'current' | 'lambda' | 'new' | 'diff' | 'log'
     | 'rfkorr' | 'warmup' | 'inertia' | 'shape' | 'idle' | 'lls' | 'calibration' | 'observe' | 'cowork'
-    | 'vanos';
+    | 'vanosmap' | 'vanostest' | 'vanosdiff';
 
 export type FeatureStage = 'stable' | 'experimental' | 'preview-only';
 
@@ -123,8 +123,14 @@ export const FEATURES: Record<FeatureName, { stage: FeatureStage; tabs: readonly
      * code and its checks, not in an account. M1 is the shell: the mode, the record shape, the tab,
      * and the estimate file read and checked against the loaded binary. The cam command (M5) and the
      * writes (M6) are not here yet, so the mode owns no WRITE row.
+     *
+     * Three tabs, in the VE mode's manner (owner, 2026-12-19, design canvas "VANOS タブの画面設計"):
+     * SIMULATION MAP (intake, exhaust, overlap and VE as a grid and a surface: BASE, SIMULATION and
+     * the change between them), FIELD TEST (the drive that checks the simulation, drawn as it runs,
+     * and the cam test that holds it) and DIFFERENCE (BASE, SIMULATION and what the car did, two at a
+     * time; RESULT and CHANGE, the write's plan, sit under it).
      */
-    vanos: { stage: 'experimental', tabs: ['vanos'] },
+    vanos: { stage: 'experimental', tabs: ['vanosmap', 'vanostest', 'vanosdiff'] },
 };
 
 /**
@@ -223,10 +229,11 @@ export const MODE_TABS = {
     // The plan and the watched bytes first; LOG is the run behind them; CALIBRATION is where the
     // unnamed symbol was met, and where the name it earns is checked against the code.
     OBSERVE: ['startup', 'observe', 'log', 'calibration', 'cowork'],
-    // The drive is the screen, as in IDLE and LLS: VANOS second, LOG the evidence behind it,
+    // The drive is the screen, as in IDLE and LLS: the three VANOS tabs second, in the order the work
+    // takes them (look at the simulation, drive the test, compare), LOG the evidence behind it,
     // CALIBRATION the bytes (the two VANOS maps live in its catalog). Step 3 is not here — it is a
     // VE run, and runs in the VE mode with the VE tabs.
-    VANOS: ['startup', 'vanos', 'log', 'calibration', 'cowork'],
+    VANOS: ['startup', 'vanosmap', 'vanostest', 'vanosdiff', 'log', 'calibration', 'cowork'],
 } as const satisfies Record<string, readonly TabId[]>;
 
 /**

@@ -2,13 +2,15 @@
  * The VANOS estimate, version 2 and on — a calculated VANOS map proposal for this car, the step-1
  * test that checks it, and what the calculation says about both — read here.
  *
- * Version 1 (estimate.ts) carries the proposal CHANGE can write: angles on the car's own breakpoints
- * and an estimate for every fill cell they move. Version 2 is the shape every later calculation is
- * written in (OpenWAM `Source/LightVE/estimate/vanos_estimate.py`, one script for every LightVE
- * experiment): the proposal may sit on breakpoints the car does not have (the first one moves the
- * intake map's 7,000 rpm column to 3,500 rpm), so the tab shows it for LOOKING and offers its step-1
- * test, and nothing here reaches a write. `writable: false` comes with the reason, and no code path
- * takes the proposal's maps further than the screen (`estimateMayWrite`).
+ * Version 1 (estimate.ts) carries the proposal on the car's own breakpoints and a fill value for
+ * every cell it moves. Version 2 is the shape every later calculation is written in (OpenWAM
+ * `Source/LightVE/estimate/vanos_estimate.py`, one script for every LightVE experiment): the
+ * proposal may sit on breakpoints the car does not have (the third one moves the intake map's
+ * 7,000 rpm column to 3,500 rpm). Those breakpoints are written: the page offers them to CHANGE
+ * (`proposalAxes`), which rebuilds the table on them and writes axes and values together, checked
+ * byte for byte (owner, 2026-12-18: 「軸を変えろってオーナーのおれが言ってるんだから変えろよ」). The
+ * angles themselves still reach a write only through the cam test and CHANGE, cell by cell, with the
+ * air the car measured; `writable` is what the calculation says of itself, shown with its reason.
  *
  * It is computed from a TUNER session's car image and arrives in that session's notebook
  * (notebookEstimate.ts), so the tab never asks for a file. The schema is vendored byte for byte from
@@ -21,7 +23,7 @@
 
 import schema from './vanos_estimate.v2.schema.json';
 import { validate, type JsonSchema } from './jsonSchema';
-import { checkTable, displayToDegKw, type Cam, type TableBytes, type TableCheck } from './estimate';
+import { checkTable, displayToDegKw, type Cam, type FillCell, type TableBytes, type TableCheck } from './estimate';
 import type { CamStep, CamPlan } from './camController';
 import type { StepRatio } from './stepResult';
 
@@ -157,14 +159,42 @@ export function checkBaseV2(est: VanosEstimateV2, image: Uint8Array): TableCheck
         checkTable('KF_AVAN1_SOLL', est.base.tables.KF_AVAN1_SOLL, image)];
 }
 
-/** True when a proposal's rpm axis is not the car's: such a proposal is never written. */
+/** True when a proposal's rpm axis is not the car's: the write then rebuilds the map on it. */
 export function axisChanges(est: VanosEstimateV2): boolean {
     return (['intake', 'exhaust'] as const).some(c => est.maps[c].axis_added.length > 0 || est.maps[c].axis_removed.length > 0);
 }
 
-/** Written only when it says so AND keeps the car's axes. Today nothing writes a version 2. */
+/** What the calculation says of itself. Other breakpoints no longer stop a write (owner, 2026-12-18). */
 export function estimateMayWrite(est: VanosEstimateV2): boolean {
-    return est.writable && !axisChanges(est);
+    return est.writable;
+}
+
+/** AQ_REL % as the map stores it (u16, 32768 = 100 %). */
+const roRaw = (ro: number) => Math.round((ro * 32768) / 100);
+
+/**
+ * The breakpoints the proposal puts each map on, as CHANGE takes them (raw u16 as stored), with a
+ * line that says what moves. Null when both maps keep the car's breakpoints.
+ */
+export function proposalAxes(est: VanosEstimateV2): { axes: { cam: Cam; x?: number[]; y?: number[]; why: string }[]; label: string } | null {
+    const axes: { cam: Cam; x?: number[]; y?: number[]; why: string }[] = [];
+    const said: string[] = [];
+    const v = est.identity.version;
+    for (const cam of ['intake', 'exhaust'] as const) {
+        const m = est.maps[cam];
+        const xMoved = !same(m.proposal.x_axis, m.car.x_axis);
+        const yMoved = !same(m.proposal.y_axis.map(roRaw), m.car.y_axis.map(roRaw));
+        if (!xMoved && !yMoved) continue;
+        axes.push({
+            cam, why: `シミュレーション第 ${v} 版の軸`,
+            ...(xMoved ? { x: m.proposal.x_axis.map(Math.round) } : {}),
+            ...(yMoved ? { y: m.proposal.y_axis.map(roRaw) } : {}),
+        });
+        const out = m.axis_removed.map(r => `${r.toLocaleString('en-US')} rpm`).join('、');
+        const inn = m.axis_added.map(r => `${r.toLocaleString('en-US')} rpm`).join('、');
+        said.push(`${JA[cam]}の回転数の軸${out ? `から ${out} を外し` : ''}${inn ? `、${inn} を入れる` : ''}${yMoved ? '（開度の軸も変わる）' : ''}`);
+    }
+    return axes.length ? { axes, label: `シミュレーション第 ${v} 版の軸：${said.join('。')}` } : null;
 }
 
 const JA: Record<Cam, string> = { intake: '吸気', exhaust: '排気' };
@@ -234,4 +264,79 @@ export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): S
         }
     }
     return out;
+}
+
+/**
+ * Version 2 as the cells BASELINE's check list reads (`fill.cells`, the shape version 1 had): one
+ * cell per computed (rpm, RO) of `results`, C2 and D2 at the valve's full reverse flow (factor 1, the
+ * setting the tabs draw first), the proposal's angles, and the car's own angles read from its map the
+ * DME's way. Without it the list said "read a simulation file" with one loaded (design-flow test,
+ * 2026-12-19): version 1 was retired and BASELINE still asked for it.
+ */
+export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] } } {
+    const at = (m: Map16, rpm: number, ro: number) => {
+        // Bilinear on the car's breakpoints, clamped at the edges, as lookup() in simLayers does.
+        const seg = (axis: number[], v: number) => {
+            if (v <= axis[0]) return [0, 0, 0] as const;
+            for (let i = 0; i < axis.length - 1; i++) if (v <= axis[i + 1]) return [i, i + 1, (v - axis[i]) / (axis[i + 1] - axis[i])] as const;
+            return [axis.length - 1, axis.length - 1, 0] as const;
+        };
+        const [x0, x1, fx] = seg(m.x_axis, rpm), [y0, y1, fy] = seg(m.y_axis, ro);
+        const v = (r: number, c: number) => m.values[r][c];
+        return (v(y0, x0) * (1 - fx) + v(y0, x1) * fx) * (1 - fy) + (v(y1, x0) * (1 - fx) + v(y1, x1) * fx) * fy;
+    };
+    const byCell = new Map<string, FillCell>();
+    for (const row of est.results.rows) {
+        if (row.reverse_flow !== 1 || (row.setting !== 'C2' && row.setting !== 'D2')) continue;
+        est.results.rpm.forEach((rpm, k) => {
+            const gain = row.proposal_gain_pct[k];
+            if (gain === null || gain === undefined) return;
+            const key = `${rpm}:${row.ro}`;
+            let cell = byCell.get(key);
+            if (!cell) {
+                const [inP, exP] = row.proposal_angles[k];
+                const stock = { intake: at(est.maps.intake.car, rpm, row.ro), exhaust: at(est.maps.exhaust.car, rpm, row.ro) };
+                cell = {
+                    rpm, ro: row.ro, table_pct: row.base_pct[k] ?? 0,
+                    angles: { stock, proposal: { intake: inP, exhaust: exP }, steps: [{ intake: inP, exhaust: exP }] },
+                    estimate: { proposal: {}, steps: [] }, direction: 'up', write_candidate_pct: null,
+                };
+                byCell.set(key, cell);
+            }
+            cell.estimate.proposal[row.setting] = { inlet_gain_pct: gain, estimate_pct: gain, converged: true, run_folder: '' };
+        });
+    }
+    const cells = [...byCell.values()];
+    for (const c of cells) {
+        const s = Object.values(c.estimate.proposal).map(m => Math.sign(m.inlet_gain_pct)).filter(x => x !== 0);
+        c.direction = s.length && s.every(x => x > 0) ? 'up' : s.length && s.every(x => x < 0) ? 'down' : 'split';
+    }
+    return { fill: { cells } };
+}
+
+/**
+ * Version 2's test steps as the cells RESULT grades against (`fill.cells`): one cell per test step,
+ * at the cell's rpm and RO, the moved cam at the step's angle and the other at the car's, and one
+ * model per calculation the file ran for it (setting × reverse-flow factor). Several steps share a
+ * cell's rpm and RO, so scoreSteps picks the one whose angles the step was held at.
+ */
+export function testFillView(est: VanosEstimateV2): { fill: { cells: FillCell[] } } {
+    const cells: FillCell[] = [];
+    for (const c of est.test.cells) {
+        for (const st of c.steps) {
+            if (st.role !== 'test' || !st.expected) continue;
+            const proposal = { ...c.car_angles, [c.cam]: st.angle_display };
+            const proposalModels: FillCell['estimate']['proposal'] = {};
+            for (const b of st.expected.by) proposalModels[`${b.setting}·${b.reverse_flow}`] = { inlet_gain_pct: b.pct, estimate_pct: b.pct, converged: true, run_folder: '' };
+            const { min_pct: lo, max_pct: hi } = st.expected;
+            cells.push({
+                rpm: c.rpm, ro: c.ro, table_pct: 0,
+                angles: { stock: { ...c.car_angles }, proposal, steps: [proposal] },
+                estimate: { proposal: proposalModels, steps: [] },
+                direction: lo > 0 && hi > 0 ? 'up' : lo < 0 && hi < 0 ? 'down' : 'split',
+                write_candidate_pct: null,
+            });
+        }
+    }
+    return { fill: { cells } };
 }
