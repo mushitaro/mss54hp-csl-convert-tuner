@@ -220,7 +220,11 @@ if (!existsSync(`${DATA}/estimate.json`)) {
     const c3500 = s.test.cells.find(c => c.rpm === 3500);
     const p3500 = planFor(s, c3500);
     const before = ctl.arm(p3500);
-    check('version 3\'s 3,500 rpm cell: nothing left to move, so it arms as the reference alone', before.ok && p3500.steps.length === 1, before.message);
+    // What is left of the 3,500 rpm cell after the steps outside the limits are taken out: if it still
+    // moves the cam, it is a full-load step and waits for the part-load comparison; if not, it arms.
+    const moves3500 = p3500.steps.some(st => st.intake !== c3500.car_angles.intake - 70);
+    check('the 3,500 rpm full-load cell: refused until the intake was compared at part load in that band (or, with nothing left to move, armed as the reference alone)',
+        moves3500 ? before.refusal === 'partLoadFirst' : before.ok, `${before.message} | intake ${p3500.steps.map(st => st.intake).join(' ')}`);
     for (const c of s.test.cells) {
         // The car's map where the cell is: the angles the file says the car holds there.
         const here = { intake: c.car_angles.intake - 70, exhaust: 128 - c.car_angles.exhaust };
