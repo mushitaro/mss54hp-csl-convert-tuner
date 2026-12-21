@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CamTest } from '@/hooks/useCamTest';
 import type { CamPlan } from '@/lib/vanos/camController';
-import { compareTest, fillView, planFor, testFillView, type StepComparison } from '@/lib/vanos/estimateV2';
+import { compareTest, fillView, partLoadFirst, planFor, testFillView, TEST_MATCH, type StepComparison } from '@/lib/vanos/estimateV2';
+import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import {
@@ -111,10 +112,27 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     const cells = est?.test.cells ?? [];
     const cellIndex = Math.min(ftCell, Math.max(0, cells.length - 1));
     /** A plan handed to CAM TEST's editor; `id` remounts the editor so it starts from it. */
-    const [draft, setDraft] = useState<{ id: number; plan: CamPlan; rpm: number } | null>(null);
+    const [draft, setDraft] = useState<{ id: number; plan: CamPlan; rpm: number; partLoadRo: number | null; leftOut: string[] } | null>(null);
+    /**
+     * A full-load cell is handed over as the same angles at part load until each has a part-load
+     * result near that rpm: the controller refuses the full-load steps before that (design §3.5), and
+     * a file of full-load cells only (the first real one, 2026-12-18) would otherwise leave nothing
+     * to arm. Pressing PLAN again once they are compared hands over the full-load steps.
+     */
     const takePlan = (i: number) => {
-        if (!est || !est.test.cells[i]) return;
-        setDraft(prev => ({ id: (prev?.id ?? 0) + 1, plan: planFor(est, est.test.cells[i]), rpm: est.test.cells[i].rpm }));
+        const cell = est?.test.cells[i];
+        if (!est || !cell) return;
+        const full = planFor(est, cell);
+        const map = camTest.maps?.[cell.cam] ?? null;
+        const needed = cell.ro >= TEST_MATCH.fullLoadRo && !!map && full.steps.some(st => {
+            const a = st[cell.cam];
+            return a !== null && Math.abs(a - vanosMapTarget(map, cell.rpm, cell.ro)) > 0.75 && !camTest.partLoadCompared(cell.cam, a, cell.rpm);
+        });
+        const first = needed && map ? partLoadFirst(full, ro => vanosMapTarget(map, cell.rpm, ro)) : null;
+        setDraft(prev => ({
+            id: (prev?.id ?? 0) + 1, plan: first ?? full, rpm: cell.rpm, partLoadRo: first?.ro ?? null,
+            leftOut: [...(full.leftOut ?? []), ...(first?.leftOut ?? [])],
+        }));
     };
 
     // ---- DIFFERENCE -------------------------------------------------------------------------

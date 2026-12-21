@@ -43,6 +43,8 @@ const TEXT = {
     en: {
         where: 'Cell', step: 'Step', play: 'PLAY', pause: 'PAUSE', playAria: 'Run the procedure', pauseAria: 'Stop the procedure',
         plan: 'PLAN', planAria: 'Put this cell\'s steps into CAM TEST below', planned: (r: string) => `${r} rpm is in CAM TEST — arm it there, parked.`,
+        plannedFirst: (r: string, ro: number) => `${r} rpm is a full-load cell. Full-load steps are armed only after the same angles were compared at part load, so the same angles are in CAM TEST as part-load steps first (RO ${ro}: the lowest opening where the car's own map is within 15° of them). Arm it parked, hold ${r} rpm at RO ${ro} for each step, then press PLAN again for the full-load steps.`,
+        leftOut: 'Not in this plan:',
         up: 'more air', down: 'less air',
         move: 'MOVE', hold: 'HOLD', lift: 'LIFT',
         moveW: 'move', holdW: 'measure', liftW: 'lift',
@@ -67,6 +69,8 @@ const TEXT = {
     ja: {
         where: 'セル', step: '段', play: 'PLAY', pause: 'PAUSE', playAria: '手順を動かす', pauseAria: '手順を止める',
         plan: 'PLAN', planAria: 'このセルの段を、下の CAM TEST に入れる', planned: (r: string) => `${r} rpm の段を CAM TEST に入れました。構えるのは停車中に、そこで。`,
+        plannedFirst: (r: string, ro: number) => `${r} rpm は全開のセルです。全開の段は、同じ角度を部分負荷で比べ終えてからでないと構えられないので、先に、同じ角度を部分負荷で比べる段を CAM TEST に入れました（RO ${ro}。車のマップの角度が、試す角度から 15 度以内にある中で、いちばん低い開度）。停車中に構え、段ごとに ${r} rpm・RO ${ro} を保って走り、比べ終えたら、もう一度 PLAN を押すと全開の段が入ります。`,
+        leftOut: 'この計画に入れていない段：',
         up: '増えるはず', down: '減るはず',
         move: 'MOVE', hold: 'HOLD', lift: 'LIFT',
         moveW: '動かす', holdW: '測る', liftW: '戻す',
@@ -240,7 +244,13 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
                     {/* On a short screen the procedure gets the top of the pane; where the simulation
                         came from is said here, under it. */}
                     <div className="hidden text-[10px] [@media(max-height:560px)]:block"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} /></div>
-                    {tabs.draft && <p className="text-[11px] text-emerald-400">{tx.planned(rpmS(tabs.draft.rpm))}</p>}
+                    {tabs.draft && <p className="text-[11px] leading-relaxed text-emerald-400">{tabs.draft.partLoadRo !== null ? tx.plannedFirst(rpmS(tabs.draft.rpm), tabs.draft.partLoadRo) : tx.planned(rpmS(tabs.draft.rpm))}</p>}
+                    {tabs.draft && tabs.draft.leftOut.length > 0 && (
+                        <div className="text-[11px] leading-relaxed text-amber-300">
+                            <p>{tx.leftOut}</p>
+                            {tabs.draft.leftOut.map(l => <p key={l}>{l}</p>)}
+                        </div>
+                    )}
                 </div>
             )}
 

@@ -23,8 +23,8 @@
 
 import schema from './vanos_estimate.v2.schema.json';
 import { validate, type JsonSchema } from './jsonSchema';
-import { checkTable, displayToDegKw, type Cam, type FillCell, type TableBytes, type TableCheck } from './estimate';
-import type { CamStep, CamPlan } from './camController';
+import { checkTable, degKwToDisplay, displayToDegKw, type Cam, type FillCell, type TableBytes, type TableCheck } from './estimate';
+import { CAM_CONTROLLER_DEFAULTS, type CamControllerOptions, type CamStep, type CamPlan } from './camController';
 import type { StepRatio } from './stepResult';
 
 export const ESTIMATE_V2_SCHEMA_ID = 'vanos-estimate/2';
@@ -202,24 +202,135 @@ const JA: Record<Cam, string> = { intake: '吸気', exhaust: '排気' };
 /**
  * One cell of the test as a step-1 plan (CAM TEST): the cell's cam only, in °KW, the other left on
  * the map for every step (a cam that never moves needs no hand-back).
+ *
+ * The plan is made to fit the limits `arm` holds every plan to (camController `checkWindow`), because
+ * a file's own steps may not: the first real file (version 3, 2026-12-18) tests intake +15° and +30°
+ * at 3,100 rpm, simulated at up to +12.9 % and +26.1 %, and the app refused to arm it once it began
+ * to ask the rule (found on the PC, 2026-12-21). So:
+ *
+ *   - a step further than `windowDeg` from the car's own angle, or simulated above `maxTotalPct`, is
+ *     left out and named in `leftOut` (the design: write up to there, match, then go on);
+ *   - a step whose simulated air changes by more than `maxStepPct` from the step before is reached
+ *     through steps in between. Their simulated range is a straight line between the two computed
+ *     steps (said in their label): it is there to hold the move to the limit, and nothing is graded
+ *     against it;
+ *   - a step the file did not compute is reached in moves of `maxStepDegNoSim` at most.
  */
-export function planFor(est: VanosEstimateV2, cell: TestCell): CamPlan {
-    const steps: CamStep[] = cell.steps.map((st, i) => {
-        const kw = displayToDegKw(cell.cam, st.angle_display);
-        return {
-            n: i + 1,
-            intake: cell.cam === 'intake' ? kw : null,
-            exhaust: cell.cam === 'exhaust' ? kw : null,
-            moveMaxRo: est.test.move_max_ro,
-            at: { rpm: cell.rpm, ro: cell.ro },
-            // What `arm` holds the plan to (10 % a step, +15 % in all). The reference step is the
-            // map's own angle: no change. A step the file did not compute has none, and is then
-            // held to 5 degrees from the step before it.
-            expectedPct: st.expected ? { min: st.expected.min_pct, max: st.expected.max_pct } : st.role === 'reference' ? { min: 0, max: 0 } : null,
-            label: `${cell.rpm.toLocaleString('en-US')} rpm · ${JA[cell.cam]} ${st.angle_display}${st.role === 'reference' ? '（基準）' : ''}`,
+export function planFor(est: VanosEstimateV2, cell: TestCell, limits: Pick<CamControllerOptions, 'windowDeg' | 'maxStepPct' | 'maxTotalPct' | 'maxStepDegNoSim'> = CAM_CONTROLLER_DEFAULTS): CamPlan {
+    const cam = cell.cam;
+    const mapKw = displayToDegKw(cam, cell.car_angles[cam]);
+    const where = `${cell.rpm.toLocaleString('en-US')} rpm · ${JA[cam]}`;
+    const pc = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
+    const steps: CamStep[] = [];
+    const leftOut: string[] = [];
+    const push = (kw: number, expectedPct: CamStep['expectedPct'], label: string) => {
+        steps.push({
+            n: steps.length + 1, intake: cam === 'intake' ? kw : null, exhaust: cam === 'exhaust' ? kw : null,
+            moveMaxRo: est.test.move_max_ro, at: { rpm: cell.rpm, ro: cell.ro }, expectedPct, label,
+        });
+    };
+    let prev: { kw: number; pct: { min: number; max: number } | null } = { kw: mapKw, pct: { min: 0, max: 0 } };
+    for (const st of cell.steps) {
+        const kw = displayToDegKw(cam, st.angle_display);
+        const pct = st.expected ? { min: st.expected.min_pct, max: st.expected.max_pct } : st.role === 'reference' ? { min: 0, max: 0 } : null;
+        if (Math.abs(kw - mapKw) > limits.windowDeg) {
+            leftOut.push(`${where} ${st.angle_display}：車のマップの角度から ${limits.windowDeg} 度より離れています。そこまでの角度を書いて合わせてから、続きを試します。`);
+            continue;
+        }
+        if (pct && pct.max > limits.maxTotalPct) {
+            leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
+            continue;
+        }
+        // How many moves it takes from the step before, each inside the limit.
+        const span = kw - prev.kw;
+        const between = (n: number) => Array.from({ length: n - 1 }, (_, k) => prev.kw + Math.round(span * (k + 1) / n)).filter((a, i, all) => a !== prev.kw && a !== kw && all.indexOf(a) === i);
+        const lineAt = (a: number) => (pct && prev.pct && span !== 0
+            ? { min: prev.pct.min + (pct.min - prev.pct.min) * (a - prev.kw) / span, max: prev.pct.max + (pct.max - prev.pct.max) * (a - prev.kw) / span } : null);
+        const fits = (mid: number[]) => {
+            const chain = [prev.kw, ...mid, kw];
+            for (let i = 1; i < chain.length; i++) {
+                const a = lineAt(chain[i - 1]) ?? (i === 1 ? prev.pct : null), b = i === chain.length - 1 ? pct : lineAt(chain[i]);
+                if (a && b) { if (Math.max(Math.abs(b.max - a.max), Math.abs(b.min - a.min)) > limits.maxStepPct) return false; }
+                else if (Math.abs(chain[i] - chain[i - 1]) > limits.maxStepDegNoSim) return false;
+            }
+            return true;
         };
+        let mid: number[] = [];
+        for (let n = 1; n <= Math.max(1, Math.abs(span)); n++) { mid = between(n); if (fits(mid)) break; }
+        for (const a of mid) {
+            const e = lineAt(a);
+            push(a, e, `${where} ${degKwToDisplay(cam, a)}（間の段。${e ? 'シミュレーションの値は前後の段を直線で結んだもの' : 'シミュレーションなし'}）`);
+        }
+        // The same angle twice in a row is one step (every test step between two references left out).
+        if (!steps.length || steps.at(-1)![cam] !== kw) push(kw, pct, `${where} ${st.angle_display}${st.role === 'reference' ? '（基準）' : ''}`);
+        prev = { kw, pct };
+    }
+    return { kind: 'drive', steps, ...(leftOut.length ? { leftOut } : {}) };
+}
+
+/** The ROs a part-load-first plan may be held at, lowest first (a low opening is the easiest to hold
+ *  on the road). All are part load: below `TEST_MATCH.fullLoadRo`. */
+export const PART_LOAD_FIRST_ROS = [20, 30, 45, 65] as const;
+
+/**
+ * The angles of a full-load plan, as a part-load plan at the same rpm: what the design asks for
+ * before a full-load step is armed ("the same angle, compared at part load near that rpm").
+ *
+ * The car's map is not the same angle at part load as at full load (TERRA, intake at 3,100 rpm: 25°
+ * at RO 20, 15° at RO 30, 0° from RO 65), and a plan is held to ±`windowDeg` of the map where it is
+ * driven. So the RO is the lowest of `PART_LOAD_FIRST_ROS` whose window holds every angle the
+ * full-load plan moves to (else the one that holds the most; the rest are named in `leftOut`). The
+ * plan starts and ends on the map's own angle there and reaches each angle in moves of
+ * `maxStepDegNoSim` at most: no step carries a simulated range (the file computed the cell at full
+ * load, not here), and the result of each step is the car's own.
+ *
+ * `mapAt(ro)` is the car's map angle for the plan's cam at the plan's rpm, °KW. Null when the plan
+ * moves nothing, or no RO holds any of its angles.
+ */
+export function partLoadFirst(plan: CamPlan, mapAt: (ro: number) => number, limits: Pick<CamControllerOptions, 'windowDeg' | 'maxStepDegNoSim'> = CAM_CONTROLLER_DEFAULTS): (CamPlan & { ro: number }) | null {
+    const first = plan.steps[0];
+    if (!first?.at) return null;
+    const cam: Cam = first.intake !== null ? 'intake' : 'exhaust';
+    const rpm = first.at.rpm;
+    const fullMap = mapAt(first.at.ro);
+    // The angles the full-load plan moves to: the ones the controller asks a part-load result for.
+    const targets = [...new Set(plan.steps.map(st => st[cam]!).filter(a => Math.abs(a - fullMap) > 0.75))];
+    if (!targets.length) return null;
+    const inWindow = (ro: number) => targets.filter(a => Math.abs(a - mapAt(ro)) <= limits.windowDeg);
+    let ro: number = PART_LOAD_FIRST_ROS[0];
+    for (const r of PART_LOAD_FIRST_ROS) {
+        if (inWindow(r).length > inWindow(ro).length) ro = r;
+        if (inWindow(ro).length === targets.length) break;
+    }
+    const reach = inWindow(ro);
+    if (!reach.length) return null;
+    const ref = Math.round(mapAt(ro));
+    const where = `${rpm.toLocaleString('en-US')} rpm · ${JA[cam]}`;
+    const steps: CamStep[] = [];
+    const push = (a: number, what: string) => steps.push({
+        n: steps.length + 1, intake: cam === 'intake' ? a : null, exhaust: cam === 'exhaust' ? a : null,
+        moveMaxRo: first.moveMaxRo, at: { rpm, ro }, expectedPct: null,
+        label: `${where} ${degKwToDisplay(cam, a)}（部分負荷 RO ${ro}。${what}）`,
     });
-    return { kind: 'drive', steps };
+    const goTo = (to: number, what: string) => {
+        const from: number = steps.at(-1)![cam]!;
+        const n = Math.ceil(Math.abs(to - from) / limits.maxStepDegNoSim);
+        for (let k = 1; k < n; k++) {
+            const a: number = from + Math.round((to - from) * k / n);
+            if (a !== steps.at(-1)![cam] && a !== to) push(a, '間の段');
+        }
+        if (to !== steps.at(-1)![cam]) push(to, what);
+    };
+    push(ref, '車のマップの角度');
+    // One side of the map's angle at a time, nearest first, and back to the map's angle after each.
+    for (const side of [reach.filter(a => a > ref).sort((x, y) => x - y), reach.filter(a => a < ref).sort((x, y) => y - x)]) {
+        if (!side.length) continue;
+        for (const a of side) goTo(a, '全開の前に比べる角度');
+        goTo(ref, '車のマップの角度');
+    }
+    const leftOut = targets.filter(a => !reach.includes(a)).map(a =>
+        `${where} ${degKwToDisplay(cam, a)}：部分負荷のどの RO でも、車のマップの角度から ${limits.windowDeg} 度より離れています。部分負荷で比べられないので、全開でも試せません。`);
+    return { kind: 'drive', steps, ro, ...(leftOut.length ? { leftOut } : {}) };
 }
 
 export type StepVerdict = 'inside' | 'above' | 'below' | 'reversed' | 'noExpectation' | 'noMeasurement';

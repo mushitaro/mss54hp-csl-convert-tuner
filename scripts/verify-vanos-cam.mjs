@@ -464,5 +464,38 @@ console.log('\n-- what a sample counts as (camStateOf)');
     check('a sample without the cam values counts as neither', camStateOf({ rpm: 3000 }, none) === null && camStateOf({ rpm: 3000 }, cmd) === null);
 }
 
+console.log('\n[a simulation file\'s test cell as a plan the limits allow (2026-12-21)]');
+{
+    // The numbers of the first real file (version 3, 2026-12-18), which only the PC holds
+    // (verify:vanos-study reads the file itself there): intake 70 / 85 / 100 / 70 at 3,100 rpm, full
+    // load, simulated at +7.4..+12.9 % and +11.9..+26.1 %; at 3,700 rpm 85 is −12.7..−8.0 %. And the
+    // car's intake map at 3,100 rpm (TERRA): 25° at RO 20, 15° at RO 30, 8° at RO 45, 0° at full load.
+    const { planFor, partLoadFirst } = await import('../src/lib/vanos/estimateV2.ts');
+    const cell = (rpm, steps) => ({ rpm, ro: 100, cam: 'intake', hold_ro_min: 85, hold: '', car_angles: { intake: 70, exhaust: 87 },
+        steps: [{ angle_display: 70, role: 'reference', expected: null }, ...steps.map(([a, lo, hi]) => ({ angle_display: a, role: 'test', expected: { min_pct: lo, max_pct: hi } })), { angle_display: 70, role: 'reference', expected: null }] });
+    const est = { test: { move_max_ro: 5 } };
+    const mapAt = ro => (ro >= 65 ? 0 : ro >= 45 ? 8 : ro >= 30 ? 15 : 25);
+    const p = planFor(est, cell(3100, [[85, 7.4, 12.9], [100, 11.9, 26.1]]));
+    const kws = p.steps.map(st => st.intake);
+    check('3,100 rpm: 0 → 8 → 15 → 8 → 0 °KW (a step in between, because +12.9 % at once is over the 10 % a step)', JSON.stringify(kws) === '[0,8,15,8,0]', JSON.stringify(kws));
+    check('the step in between carries a straight-line range and says so', Math.abs(p.steps[1].expectedPct.max - 6.88) < 1e-9 && /間の段/.test(p.steps[1].label) && !/間の段/.test(p.steps[2].label));
+    check('the file\'s 100 (30° from the car\'s map, up to +26.1 %) is left out and named', (p.leftOut ?? []).length === 1 && /100/.test(p.leftOut[0]), JSON.stringify(p.leftOut));
+    const q = planFor(est, cell(3700, [[85, -12.7, -8.0]]));
+    check('3,700 rpm: a fall of 12.7 % is split too', JSON.stringify(q.steps.map(st => st.intake)) === '[0,8,15,8,0]' && q.leftOut === undefined);
+    const small = planFor(est, cell(2700, [[78, 2, 4]]));
+    check('a cell inside the limits is the file\'s own steps, unchanged', JSON.stringify(small.steps.map(st => [st.intake, st.expectedPct])) === JSON.stringify([[0, { min: 0, max: 0 }], [8, { min: 2, max: 4 }], [0, { min: 0, max: 0 }]]) && small.leftOut === undefined);
+    const noSim = planFor(est, { ...cell(2400, []), cam: 'exhaust', steps: [{ angle_display: 87, role: 'reference', expected: null }, { angle_display: 98, role: 'test', expected: null }] });
+    check('a step the file did not compute is reached in moves of 5° at most', JSON.stringify(noSim.steps.map(st => st.exhaust)) === '[41,37,34,30]');
+    const none = planFor(est, cell(3100, [[100, 11.9, 26.1]]));
+    check('a cell whose every test step is left out is the reference alone', none.steps.length === 1 && none.steps[0].intake === 0 && none.leftOut.length === 1);
+    const first = partLoadFirst(p, mapAt);
+    check('the same angles at part load first: RO 30 (the lowest opening whose ±15° holds 8° and 15°), 15 → 12 → 8 → 12 → 15 °KW, no simulated range',
+        !!first && first.ro === 30 && JSON.stringify(first.steps.map(st => st.intake)) === '[15,12,8,12,15]' && first.steps.every(st => st.at.ro === 30 && st.at.rpm === 3100 && st.expectedPct === null && st.exhaust === null), JSON.stringify(first?.steps.map(st => st.intake)));
+    const far = partLoadFirst(planFor(est, cell(3100, [[85, 2, 4]])), ro => (ro >= 85 ? 0 : 40));
+    check('an angle no part-load opening holds within 15° of the map gives no part-load plan', far === null);
+    const still = partLoadFirst(planFor(est, cell(3100, [[100, 11.9, 26.1]])), mapAt);
+    check('a plan that moves nothing needs no part-load plan', still === null);
+}
+
 console.log(failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`);
 process.exit(failed === 0 ? 0 : 1);

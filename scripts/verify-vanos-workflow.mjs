@@ -44,7 +44,7 @@ const { driver, Voice } = await import('./vanos-sim/people.mjs');
 const { buildBaseline, tierRun } = await import('../src/lib/vanos/baseline.ts');
 const { todaysChecks } = await import('../src/lib/vanos/checks.ts');
 const { scoreSteps, BETWEEN_WORDS } = await import('../src/lib/vanos/score.ts');
-const { compareTest } = await import('../src/lib/vanos/estimateV2.ts');
+const { compareTest, planFor } = await import('../src/lib/vanos/estimateV2.ts');
 const { CHANGE_TABLES } = await import('../src/lib/vanos/change.ts');
 const { readVanosMap, vanosMapTarget } = await import('../src/lib/vanos/vanosMaps.ts');
 const { readRfGrid } = await import('../src/lib/vanos/change.ts');
@@ -239,24 +239,28 @@ async function runCell(c, { gear = 3, holdS = 14 } = {}) {
     const i = camWin(c);
     page.tabs.takePlan(i); await page.rerender();
     const plan = page.tabs.draft.plan;
+    const draft = { ...page.tabs.draft };
+    // The driver holds the point the plan names: the cell's, or (a full-load cell handed over as
+    // part-load steps first) the part-load point the screen chose.
+    const ro = plan.steps[0].at.ro;
     await dr.park(3);
     const armed = await armOnScreen(page, plan);
-    await dr.away(c.rpm, c.ro, gear);
-    await dr.hold(c.rpm, c.ro, gear, 12);
+    await dr.away(c.rpm, ro, gear);
+    await dr.hold(c.rpm, ro, gear, 12);
     const said = [];
     for (let n = 1; n <= plan.steps.length; n++) {
         await dr.ramp({ rpm: c.rpm, ro: MOVE_MAX_RO - 4 }, gear, 2);
         const nx = await voice.next();
         said.push(nx);
         await dr.hold(c.rpm, MOVE_MAX_RO - 4, gear, 3);      // the cams arrive
-        await dr.ramp({ rpm: c.rpm, ro: c.ro }, gear, 2);
-        await dr.hold(c.rpm, c.ro, gear, holdS);
+        await dr.ramp({ rpm: c.rpm, ro }, gear, 2);
+        await dr.hold(c.rpm, ro, gear, holdS);
     }
     const stop = await voice.stop();
-    await dr.hold(c.rpm, c.ro, gear, 8);
+    await dr.hold(c.rpm, ro, gear, 8);
     const after = { ...page.cam.controller.state };
     await dr.ramp({ rpm: 900, ro: 2 }, 1, 4); await dr.park(3);
-    return { plan, armed, said, stop, after };
+    return { plan, draft, armed, said, stop, after };
 }
 /** Back on the map, confirmed: by the voice's stop, or by a stop condition the controller met on its
  *  own before the voice got there (then the voice's stop finds it already stopping). */
@@ -267,7 +271,7 @@ const howStopped = (r) => (r.after?.stopReason && r.after.stopReason !== 'operat
  * first. `rate` is how fast the rpm rises at full throttle in that gear: 4th 280 rpm/s (design §8.3,
  * the July drives); 5th about 180 (4th × (1.00 / 1.23)², less for the drag at speed).
  */
-async function runPullCell(c, { gear = 4, from = 2600, to = 3700, rate = 280 } = {}) {
+async function runPullCell(c, { gear = 4, from = 2600, to = 3700, rate = 280, pulls = 2 } = {}) {
     const i = camWin(c);
     page.tabs.takePlan(i); await page.rerender();
     const plan = page.tabs.draft.plan;
@@ -280,7 +284,7 @@ async function runPullCell(c, { gear = 4, from = 2600, to = 3700, rate = 280 } =
         await dr.ramp({ rpm: from, ro: 8 }, gear, 3);
         said.push(await voice.next());
         await dr.hold(from, 8, gear, 3);
-        for (let k = 0; k < 2; k++) { await dr.pull(gear, from, to, rate, 92); await dr.ramp({ rpm: from, ro: 8 }, gear, 3); }
+        for (let k = 0; k < pulls; k++) { await dr.pull(gear, from, to, rate, 92); await dr.ramp({ rpm: from, ro: 8 }, gear, 3); }
     }
     const stop = await voice.stop();
     const after = { ...page.cam.controller.state };
@@ -313,6 +317,31 @@ const ran = {};
 // The screen keeps every step's result across plans; what one cell added is the tail it grew by.
 const beforeCells = page.cam.stepResults().length;
 const added = async (run) => { const n = page.cam.stepResults().length; const r = await run(); r.results = page.cam.stepResults().slice(n); return r; };
+// A full-load cell before anything was compared at part load: the screen hands over the same angles
+// as part-load steps first, and the full-load steps themselves are refused (design §3.5). This is the
+// first real simulation file's case: its test cells are full-load cells only.
+const cellC = CELLS.find(x => x.id === 'C');
+{
+    page.tabs.takePlan(camWin(cellC)); await page.rerender();
+    const first = { ...page.tabs.draft };
+    const fullPlan = page.tabs.sim.estimate.test.cells[camWin(cellC)];
+    const direct = page.cam.controller.arm(planFor(page.tabs.sim.estimate, fullPlan));
+    check('3.0a', '全開のセル C を、部分負荷で比べる前に構えようとすると、アプリは断る', direct.ok === false && direct.refusal === 'partLoadFirst', direct.message);
+    check('3.0b', 'そのとき画面の PLAN は、同じ角度を部分負荷で比べる段を先に渡す（どの段も全開より低い RO、車のマップの角度から始まって戻る）',
+        first.partLoadRo !== null && first.partLoadRo < 85 && first.plan.steps.every(st => st.at.ro === first.partLoadRo && st.expectedPct === null)
+        && first.plan.steps[0].intake === first.plan.steps.at(-1).intake,
+        `RO ${first.partLoadRo}、吸気 ${first.plan.steps.map(st => st.intake).join('→')} °KW`);
+    ran.CP = await added(() => runCell(cellC));
+    const r = ran.CP;
+    check('3.0c', 'その部分負荷の段を、構えて、声の「次へ」で全段を進み、「止めて」でマップへ戻る', r.draft.partLoadRo !== null && r.armed.ok && r.said.every(x => x.out.sent === true) && backConfirmed(r),
+        `段 ${r.said.map(x => x.step).join('→')}、${howStopped(r)}${r.armed.ok ? '' : `、構え：${r.armed.message ?? ''}`}`);
+    if (r.after?.stopReason && r.after.stopReason !== 'operator') note('3.0c', `安全の止めが働いた：${r.after.message}`);
+    const moved = [...new Set(planFor(page.tabs.sim.estimate, fullPlan).steps.map(st => st.intake))].filter(a => Math.abs(a - displayToDegKw('intake', fullPlan.car_angles.intake)) > 0.75);
+    page.tabs.takePlan(camWin(cellC)); await page.rerender();
+    check('3.0d', '比べ終えたあと、もう一度 PLAN を押すと、全開の段が渡る（全開で動かす角度は、どれも部分負荷の結果がある）',
+        page.tabs.draft.partLoadRo === null && page.tabs.draft.plan.steps.every(st => st.at.ro >= 85) && moved.length > 0 && moved.every(a => page.cam.partLoadCompared('intake', a, cellC.rpm)),
+        `全開で動かす角度 ${moved.join('、')} °KW。部分負荷の結果：${r.results.map(x => `${x.intake}° ${x.ratio === null ? `なし（${x.missing ?? ''}）` : `${((x.ratio - 1) * 100).toFixed(1)} %`}`).join('、')}`);
+}
 for (const c of CELLS.filter(x => x.ro < 85)) {
     ran[c.id] = await added(() => runCell(c));
     const r = ran[c.id];
@@ -328,6 +357,11 @@ ran.C = await added(() => runPullCell(CELLS.find(x => x.id === 'C')));
 // What the screen says when a pull gives no value is what the driver does next: a slower gear, from
 // lower down (5th from 2,200 to 3,500 rpm: about 72 → 115 km/h with the 1.00 gear and the 3.62 final drive).
 ran.C5 = await added(() => runPullCell(CELLS.find(x => x.id === 'C'), { gear: 5, from: 2200, to: 3500, rate: 180 }));
+// Two pulls a setting is the least (D9). When a step still has only one side after them, the screen
+// says so (and names a slower gear from lower down; above 5th from 2,200 rpm there is little room for
+// that on the road), and the driver drives the same run again with one more pull a setting.
+const oneSided = (r) => (r.results ?? []).filter(x => x.pull && (x.pull.loPct === null || x.pull.hiPct === null));
+if (oneSided(ran.C5).length) ran.C5b = await added(() => runPullCell(CELLS.find(x => x.id === 'C'), { gear: 5, from: 2200, to: 3500, rate: 180, pulls: 3 }));
 // Full load with the rpm held at 3,100: simulation only, to keep the held-step path checked.
 ran.C7 = await added(() => runHeldCell(CELLS.find(x => x.id === 'C')));
 if (process.env.SIM_DEBUG) {
@@ -559,10 +593,10 @@ const stopOff = (w) => { for (const h of w.page.loops) clearInterval(h); w.car.p
 section('5 段の比、シミュレーションとの比べ、採点（画面と声）');
 // What the screen holds now, at the end of the campaign, and what it held after each cell.
 const held = page.cam.stepResults();
-const runs = [ran.A, ran.B, ran.D, ran.E, ran.A2, ran.C, ran.C5, ran.C7];
+const runs = [ran.CP, ran.A, ran.B, ran.D, ran.E, ran.A2, ran.C, ran.C5, ...(ran.C5b ? [ran.C5b] : []), ran.C7];
 const arrived = runs.reduce((n, r) => n + r.plan.steps.length, 0);
 check('5.0', '試験の結果が、次のセルの計画を構えても消えずに残る（画面の結果と比べは全部のセルを見る）', held.length - beforeCells === arrived,
-    `八つの計画の段 ${arrived}、画面が最後に持っている段 ${held.length}（そのうち空ぶかしの試験の段 ${beforeCells}）`);
+    `${runs.length} の計画の段 ${arrived}、画面が最後に持っている段 ${held.length}（そのうち空ぶかしの試験の段 ${beforeCells}）`);
 const all = held;
 const truthPct = (c, kw, rpm, ro) => {
     const m = readVanosMap(BASE, c.cam);
@@ -574,7 +608,7 @@ const rows = all.map(h => {
     const c = CELLS.find(x => h.rpm !== null && Math.abs(x.rpm - h.rpm) < 150 && (x.ro >= 85 ? h.ro >= 85 : Math.abs(x.ro - h.ro) < 3));
     return { h, c, truth: c && h[c.cam] !== null ? truthPct(c, h[c.cam], h.rpm, h.ro) : null };
 });
-const partRuns = [['A', ran.A], ['B', ran.B], ['D', ran.D], ['E', ran.E], ['A（二回目）', ran.A2]];
+const partRuns = [['C の前の部分負荷', ran.CP], ['A', ran.A], ['B', ran.B], ['D', ran.D], ['E', ran.E], ['A（二回目）', ran.A2]];
 const partSteps = partRuns.reduce((n, [, r]) => n + r.plan.steps.length, 0);
 const measured = rows.filter(r => r.h.ratio !== null && r.c && r.c.ro < 85);
 // A run the cam test ended on its own (a safety stop) may leave its last step without a ratio: the
@@ -587,16 +621,16 @@ const noRatio = partRuns.flatMap(([id, r]) => {
     return (r.results ?? []).filter((x, i, a) => x.ratio === null && !(cut && i === a.length - 1)).map(x => `${id} 段 ${x.n}：${x.missing}`)
         .concat((r.results ?? []).length === r.plan.steps.length || cut ? [] : [`${id}：段 ${r.plan.steps.length} のうち結果 ${(r.results ?? []).length}`]);
 });
-check('5.1', '部分負荷の全段で比が出る（A を二回、B、D、E）。安全の止めで途中で終わったランの最後の段だけは、比が出なくてよい',
+check('5.1', '部分負荷の全段で比が出る（全開のセル C の前の部分負荷、A を二回、B、D、E）。安全の止めで途中で終わったランの最後の段だけは、比が出なくてよい',
     noRatio.length === 0 && measured.length >= partSteps - cutShort.length,
     `${noRatio.length ? `比が出なかった段：${noRatio.join('、')}。` : ''}比が出た段 ${measured.length} / ${partSteps}${cutShort.length ? `。安全の止めで終わったラン：${cutShort.map(([id, r]) => `${id}（${r.after.message}）`).join('、')}` : ''}`);
 const errs = measured.map(r => (r.h.ratio - 1) * 100 - r.truth);
 check('5.2', '出た比が車の本当の値に合う（±1.5 ポイント以内）', errs.length > 0 && Math.max(...errs.map(Math.abs)) <= 1.5,
     measured.map((r) => `${r.c.id} ${r.h[r.c.cam]}°：${r1((r.h.ratio - 1) * 100)}（本当 ${r1(r.truth)}）`).join('、'));
 // Cell C's steps are the last ones the screen holds: the pull in 4th, in 5th, then the held one.
-const n4 = (ran.C.results ?? []).length, n5 = (ran.C5.results ?? []).length, n7 = (ran.C7.results ?? []).length;
-const end5 = rows.length - n7;
-const pull4 = rows.slice(end5 - n5 - n4, end5 - n5), pull5 = rows.slice(end5 - n5, end5), heldWot = rows.slice(end5);
+const n4 = (ran.C.results ?? []).length, n5 = (ran.C5.results ?? []).length, n5b = (ran.C5b?.results ?? []).length, n7 = (ran.C7.results ?? []).length;
+const end5b = rows.length - n7, end5 = end5b - n5b;
+const pull4 = rows.slice(end5 - n5 - n4, end5 - n5), pull5 = rows.slice(end5 - n5, end5), pull5b = rows.slice(end5, end5b), heldWot = rows.slice(end5b);
 // D13 (2026-12-21): a pull is read as a range (src/lib/vanos/pullRange.ts). What it says must be true
 // of the car: a value's range holds the truth, "at least" is not above it, "at most" not below it.
 const pc = (v) => `${v > 0 ? '+' : ''}${r1(v)}`;
@@ -614,8 +648,11 @@ const twoSided = (r) => !!r.h.pull && r.h.pull.loPct !== null && r.h.pull.hiPct 
 // Whether a range is narrow enough to be called a value differs from car to car (2026-12-21: the
 // reading no longer calls a pair "full rate" unless its neighbours agree, so values are rarer); what
 // must hold on every car is that both sides are found and the truth lies between them.
-check('5.3b', '5 速・2,200 rpm からの引っ張り：全段で上と下の両方が決まり、言う範囲に車の本当の値が入っている（幅が 5 ポイント以内の段だけが値になる）',
-    pull5.length > 0 && pull5.every(r => pullTrue(r) && twoSided(r) && (!pullValue(r) || r.h.pull.hiPct - r.h.pull.loPct <= 5.01)), `${pullText(pull5)}。値になった段 ${pull5.filter(pullValue).length} / ${pull5.length}`);
+const pull5last = pull5b.length ? pull5b : pull5;
+check('5.3b', '5 速・2,200 rpm からの引っ張り：言う範囲に車の本当の値が入っている。設定ごとに 2 本で片側しか決まらない段が出たときは、画面がそう言う。同じ走り方のまま設定ごとに 3 本に増やして引っ張り直すと、全段で上と下の両方が決まる（幅が 5 ポイント以内の段だけが値になる）',
+    pull5.length > 0 && pull5.every(pullTrue) && pull5.filter(r => !twoSided(r)).every(r => !!r.h.missing)
+    && pull5last.every(r => pullTrue(r) && twoSided(r) && (!pullValue(r) || r.h.pull.hiPct - r.h.pull.loPct <= 5.01)),
+    `2 本：${pullText(pull5)}${pull5.filter(r => !twoSided(r)).map(r => `。段 ${r.h.n} に画面が言うこと「${r.h.missing}」`).join('')}${pull5b.length ? `。3 本で引っ張り直し：${pullText(pull5b)}` : ''}。値になった段 ${pull5last.filter(pullValue).length} / ${pull5last.length}`);
 check('5.3c', '回転を保った全開（3,100 rpm。模擬だけの確かめ）：全段で比が出て、車の本当の値に合う（±1 ポイント）',
     heldWot.length > 0 && heldWot.every(r => r.h.ratio !== null && r.truth !== null && Math.abs((r.h.ratio - 1) * 100 - r.truth) <= 1), pullText(heldWot));
 const sim = page.tabs.sim.estimate;

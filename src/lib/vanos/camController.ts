@@ -90,6 +90,9 @@ export interface CamPlan {
     /** 'idle' is the first test (§3.5 ① – ④); a 'drive' plan needs it passed. */
     kind: 'idle' | 'drive';
     steps: CamStep[];
+    /** Steps of the simulation file's test that this plan does not carry, each with the reason, in
+     *  the screen's words (estimateV2 `planFor`). */
+    leftOut?: string[];
 }
 
 export interface GateSample extends Omit<StopSample, 'atMs'> {

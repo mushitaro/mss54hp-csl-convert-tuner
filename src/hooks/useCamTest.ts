@@ -103,9 +103,7 @@ class CamTestHost {
             },
             // A full-load step is armed only where the same angle has a part-load result on the
             // tables the car holds now (design §3.5).
-            partLoadCompared: (cam: Cam, degKw: number, rpm: number) => this.results().some(r =>
-                r.ratio !== null && !r.pull && r.table === this.table && r.ro !== null && r.ro < STEP_RESULT_DEFAULTS.fullLoadRo
-                && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null && Math.abs(r[cam]! - degKw) <= 1),
+            partLoadCompared: (cam: Cam, degKw: number, rpm: number) => this.partLoadCompared(cam, degKw, rpm),
             onChange: next => {
                 // The record carries the transitions as marks, so a run says on its own samples which
                 // step was sent, when it arrived and how it stopped.
@@ -187,6 +185,13 @@ class CamTestHost {
     }
 
     /** Step 1's result so far, computed on demand (the screen polls it). */
+    /** Whether this angle has a part-load result near this rpm on the tables the car holds now:
+     *  what a full-load step needs before it is armed (design §3.5). */
+    partLoadCompared(cam: Cam, degKw: number, rpm: number): boolean {
+        return this.results().some(r =>
+            r.ratio !== null && !r.pull && r.table === this.table && r.ro !== null && r.ro < STEP_RESULT_DEFAULTS.fullLoadRo
+            && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null && Math.abs(r[cam]! - degKw) <= 1);
+    }
     results(): StepRatio[] {
         return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now())];
     }
@@ -299,9 +304,10 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
 
     const latest = useCallback(() => host.latest, [host]);
     const stepResults = useCallback(() => host.results(), [host]);
+    const partLoadCompared = useCallback((cam: Cam, degKw: number, rpm: number) => host.partLoadCompared(cam, degKw, rpm), [host]);
     const mapSideAt = useCallback((t: string, rpm: number, ro: number) => host.mapSideAt(t, rpm, ro), [host]);
 
-    return { controller: ctl, state, latest, stepResults, mapSideAt, maps, idleMoved, idleReturn, idleTest, idlePassed: !!idleTest && passed(idleTest), hasCar: !!carKey, saveIdleTest, onSample, onRecordEnd, onLinkLost };
+    return { controller: ctl, state, latest, stepResults, partLoadCompared, mapSideAt, maps, idleMoved, idleReturn, idleTest, idlePassed: !!idleTest && passed(idleTest), hasCar: !!carKey, saveIdleTest, onSample, onRecordEnd, onLinkLost };
 }
 
 export type CamTest = ReturnType<typeof useCamTest>;
