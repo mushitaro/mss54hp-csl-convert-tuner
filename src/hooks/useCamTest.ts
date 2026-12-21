@@ -101,9 +101,9 @@ class CamTestHost {
                 const r = this.ignition.get(cellKey(smp.rpm, smp.rawLoad));
                 return r && r[1] >= 3 ? r[0] / r[1] : null;
             },
-            // A full-load step is armed only where the same angle has a part-load result on the
+            // A full-load step is armed only where the same cam has a part-load result near it on the
             // tables the car holds now (design §3.5).
-            partLoadCompared: (cam: Cam, degKw: number, rpm: number) => this.partLoadCompared(cam, degKw, rpm),
+            partLoadCompared: (cam: Cam, rpm: number) => this.partLoadCompared(cam, rpm),
             onChange: next => {
                 // The record carries the transitions as marks, so a run says on its own samples which
                 // step was sent, when it arrived and how it stopped.
@@ -185,12 +185,16 @@ class CamTestHost {
     }
 
     /** Step 1's result so far, computed on demand (the screen polls it). */
-    /** Whether this angle has a part-load result near this rpm on the tables the car holds now:
-     *  what a full-load step needs before it is armed (design §3.5). */
-    partLoadCompared(cam: Cam, degKw: number, rpm: number): boolean {
+    /** Whether this cam has a part-load result near this rpm on the tables the car holds now, at
+     *  an angle other than the map's own: what a full-load step needs before it is armed (design
+     *  §3.5, "part load first, full load last"). */
+    partLoadCompared(cam: Cam, rpm: number): boolean {
+        const map = this.maps?.[cam];
+        if (!map) return false;
         return this.results().some(r =>
             r.ratio !== null && !r.pull && r.table === this.table && r.ro !== null && r.ro < STEP_RESULT_DEFAULTS.fullLoadRo
-            && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null && Math.abs(r[cam]! - degKw) <= 1);
+            && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null
+            && Math.abs(r[cam]! - vanosMapTarget(map, r.rpm, r.ro)) > 0.75);
     }
     results(): StepRatio[] {
         return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now())];
@@ -304,7 +308,7 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
 
     const latest = useCallback(() => host.latest, [host]);
     const stepResults = useCallback(() => host.results(), [host]);
-    const partLoadCompared = useCallback((cam: Cam, degKw: number, rpm: number) => host.partLoadCompared(cam, degKw, rpm), [host]);
+    const partLoadCompared = useCallback((cam: Cam, rpm: number) => host.partLoadCompared(cam, rpm), [host]);
     const mapSideAt = useCallback((t: string, rpm: number, ro: number) => host.mapSideAt(t, rpm, ro), [host]);
 
     return { controller: ctl, state, latest, stepResults, partLoadCompared, mapSideAt, maps, idleMoved, idleReturn, idleTest, idlePassed: !!idleTest && passed(idleTest), hasCar: !!carKey, saveIdleTest, onSample, onRecordEnd, onLinkLost };

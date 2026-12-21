@@ -29,7 +29,7 @@
  */
 
 import type { FillCell, VanosEstimate } from './estimate';
-import type { Baseline, BaselineCell } from './baseline';
+import type { Baseline, BaselineCell, BaselinePoint } from './baseline';
 import { nearestIndex, type Gearing, type MapAxes, type Pull, E46_M3_SMG2 } from './drivenRegion';
 import { PULL_RANGE_DEFAULTS } from './pullRange';
 
@@ -41,6 +41,12 @@ export interface CheckOptions {
     fullLoadRo: number;
     maxPullRpmPerS: number;
     gearing: Gearing;
+    /** A part-load point that is not on kf_rf_soll's breakpoints counts the samples this near it:
+     *  the window a held step is measured in (stepResult.ts rpmBand, roBand). */
+    nearRpm: number;
+    nearRo: number;
+    /** Two samples of one run further apart than this are two stays, s (drivenRegion maxGapS). */
+    maxGapS: number;
 }
 
 export const CHECK_DEFAULTS: CheckOptions = {
@@ -50,6 +56,9 @@ export const CHECK_DEFAULTS: CheckOptions = {
     fullLoadRo: 85,
     maxPullRpmPerS: 220,
     gearing: E46_M3_SMG2,
+    nearRpm: 150,
+    nearRo: 2,
+    maxGapS: 1.5,
 };
 
 /** The estimate's word on one cell, reduced to what ordering and labelling need. */
@@ -91,8 +100,7 @@ export function cellEffects(estimate: Pick<VanosEstimate, 'fill'>): CellEffect[]
 export type NotPossibleReason =
     | 'notDriven'        // no sample in the cell, or no full-load pull across the band
     | 'noUsable'         // the cell was passed through, and TUNER kept none of it
-    | 'pullsTooFast'     // full-load pulls crossed the band, every one faster than the plan allows
-    | 'offAxis';         // the cell is not on this binary's kf_rf_soll breakpoints
+    | 'pullsTooFast';    // full-load pulls crossed the band, every one faster than the plan allows
 
 export interface PossibleCheck {
     cell: CellEffect;
@@ -146,6 +154,21 @@ function crosses(p: Pull, lo: number, hi: number): boolean {
     return p.fullLoad !== null && p.fullLoad.startRpm <= lo && p.fullLoad.endRpm >= hi;
 }
 
+/** The stays near a point that is not on the breakpoints: counted as drivenRegion counts a cell. */
+function visitNear(points: readonly BaselinePoint[], at: { rpm: number; ro: number }, o: CheckOptions) {
+    let samples = 0, usable = 0, passes = 0, longestStayS = 0, start = 0;
+    let prev: BaselinePoint | null = null;
+    for (const p of points) {
+        if (Math.abs(p.rpm - at.rpm) > o.nearRpm || Math.abs(p.ro - at.ro) > o.nearRo) { prev = null; continue; }
+        samples++;
+        if (p.usable) usable++;
+        if (!prev || prev.run !== p.run || p.t - prev.t > o.maxGapS) { passes++; start = p.t; }
+        longestStayS = Math.max(longestStayS, p.t - start);
+        prev = p;
+    }
+    return { samples, usable, passes, longestStayS };
+}
+
 export function todaysChecks(
     estimate: Pick<VanosEstimate, 'fill'>, baseline: Baseline, axes: MapAxes, options: Partial<CheckOptions> = {},
 ): TodaysChecks {
@@ -160,13 +183,6 @@ export function todaysChecks(
     const proposals: Proposal[] = [];
 
     for (const cell of cellEffects(estimate)) {
-        const row = nearestIndex(axes.ro, cell.ro);
-        const col = nearestIndex(axes.rpm, cell.rpm);
-        // The file's cells are on breakpoints; a cell that is not on this binary's is another table.
-        if (row < 0 || col < 0 || Math.abs(axes.rpm[col] - cell.rpm) > 1 || Math.abs(axes.ro[row] - cell.ro) > 0.02) {
-            notPossible.push({ cell, reason: 'offAxis' });
-            continue;
-        }
         if (cell.ro >= o.fullLoadRo) {
             const lo = cell.rpm - o.bandRpm / 2;
             const hi = cell.rpm + o.bandRpm / 2;
@@ -197,7 +213,14 @@ export function todaysChecks(
             notPossible.push({ cell, reason: 'notDriven' });
             continue;
         }
-        const c = byCell.get(`${row}:${col}`);
+        // A point on kf_rf_soll's breakpoints is the cell BASELINE's grid counts. The simulation also
+        // computes points between them (the first real file: 3,300 / 3,500 / 3,700 rpm, between the
+        // 3,100 and 3,900 columns; until 2026-12-21 those were refused as "another table", which left
+        // most of that file out of today's checks): such a point counts the samples near it.
+        const row = nearestIndex(axes.ro, cell.ro);
+        const col = nearestIndex(axes.rpm, cell.rpm);
+        const onAxis = row >= 0 && col >= 0 && Math.abs(axes.rpm[col] - cell.rpm) <= 1 && Math.abs(axes.ro[row] - cell.ro) <= 0.02;
+        const c = onAxis ? byCell.get(`${row}:${col}`) : visitNear(baseline.points, cell, o);
         if (!c || c.samples === 0) { notPossible.push({ cell, reason: 'notDriven' }); continue; }
         if (c.usable === 0) { notPossible.push({ cell, reason: 'noUsable' }); continue; }
         const usablePerPass = c.usable / Math.max(1, c.passes);

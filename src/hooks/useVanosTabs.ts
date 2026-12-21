@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CamTest } from '@/hooks/useCamTest';
 import type { CamPlan } from '@/lib/vanos/camController';
-import { compareTest, fillView, partLoadFirst, planFor, testFillView, TEST_MATCH, type StepComparison } from '@/lib/vanos/estimateV2';
-import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
+import { compareTest, fillView, orderTestCells, planFor, testFillView, type OrderedTestCell, type StepComparison } from '@/lib/vanos/estimateV2';
+import type { TodaysChecks } from '@/lib/vanos/checks';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import {
@@ -94,7 +94,9 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     const mapView: ViewData | null = useMemo(() => (tables ? viewData(tables[map.layer], view) : null), [tables, map.layer, view]);
 
     // ---- FIELD TEST -------------------------------------------------------------------------
-    const [ftCell, setFtCell] = useState(0);
+    /** The test cell on screen, as its place in the file. Null until one is picked: then the first
+     *  in driving order. */
+    const [ftCell, setFtCell] = useState<number | null>(null);
     const [held, setHeld] = useState<StepRatio[]>([]);
     // The held steps, polled like RESULT does: the page does not re-render per sample. Only while a
     // VANOS tab is on screen, and only a CHANGED result is set — every set re-renders the page.
@@ -110,29 +112,32 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     }, [active, camTest]);
     const compared: StepComparison[] = useMemo(() => (est ? compareTest(est, vsSim(held)) : []), [est, held, vsSim]);
     const cells = est?.test.cells ?? [];
-    const cellIndex = Math.min(ftCell, Math.max(0, cells.length - 1));
-    /** A plan handed to CAM TEST's editor; `id` remounts the editor so it starts from it. */
-    const [draft, setDraft] = useState<{ id: number; plan: CamPlan; rpm: number; partLoadRo: number | null; leftOut: string[] } | null>(null);
     /**
-     * A full-load cell is handed over as the same angles at part load until each has a part-load
-     * result near that rpm: the controller refuses the full-load steps before that (design §3.5), and
-     * a file of full-load cells only (the first real one, 2026-12-18) would otherwise leave nothing
-     * to arm. Pressing PLAN again once they are compared hands over the full-load steps.
+     * Step 0's list of "today's checks" (BASELINE computes it from the driven region and the
+     * simulation's cells and hands it up). A plan is made from that list, not from the file's cells
+     * alone (design §3.4 → §3.5): `order` is the file's test cells in driving order, part load first
+     * and full load last, each with whether today's driving reaches it.
      */
-    const takePlan = (i: number) => {
+    const [today, setToday] = useState<TodaysChecks | null>(null);
+    const order: OrderedTestCell[] = useMemo(() => (est ? orderTestCells(est, today) : []), [est, today]);
+    const cellIndex = ftCell !== null && ftCell < cells.length ? ftCell : order[0]?.index ?? 0;
+    /** The cells the screen lists without being asked for all of them: the ones offered today (a
+     *  file with generated cells has a few hundred), or the first few in order while none is, and
+     *  the one on screen. */
+    const listed: OrderedTestCell[] = useMemo(() => {
+        const some = order.some(o => o.today.offered) ? order.filter(o => o.today.offered) : order.slice(0, 8);
+        const on = order.find(o => o.index === cellIndex);
+        return on && !some.includes(on) ? [...some, on] : some;
+    }, [order, cellIndex]);
+    /** A plan handed to CAM TEST's editor; `id` remounts the editor so it starts from it. */
+    const [draft, setDraft] = useState<{ id: number; plan: CamPlan; rpm: number; ro: number; leftOut: string[] } | null>(null);
+    /** Hands the cell's steps to CAM TEST — only a cell today's driving reaches. False otherwise. */
+    const takePlan = (i: number): boolean => {
         const cell = est?.test.cells[i];
-        if (!est || !cell) return;
-        const full = planFor(est, cell);
-        const map = camTest.maps?.[cell.cam] ?? null;
-        const needed = cell.ro >= TEST_MATCH.fullLoadRo && !!map && full.steps.some(st => {
-            const a = st[cell.cam];
-            return a !== null && Math.abs(a - vanosMapTarget(map, cell.rpm, cell.ro)) > 0.75 && !camTest.partLoadCompared(cell.cam, a, cell.rpm);
-        });
-        const first = needed && map ? partLoadFirst(full, ro => vanosMapTarget(map, cell.rpm, ro)) : null;
-        setDraft(prev => ({
-            id: (prev?.id ?? 0) + 1, plan: first ?? full, rpm: cell.rpm, partLoadRo: first?.ro ?? null,
-            leftOut: [...(full.leftOut ?? []), ...(first?.leftOut ?? [])],
-        }));
+        if (!est || !cell || !order.find(o => o.index === i)?.today.offered) return false;
+        const plan = planFor(est, cell);
+        setDraft(prev => ({ id: (prev?.id ?? 0) + 1, plan, rpm: cell.rpm, ro: cell.ro, leftOut: plan.leftOut ?? [] }));
+        return true;
     };
 
     // ---- DIFFERENCE -------------------------------------------------------------------------
@@ -161,7 +166,7 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     return {
         v1, sim, fill, testFill, matches, elsewhere, earlier, stepsVsSim, settings, setting, tables,
         map, setMap, view, mapView,
-        ftCell: cellIndex, setFtCell, held, compared, draft, takePlan,
+        ftCell: cellIndex, setFtCell, held, compared, draft, takePlan, today, setToday, order, listed,
         diff, setDiff, actual, diffView,
     };
 }

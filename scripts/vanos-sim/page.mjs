@@ -16,6 +16,9 @@ import { readLogicPatches } from '../../src/lib/binary-engine/patcher.ts';
 import { checkBuild } from '../../src/lib/vanos/change.ts';
 import { checkSamples, withBefore } from '../../src/lib/vanos/checkAt.ts';
 import { readExcluded } from '../../src/lib/vanos/excluded.ts';
+import { buildBaseline, tierRun } from '../../src/lib/vanos/baseline.ts';
+import { todaysChecks } from '../../src/lib/vanos/checks.ts';
+import { APP_CONFIG } from '../../src/config/constants.ts';
 import { writeClaimsTune } from '../../src/hooks/useBinaryFile.ts';
 import { processLogData } from '../../src/lib/log-engine/filter.ts';
 import { DEFAULT_FILTER_CONFIG } from '../../src/lib/log-engine/filterDefaults.ts';
@@ -129,6 +132,26 @@ export class SimPage {
         if (!s) return;
         this.recording?.push(s);
         this.cam.onSample(s);
+    }
+
+    /**
+     * VanosBaseline.tsx (BASELINE, on the FIELD TEST tab): read the session's runs, leave out the
+     * ones marked, count the driven region, cross it with the simulation's cells (tabs.fill) and
+     * hand the list of today's checks up to the tabs (`onToday`), which make the cam test's plans
+     * from it. The screen does this when the tab opens and each time a run is added or left out.
+     */
+    async readBaseline() {
+        const axes = { rpm: APP_CONFIG.MSS54HP.AXIS_RPM, ro: APP_CONFIG.MSS54HP.AXIS_LOAD };
+        const marks = readExcluded(this.session.id);
+        const runs = (await this.loadRuns()).map(r => ({
+            run: r.run, samples: tierRun(r.raw, r.usable, r.loadOf),
+            ...(marks[r.run] !== undefined ? { excluded: marks[r.run] } : {}),
+        }));
+        const baseline = buildBaseline(runs, axes);
+        const today = this.tabs.fill ? todaysChecks(this.tabs.fill, baseline, axes) : null;
+        this.tabs.setToday(today);
+        await this.rerender();
+        return { baseline, today };
     }
 
     // ── page.tsx 3497-3528: the open session's runs for step 0 ──────────────────────────────────

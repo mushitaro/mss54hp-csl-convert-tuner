@@ -244,7 +244,7 @@ console.log('\n[the checks]');
     const estimate = { fill: { cells: [
         fill(2900, 30, 3.1, 2.4), fill(2900, 25, 1.0, 1.2), fill(2100, 30, 4.0, 3.0),
         fill(3100, 100, 2.5, 2.6), fill(2400, 100, 41, 38), fill(3900, 100, 6, 6), fill(1800, 100, 5, 5),
-        fill(1800, 20, 1.19, -2.91, 'split'), fill(3000, 30, 9, 9),
+        fill(1800, 20, 1.19, -2.91, 'split'), fill(3000, 30, 9, 9), fill(3500, 30, 2, 2),
     ] } };
     const effects = cellEffects(estimate);
     check('the effect is the larger of C2 and D2; three settings (two steps and stock)',
@@ -271,7 +271,10 @@ console.log('\n[the checks]');
     check('crossed only by a 4th-gear pull at ~280 rpm/s: too fast as well, proposed in 5th',
         fast4?.reason === 'pullsTooFast' && fast4.gear === 4 && prop4?.gear === 5, JSON.stringify([fast4, prop4]));
     check('a full-load cell no pull crossed is "not driven"', find(today.notPossible, 1800, 100)?.reason === 'notDriven');
-    check('a cell off the binary\'s breakpoints is refused', find(today.notPossible, 3000, 30)?.reason === 'offAxis');
+    const off = find(today.possible, 3000, 30);
+    check('a point between the breakpoints (3,000 rpm) counts the samples within 150 rpm and 2 RO of it: the stays at 2,900 make it a hold, 5 passes per setting',
+        off?.form === 'hold' && off.perSetting === 5 && near(off.usablePerPass, 8, 1e-9), JSON.stringify(off));
+    check('…and one with no sample near it (3,500 rpm, RO 30) is "not driven"', find(today.notPossible, 3500, 30)?.reason === 'notDriven');
     check('biggest effect first', today.possible.every((p, i, a) => i === 0 || a[i - 1].cell.effect >= p.cell.effect));
     check('3,300 rpm at full load was crossed by the 5th-gear pull; 3,700 only by the 4th-gear one, which is too fast',
         today.wanted.find(w => w.rpm === 3300).covered && !today.wanted.find(w => w.rpm === 3700).covered);

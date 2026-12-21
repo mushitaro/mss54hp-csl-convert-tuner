@@ -95,7 +95,8 @@ export default function VanosDifference({ tabs, estimates, hasBinary, onRead, zo
 
     const layer = diff.layer;
     const noActual = diff.pair !== 'simBase' && tabs.actual.length === 0;
-    const testCells = (sim?.estimate.test.cells ?? []).map(c => `${rpmS(c.rpm)}・RO ${c.ro}`).join('、');
+    // The cells offered today (a file with generated cells has too many to name), without repeats.
+    const testCells = [...new Set(tabs.listed.map(o => `${rpmS(o.cell.rpm)}・RO ${o.cell.ro}`))].slice(0, 8).join('、');
     const est = sim?.estimate ?? null;
 
     return (

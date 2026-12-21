@@ -164,7 +164,12 @@ export interface Baseline {
     samplePeriodS: number | null;
     included: number[];
     excluded: { run: number; reason: string }[];
+    /** Every sample of the runs that are in, in order: where the car was, and whether TUNER kept it.
+     *  For a point of the simulation that is not on kf_rf_soll's breakpoints (checks.ts). */
+    points: BaselinePoint[];
 }
+
+export interface BaselinePoint { run: number; t: number; rpm: number; ro: number; usable: boolean }
 
 const zeroReasons = (): Record<ModelReason, number> =>
     Object.fromEntries(MODEL_REASONS.map(r => [r, 0])) as Record<ModelReason, number>;
@@ -187,9 +192,11 @@ export function buildBaseline(runs: readonly BaselineRun[], axes: MapAxes, optio
     const reasons = zeroReasons();
     const gaps: number[] = [];
     let passed = 0, veUsable = 0, modelN = 0;
+    const points: BaselinePoint[] = [];
     for (const r of inRuns) {
         for (let i = 0; i < r.samples.length; i++) {
             const s = r.samples[i];
+            if (Number.isFinite(s.rpm) && Number.isFinite(s.ro)) points.push({ run: r.run, t: s.t, rpm: s.rpm, ro: s.ro, usable: s.usable });
             if (i > 0) { const d = s.t - r.samples[i - 1].t; if (d > 0) gaps.push(d); }
             const row = nearestIndex(axes.ro, s.ro);
             const col = nearestIndex(axes.rpm, s.rpm);
@@ -222,6 +229,7 @@ export function buildBaseline(runs: readonly BaselineRun[], axes: MapAxes, optio
         samplePeriodS: median(gaps),
         included: inRuns.map(r => r.run),
         excluded: runs.filter(r => r.excluded !== undefined).map(r => ({ run: r.run, reason: r.excluded! })),
+        points,
     };
 }
 

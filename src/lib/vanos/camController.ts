@@ -20,7 +20,7 @@
  *   - **A plan is held to the design's limits before it is armed** (`checkWindow`): every angle
  *     within 15 degrees of the car's own map at the step's point, the simulated air no more than
  *     10 % a step and +15 % in all (5 degrees a step without a simulation), a full-load step only
- *     where the same angle was compared at part load.
+ *     where the same cam was compared at part load in the same band of engine speed.
  *   - **A held angle is let go** when the engine speed leaves the step's range, and when the DME
  *     itself stops following the command (its override bit falls while this side still holds).
  *   - **Every way out is `stop(reason)`**: a stop condition on a sample, a refusal from the DME, a
@@ -124,8 +124,8 @@ export interface CamControllerOptions {
     maxTotalPct: number;
     /** Without one: a cam may move by no more than this from one step to the next, °KW (D8). */
     maxStepDegNoSim: number;
-    /** A step at or above this RO is a full-load step: armed only where the same angle has been
-     *  compared at part load (`CamDeps.partLoadCompared`). */
+    /** A step at or above this RO is a full-load step: armed only where the same cam has been
+     *  compared at part load in the same band of engine speed (`CamDeps.partLoadCompared`). */
     fullLoadRo: number;
     /** A step is let go this far above its point's engine speed… */
     rpmAbovePoint: number;
@@ -201,9 +201,13 @@ export interface CamDeps {
     mapTarget?(s: GateSample): { intake: number; exhaust: number } | null;
     /** Reference ignition for the sample's cell, or null (then that stop condition is not checked). */
     ignitionRef?(s: GateSample): number | null;
-    /** This cam has been compared at this angle at part load near this engine speed, on the table
-     *  the car holds now (a step with a ratio). A full-load step is armed only where it has. */
-    partLoadCompared?(cam: Cam, degKw: number, rpm: number): boolean;
+    /** This cam has been moved and compared at part load near this engine speed, on the table the
+     *  car holds now (a step with a ratio). A full-load step is armed only where it has: the
+     *  design's "a full-load command only where the same band was compared at part load" (§3.5).
+     *  The band, not the angle: the map's angle at part load is far from the one at full load (the
+     *  intake of the first car: 25° at RO 20, 0° at full load, 3,100 rpm), so the same angle is
+     *  often outside the ±15° a plan may reach there. */
+    partLoadCompared?(cam: Cam, rpm: number): boolean;
     onChange?(state: CamState): void;
 }
 
@@ -422,7 +426,8 @@ export class CamTestController {
      *   - with a simulation, the simulated air changes by no more than `maxStepPct` from one step
      *     to the next and stands no more than `maxTotalPct` above the map's angles; without one, a
      *     cam moves by no more than `maxStepDegNoSim` a step;
-     *   - a full-load step is armed only where the same angle has been compared at part load.
+     *   - a full-load step is armed only where the same cam has been compared at part load in
+     *     the same band of engine speed (part load first, full load last).
      */
     private checkWindow(plan: CamPlan): Outcome | null {
         const ja = (cam: Cam) => (cam === 'intake' ? '吸気' : '排気');
@@ -452,12 +457,18 @@ export class CamTestController {
             }
             if (st.expectedPct) {
                 const e = st.expectedPct;
-                const change = Math.max(Math.abs(e.max - prevPct.max), Math.abs(e.min - prevPct.min));
-                if (change > this.o.maxStepPct) {
-                    return this.refuse('stepTooLarge', `段 ${st.n} は、シミュレーションでは前の段から空気が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。間に段を入れてください。`);
-                }
-                if (e.max > this.o.maxTotalPct) {
-                    return this.refuse('totalTooLarge', `段 ${st.n} は、シミュレーションではマップの角度より空気が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
+                // A step on the map's own angles is where a stop goes too, at once: going back to it
+                // is not held to the step size. The next step is measured from its simulated value
+                // (zero for the file's reference; not zero when the simulation was made on an
+                // earlier table and the map has since been written to one of its test angles).
+                if (moved) {
+                    const change = Math.max(Math.abs(e.max - prevPct.max), Math.abs(e.min - prevPct.min));
+                    if (change > this.o.maxStepPct) {
+                        return this.refuse('stepTooLarge', `段 ${st.n} は、シミュレーションでは前の段から空気が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度の段を出してもらってください。`);
+                    }
+                    if (e.max > this.o.maxTotalPct) {
+                        return this.refuse('totalTooLarge', `段 ${st.n} は、シミュレーションではマップの角度より空気が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
+                    }
                 }
                 prevPct = e;
             }
@@ -465,8 +476,8 @@ export class CamTestController {
                 for (const cam of CAMS) {
                     const a = st[cam];
                     if (a === null || Math.abs(a - map[cam]) <= 0.75) continue;
-                    if (!this.d.partLoadCompared?.(cam, a, st.at.rpm)) {
-                        return this.refuse('partLoadFirst', `段 ${st.n} は全開の段です。全開で試す前に、同じ${ja(cam)} ${a}° を、近い回転数の部分負荷で比べ終えてください。`);
+                    if (!this.d.partLoadCompared?.(cam, st.at.rpm)) {
+                        return this.refuse('partLoadFirst', `段 ${st.n} は全開の段です。全開で試す前に、近い回転数（${st.at.rpm.toLocaleString('en-US')} rpm の前後 300 rpm）の部分負荷で、${ja(cam)}を動かして比べ終えてください。順番は部分負荷が先、全開が最後です。`);
                     }
                 }
             }
