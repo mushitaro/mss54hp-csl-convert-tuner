@@ -25,7 +25,7 @@ import { todaysChecks } from '@/lib/vanos/checks';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { markExcluded, readExcluded } from '@/lib/vanos/excluded';
 import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
-import type { StepRatio } from '@/lib/vanos/stepResult';
+import { PULL_WORDS, type StepRatio } from '@/lib/vanos/stepResult';
 import type { CheckPoint } from '@/lib/vanos/change';
 import { checkLine, readCheckPoints } from '@/lib/vanos/checkAt';
 import type { CamState, Outcome } from '@/lib/vanos/camController';
@@ -174,7 +174,8 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
                 e: m.grade.e === null ? null : r1(m.grade.e), t: m.grade.t === null ? null : r1(m.grade.t),
             })),
         })),
-        ...(unmeasured.length ? { stepsWithoutRatio: unmeasured.map(s => ({ step: s.n, why: s.missing })) } : {}),
+        ...(unmeasured.length ? { stepsWithoutRatio: unmeasured.map(s => ({ step: s.n, why: s.missing, ...(s.pull ? { pullDirectionOnly: { pct: s.pull.pct, words: PULL_WORDS[s.pull.direction ?? 'unknown'] } } : {}) })) } : {}),
+        fullLoad: 'On the road a full-load pull gives the direction only (the integrator lags the rpm and reads 1-3 points low); the size is measured on a dyno holding the rpm, and only that writes a full-load cell (owner, 2026-12-21).',
     };
 }
 
