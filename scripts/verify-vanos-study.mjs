@@ -24,7 +24,7 @@ import { scoreSteps } from '../src/lib/vanos/score.ts';
 import { CHANGE_TABLES, axesFor, checkBuild, nearestVanosCell, planChange, rebuildOnAxes, readVanosAxes } from '../src/lib/vanos/change.ts';
 import { buildImageReport } from '../src/lib/binary-engine/buildImage.ts';
 import { readLogicPatches } from '../src/lib/binary-engine/patcher.ts';
-import { carriedEstimates, forCarImage, sessionEstimates, unpackEstimate, wantsNext } from '../src/lib/vanos/notebookEstimate.ts';
+import { carriedEstimates, forCarImage, missedEstimates, sessionEstimates, unpackEstimate, wantsNext } from '../src/lib/vanos/notebookEstimate.ts';
 import { entryProblem } from '../src/lib/notebook/rules.ts';
 import { CamTestController } from '../src/lib/vanos/camController.ts';
 import { isStorable } from '../src/lib/vanos/camCommand.ts';
@@ -301,6 +301,32 @@ if (!later) {
         const firstFull = ord.findIndex(o => o.cell.ro >= 85);
         check('offered in driving order: every part-load cell before the first full-load cell', ord.every(o => o.today.offered) && (firstFull < 0 || ord.slice(firstFull).every(o => o.cell.ro >= 85)));
     }
+}
+
+console.log('\n[a child made for an earlier version takes the newer one its parent got later (scene G, 2026-12-21)]');
+{
+    // The entries' files are not unpacked here: the rule is about which entries are carried.
+    const car = 'c'.repeat(64), parentId = 'parent', childId = 'child';
+    const est = (id, version, over = {}) => ({
+        id, sessionId: parentId, at: 1_800_000_000_000 + version, by: 'desk',
+        body: { kind: 'estimate', schema: 'vanos-estimate/2', version, title: `v${version}`, sha256: String(version).repeat(64).slice(0, 64), bytes: 1, base: car, attach: 'next', gz: '', ...over },
+    });
+    const v3 = est('e3', 3, { attach: 'this' }), v4 = est('e4', 4), v5 = est('e5', 5);
+    const plan = { id: 'p1', sessionId: parentId, at: 1, by: 'desk', body: { kind: 'plan', v: 1 } };
+    const made = carriedEstimates([plan, v3, v4], childId, car, 10);
+    check('NEXT carried versions 3 and 4 into the child', made.length === 2 && made.every(e => e.sessionId === childId && e.body.attach === 'this'));
+    const missed = missedEstimates([plan, v3, v4, v5], made, childId, car, 20);
+    check('version 5, sent to the parent afterwards, is the one entry the child misses',
+        missed.length === 1 && missed[0].body.version === 5 && missed[0].body.carriedFrom === 'e5' && missed[0].sessionId === childId && missed[0].body.attach === 'this');
+    check('...and nothing is carried twice', missedEstimates([plan, v3, v4, v5], [...made, ...missed], childId, car, 30).length === 0);
+    check('the same file sent again under a new entry is not carried again',
+        missedEstimates([v5, est('e5b', 5)], missed, childId, car, 40).length === 0);
+    check('an estimate on another car image stays behind', missedEstimates([est('e6', 6, { base: 'd'.repeat(64) })], made, childId, car, 50).length === 0);
+    check('a child with an empty notebook takes all on its car image', missedEstimates([v3, v4, v5], [], childId, car, 60).length === 3);
+    const page = readFileSync('src/app/page.tsx', 'utf8');
+    check('the page catches a child up only while it is a draft with no log, and never the child NEXT just made',
+        /currentSession\.status !== 'draft' \|\| currentSession\.hasLog\) return;[\s\S]{0,900}missedEstimates\(/.test(page)
+        && /vanosCatchUpTried\.current\.add\(created\.id\);/.test(page));
 }
 
 console.log('\n[who reads an estimate of version 2: the three VANOS tabs, the page (only its breakpoints, for CHANGE) and the notebook]');

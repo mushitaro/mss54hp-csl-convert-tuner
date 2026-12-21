@@ -39,7 +39,7 @@ import VanosSimMap, { VanosSimMapGraph } from '@/components/vanos/VanosSimMap';
 import VanosFieldTest, { VanosFieldTestGraph } from '@/components/vanos/VanosFieldTest';
 import VanosDifference, { VanosDifferenceGraph } from '@/components/vanos/VanosDifference';
 import { useVanosTabs } from '@/hooks/useVanosTabs';
-import { carriedEstimates, forCarImage, holdsEstimate, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { carriedEstimates, forCarImage, holdsEstimate, missedEstimates, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import { proposalAxes } from '@/lib/vanos/estimateV2';
 import { useCamTest } from '@/hooks/useCamTest';
 import { useVanosChange } from '@/hooks/useVanosChange';
@@ -3098,6 +3098,10 @@ export default function Home() {
    * parent's process to say so.
    */
 
+  /** The children already brought up to date with their parent's estimates in this page load: one NEXT
+   *  just made (it carries them itself), or one the catch-up below has looked at. */
+  const vanosCatchUpTried = useRef(new Set<string>());
+
   /**
    * NEXT carries the parent's VANOS estimates computed on the child's BASE (the parent's car image),
    * as the child's own entries pointing back. An estimate the desk sent to a FINISHED session asks
@@ -3163,6 +3167,7 @@ export default function Home() {
     // The plan the parent was working to goes with it: the next drive is usually this child, and a
     // plan the desk wrote into the parent between drives is meant for it.
     void carryNotebookPlan(parent.id, created.id);
+    vanosCatchUpTried.current.add(created.id);
     void carryNotebookEstimates(parent.id, created.id, start.base, parent.baseSha256?.toLowerCase() ?? null);
     // The same landing CONTINUE makes, and for the same reason: a new session is the start of a
     // job, and the first thing it needs is the hub — connect, write the patch, start a run. The map
@@ -3216,6 +3221,35 @@ export default function Home() {
     // handleNext is this render's; the trigger is the estimate arriving on this session's car image.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSession, notebookOn, notebook.entries, vanosCarSha, sessionDb.sessions]);
+
+  /**
+   * A child NEXT made keeps up with its parent's notebook while it has no log yet: an estimate the
+   * desk sent to the parent after the child was made (a newer version on the same car image) is
+   * carried into the child when the child is opened, as NEXT would have carried it. Without this the
+   * child made for version 4 went on showing version 4 after version 5 arrived, and only a second
+   * NEXT from the parent showed the new one. Not once a log exists: the runs in it were planned and
+   * compared against the version the session had. Once per session per page load, best effort.
+   */
+  useEffect(() => {
+    if (!currentSession || !notebookOn || !vanosCarSha) return;
+    const parentId = currentSession.parentSessionId;
+    if (!parentId || currentSession.status !== 'draft' || currentSession.hasLog) return;
+    if (vanosCatchUpTried.current.has(currentSession.id)) return;
+    vanosCatchUpTried.current.add(currentSession.id);
+    const childId = currentSession.id;
+    const parentBase = sessionDb.sessions.find(x => x.id === parentId)?.baseSha256?.toLowerCase() ?? null;
+    void (async () => {
+      try {
+        if (canSync()) await pullNotebook(parentId).catch(() => 0 /* offline, or not in the store */);
+        const missed = missedEstimates(await sessionEntries(parentId), await sessionEntries(childId), childId, vanosCarSha, Date.now(), parentBase);
+        if (!missed.length) return;
+        await sessionDb.writeNotebook(childId, missed);
+        notebook.reload();
+      } catch { /* the child still shows what it had */ }
+    })();
+    // The trigger is the child being opened on its car image; the notebook is read inside.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSession, notebookOn, vanosCarSha]);
 
   /** Saves the draft's tune. The only way to persist a session without a cable.
    *

@@ -115,6 +115,21 @@ export function carriedEstimates(parent: readonly NotebookEntry[], childId: stri
 }
 
 /**
+ * What the desk added to the parent's notebook after NEXT made this child: the parent's estimates on
+ * the child's BASE (or the parent's, after a write) that the child does not hold yet, as the child's
+ * own entries pointing back, the way NEXT carries them. The desk sends a new version to the session
+ * the car image came from (#984 got versions 3, 4 and 5); a child made for an earlier version would
+ * otherwise go on showing that one (design-flow test, scene G, 2026-12-21). An entry already carried
+ * (`carriedFrom`), or the same file by sha256, is not carried twice.
+ */
+export function missedEstimates(parent: readonly NotebookEntry[], child: readonly NotebookEntry[], childId: string, childBaseSha256: string, now: number, parentBaseSha256?: string | null): NotebookEntry[] {
+    const held = child.filter(isEstimate);
+    const from = new Set(held.map(e => e.body.carriedFrom).filter(Boolean));
+    const files = new Set(held.map(e => e.body.sha256));
+    return carriedEstimates(parent.filter(e => !from.has(e.id) && !(isEstimate(e) && files.has(e.body.sha256))), childId, childBaseSha256, now, parentBaseSha256);
+}
+
+/**
  * Whether a session can show an estimate itself: the VANOS tab is in MODE VANOS only, and MODE is
  * fixed by the first log — so a draft that is VANOS, or still has no log.
  */
