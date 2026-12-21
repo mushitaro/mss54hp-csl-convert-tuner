@@ -391,11 +391,22 @@ console.log('\n-- the plan limits');
         ] }).ok, w.ctl.state.message);
     const full = { kind: 'drive', steps: [{ n: 1, intake: 20, exhaust: null, moveMaxRo: 5, at: { rpm: 3100, ro: 100 }, expectedPct: { min: 0, max: 0 } },
         { n: 2, intake: 25, exhaust: null, moveMaxRo: 5, at: { rpm: 3100, ro: 100 }, expectedPct: { min: 2, max: 4 } }] };
-    check('a full-load step whose angle was not compared at part load is refused', w.ctl.arm(full).refusal === 'partLoadFirst', w.ctl.state.message);
-    const w2 = world({ opts: D, partLoad: (cam, deg, rpm) => cam === 'intake' && deg === 25 && rpm === 3100 });
+    check('a full-load step is refused until the same cam was compared at part load in that band of rpm (part load first, full load last)', w.ctl.arm(full).refusal === 'partLoadFirst', w.ctl.state.message);
+    const wx = world({ opts: D, partLoad: (cam, rpm) => cam === 'exhaust' && rpm === 3100 });
+    await wx.run(300);
+    wx.ctl.markIdleTestPassed();
+    check('...the other cam compared there does not count', wx.ctl.arm(full).refusal === 'partLoadFirst', wx.ctl.state.message);
+    const w2 = world({ opts: D, partLoad: (cam, rpm) => cam === 'intake' && rpm === 3100 });
     await w2.run(300);
     w2.ctl.markIdleTestPassed();
     check('...and arms once it was (the map\'s own angle needs none)', w2.ctl.arm(full).ok, w2.ctl.state.message);
+    check('going back to the map\'s own angle from +9 % and on to another step is not held to the step size (a stop goes back at once too)',
+        w2.ctl.arm({ kind: 'drive', steps: [
+            { n: 1, intake: 20, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 0, max: 0 } },
+            { n: 2, intake: 26, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 6, max: 9 } },
+            { n: 3, intake: 32, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 10, max: 14.5 } },
+            { n: 4, intake: 20, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 0, max: 0 } },
+        ] }).ok, w2.ctl.state.message);
     const w3 = world({ opts: D, noMap: true });
     await w3.run(300);
     check('with no map read, nothing is armed', w3.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 5 }] }).refusal === 'noMap');
@@ -464,37 +475,48 @@ console.log('\n-- what a sample counts as (camStateOf)');
     check('a sample without the cam values counts as neither', camStateOf({ rpm: 3000 }, none) === null && camStateOf({ rpm: 3000 }, cmd) === null);
 }
 
-console.log('\n[a simulation file\'s test cell as a plan the limits allow (2026-12-21)]');
+console.log('\n[a simulation file\'s test cell as a plan: the file\'s own steps, nothing made up (2026-12-21)]');
 {
     // The numbers of the first real file (version 3, 2026-12-18), which only the PC holds
     // (verify:vanos-study reads the file itself there): intake 70 / 85 / 100 / 70 at 3,100 rpm, full
-    // load, simulated at +7.4..+12.9 % and +11.9..+26.1 %; at 3,700 rpm 85 is −12.7..−8.0 %. And the
-    // car's intake map at 3,100 rpm (TERRA): 25° at RO 20, 15° at RO 30, 8° at RO 45, 0° at full load.
-    const { planFor, partLoadFirst } = await import('../src/lib/vanos/estimateV2.ts');
-    const cell = (rpm, steps) => ({ rpm, ro: 100, cam: 'intake', hold_ro_min: 85, hold: '', car_angles: { intake: 70, exhaust: 87 },
-        steps: [{ angle_display: 70, role: 'reference', expected: null }, ...steps.map(([a, lo, hi]) => ({ angle_display: a, role: 'test', expected: { min_pct: lo, max_pct: hi } })), { angle_display: 70, role: 'reference', expected: null }] });
+    // load, simulated at +7.4..+12.9 % and +11.9..+26.1 %; at 3,700 rpm 85 is −12.7..−8.0 %.
+    const { planFor, orderTestCells } = await import('../src/lib/vanos/estimateV2.ts');
+    const cell = (rpm, steps, ro = 100, cam = 'intake') => ({ rpm, ro, cam, hold_ro_min: ro >= 85 ? 85 : ro - 2, hold: '', car_angles: { intake: 70, exhaust: 87 },
+        steps: [{ angle_display: 70, role: 'reference', expected: null }, ...steps.map(([a, lo, hi]) => ({ angle_display: a, role: 'test', expected: lo === null ? null : { min_pct: lo, max_pct: hi } })), { angle_display: 70, role: 'reference', expected: null }] });
     const est = { test: { move_max_ro: 5 } };
-    const mapAt = ro => (ro >= 65 ? 0 : ro >= 45 ? 8 : ro >= 30 ? 15 : 25);
     const p = planFor(est, cell(3100, [[85, 7.4, 12.9], [100, 11.9, 26.1]]));
-    const kws = p.steps.map(st => st.intake);
-    check('3,100 rpm: 0 → 8 → 15 → 8 → 0 °KW (a step in between, because +12.9 % at once is over the 10 % a step)', JSON.stringify(kws) === '[0,8,15,8,0]', JSON.stringify(kws));
-    check('the step in between carries a straight-line range and says so', Math.abs(p.steps[1].expectedPct.max - 6.88) < 1e-9 && /間の段/.test(p.steps[1].label) && !/間の段/.test(p.steps[2].label));
-    check('the file\'s 100 (30° from the car\'s map, up to +26.1 %) is left out and named', (p.leftOut ?? []).length === 1 && /100/.test(p.leftOut[0]), JSON.stringify(p.leftOut));
+    check('3,100 rpm full load, +15° at +12.9 %: over the 10 % a step, so it is left out and named, and so is the step after it; no step is put in between',
+        JSON.stringify(p.steps.map(st => st.intake)) === '[0]' && p.leftOut.length === 2 && /85/.test(p.leftOut[0]) && /PC の計算/.test(p.leftOut[0]) && /100/.test(p.leftOut[1]), JSON.stringify(p.leftOut));
     const q = planFor(est, cell(3700, [[85, -12.7, -8.0]]));
-    check('3,700 rpm: a fall of 12.7 % is split too', JSON.stringify(q.steps.map(st => st.intake)) === '[0,8,15,8,0]' && q.leftOut === undefined);
-    const small = planFor(est, cell(2700, [[78, 2, 4]]));
-    check('a cell inside the limits is the file\'s own steps, unchanged', JSON.stringify(small.steps.map(st => [st.intake, st.expectedPct])) === JSON.stringify([[0, { min: 0, max: 0 }], [8, { min: 2, max: 4 }], [0, { min: 0, max: 0 }]]) && small.leftOut === undefined);
-    const noSim = planFor(est, { ...cell(2400, []), cam: 'exhaust', steps: [{ angle_display: 87, role: 'reference', expected: null }, { angle_display: 98, role: 'test', expected: null }] });
-    check('a step the file did not compute is reached in moves of 5° at most', JSON.stringify(noSim.steps.map(st => st.exhaust)) === '[41,37,34,30]');
-    const none = planFor(est, cell(3100, [[100, 11.9, 26.1]]));
-    check('a cell whose every test step is left out is the reference alone', none.steps.length === 1 && none.steps[0].intake === 0 && none.leftOut.length === 1);
-    const first = partLoadFirst(p, mapAt);
-    check('the same angles at part load first: RO 30 (the lowest opening whose ±15° holds 8° and 15°), 15 → 12 → 8 → 12 → 15 °KW, no simulated range',
-        !!first && first.ro === 30 && JSON.stringify(first.steps.map(st => st.intake)) === '[15,12,8,12,15]' && first.steps.every(st => st.at.ro === 30 && st.at.rpm === 3100 && st.expectedPct === null && st.exhaust === null), JSON.stringify(first?.steps.map(st => st.intake)));
-    const far = partLoadFirst(planFor(est, cell(3100, [[85, 2, 4]])), ro => (ro >= 85 ? 0 : 40));
-    check('an angle no part-load opening holds within 15° of the map gives no part-load plan', far === null);
-    const still = partLoadFirst(planFor(est, cell(3100, [[100, 11.9, 26.1]])), mapAt);
-    check('a plan that moves nothing needs no part-load plan', still === null);
+    check('3,700 rpm: a fall of 12.7 % at once is left out too', q.steps.length === 1 && q.leftOut.length === 1);
+    const inside = planFor(est, cell(3100, [[75, 2.1, 4.0], [80, 4.9, 8.3], [85, 7.4, 12.9]], 30));
+    check('steps the desk computed inside the limits (5° at a time) are the plan as they are: 0 → 5 → 10 → 15 → 0 °KW, each with its own computed range',
+        JSON.stringify(inside.steps.map(st => [st.intake, st.expectedPct?.max])) === '[[0,0],[5,4],[10,8.3],[15,12.9],[0,0]]' && inside.leftOut === undefined && inside.steps.every(st => st.at.ro === 30 && !/間/.test(st.label)),
+        JSON.stringify(inside.steps.map(st => [st.intake, st.expectedPct?.max])));
+    const far = planFor(est, cell(3100, [[75, 1, 2], [90, 3, 5]], 30));
+    check('a step further than 15° from the car\'s map is left out and named', JSON.stringify(far.steps.map(st => st.intake)) === '[0,5,0]' && far.leftOut.length === 1 && /15 度/.test(far.leftOut[0]));
+    const over = planFor(est, cell(3100, [[75, 4, 8], [80, 9, 15.5]], 30));
+    check('a step simulated above +15 % is left out and named', JSON.stringify(over.steps.map(st => st.intake)) === '[0,5,0]' && /\+15 %/.test(over.leftOut[0]));
+    const noSim = planFor(est, cell(2400, [[75, null, null]], 20));
+    check('a step the file did not compute stays one step without a range (the controller then holds it to 5° a step)', JSON.stringify(noSim.steps.map(st => [st.intake, st.expectedPct])) === JSON.stringify([[0, { min: 0, max: 0 }], [5, null], [0, { min: 0, max: 0 }]]));
+
+    // The order PLAN offers the file's cells in: from today's checks (the driven region crossed with
+    // the simulation's cells), part load first, full load last.
+    const E = { test: { move_max_ro: 5, cells: [cell(3100, [[75, 1, 2]]), cell(3100, [[75, 1, 2]], 30), cell(3500, [[75, 1, 2]], 45), cell(3000, [[82, 1, 2]], 20, 'exhaust'), cell(3900, [[75, 1, 2]])] } };
+    const eff = (rpm, ro, effect) => ({ rpm, ro, effect });
+    const none = orderTestCells(E, null);
+    check('before the usual road was driven and read, no cell is offered', none.every(o => !o.today.offered && o.today.why === 'noBaseline'));
+    const today = {
+        possible: [{ cell: eff(3000, 20, 9), form: 'hold' }, { cell: eff(3100, 100, 5), form: 'pull', gear: 5 }, { cell: eff(3100, 30, 3), form: 'hold' }],
+        notPossible: [{ cell: eff(3500, 45, 6), reason: 'notDriven' }, { cell: eff(3900, 100, 4), reason: 'pullsTooFast', gear: 4 }],
+        proposals: [{ cell: eff(3900, 100, 4), gear: 5 }], wanted: [],
+    };
+    const ord = orderTestCells(E, today);
+    check('offered: the part-load cells first in the list\'s order (3,000/20 exhaust, 3,100/30), then full load 3,100; then the ones today\'s driving does not reach',
+        JSON.stringify(ord.map(o => `${o.cell.rpm}/${o.cell.ro}${o.today.offered ? '' : '×'}`)) === '["3000/20","3100/30","3100/100","3500/45×","3900/100×"]', JSON.stringify(ord.map(o => `${o.cell.rpm}/${o.cell.ro}${o.today.offered ? '' : '×'}`)));
+    check('a cell not driven says so; a full-load cell crossed too fast names the gear to drive it in', ord[3].today.why === 'notDriven' && ord[4].today.why === 'pullsTooFast' && ord[4].today.proposedGear === 5);
+    check('a full-load cell of the file (RO 100) is the list\'s full-load cell of that rpm; a cell the list does not have is not offered',
+        ord[2].today.offered && ord[2].today.form === 'pull' && orderTestCells({ test: { cells: [cell(2000, [[75, 1, 2]], 30)] } }, today)[0].today.why === 'notInResults');
 }
 
 console.log(failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`);

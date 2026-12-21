@@ -9,7 +9,7 @@ import {
     buildBaseline, setExcluded, tierRun, MODEL_GATE_UNCHECKED,
     type BaselineRun, type ModelReason, type VanosRunInput,
 } from '@/lib/vanos/baseline';
-import { todaysChecks, type NotPossibleReason } from '@/lib/vanos/checks';
+import { todaysChecks, type NotPossibleReason, type TodaysChecks } from '@/lib/vanos/checks';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { EXCLUDED_EVENT, markExcluded, readExcluded } from '@/lib/vanos/excluded';
 
@@ -74,7 +74,6 @@ const TEXT = {
             notDriven: 'not reached',
             noUsable: 'passed through, none usable',
             pullsTooFast: 'only pulls too quick to hold an angle across',
-            offAxis: 'not on this binary\'s breakpoints',
         } satisfies Record<NotPossibleReason, string>,
         proposal: (rpm: number, gear: number, rate: number) => `${rpm} rpm at full load in ${gear}: about ${rate.toFixed(0)} rpm/s, slow enough for the plan`,
     },
@@ -123,7 +122,6 @@ const TEXT = {
             notDriven: '走れていない',
             noUsable: '通ったが、使えるサンプルが無い',
             pullsTooFast: '角度を保てない速さの引きしか無い',
-            offAxis: 'この BIN のブレークポイントに無い',
         } satisfies Record<NotPossibleReason, string>,
         proposal: (rpm: number, gear: number, rate: number) => `全開の ${rpm} rpm を ${gear} 速で通れると、約 ${rate.toFixed(0)} rpm/秒で計画に入れられます`,
     },
@@ -135,9 +133,12 @@ interface Props {
     loadRuns: (() => Promise<VanosRunInput[]>) | null;
     /** Version 1's cells, or version 2's read as them (fillView). */
     estimate: Pick<VanosEstimate, 'fill'> | null;
+    /** Told the list of today's checks each time it is made anew (null: no record or no simulation
+     *  yet). The cam test's plans are made from it (design §3.5). */
+    onToday?: (today: TodaysChecks | null) => void;
 }
 
-export default function VanosBaseline({ sessionId, loadRuns, estimate }: Props) {
+export default function VanosBaseline({ sessionId, loadRuns, estimate, onToday }: Props) {
     const lang = useDialogLang();
     const t = TEXT[lang];
     const [runs, setRuns] = useState<BaselineRun[] | null>(null);
@@ -181,6 +182,7 @@ export default function VanosBaseline({ sessionId, loadRuns, estimate }: Props) 
     const today = useMemo(
         () => (baseline && estimate ? todaysChecks(estimate, baseline, AXES) : null),
         [baseline, estimate]);
+    useEffect(() => { onToday?.(today); }, [onToday, today]);
 
     const grid = useMemo(() => {
         const m = new Map<string, { usable: number; model: number }>();

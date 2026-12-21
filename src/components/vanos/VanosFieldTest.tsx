@@ -42,15 +42,23 @@ const sgi = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v)}`;
 const TEXT = {
     en: {
         where: 'Cell', step: 'Step', play: 'PLAY', pause: 'PAUSE', playAria: 'Run the procedure', pauseAria: 'Stop the procedure',
-        plan: 'PLAN', planAria: 'Put this cell\'s steps into CAM TEST below', planned: (r: string) => `${r} rpm is in CAM TEST — arm it there, parked.`,
-        plannedFirst: (r: string, ro: number) => `${r} rpm is a full-load cell. Full-load steps are armed only after the same angles were compared at part load, so the same angles are in CAM TEST as part-load steps first (RO ${ro}: the lowest opening where the car's own map is within 15° of them). Arm it parked, hold ${r} rpm at RO ${ro} for each step, then press PLAN again for the full-load steps.`,
+        plan: 'PLAN', planAria: 'Put this cell\'s steps into CAM TEST below', planned: (w: string) => `${w} is in CAM TEST — arm it there, parked.`,
+        full: 'full load', others: (n: number) => `OTHER CELLS (${n})`, fewer: 'TODAY\'S CELLS', orderNote: 'Cells are in driving order: part load first, full load last. A cell is offered when the simulation says the angle matters there and the car was driven there (BASELINE below).',
+        proposed: (g: number) => `Drive this band at full load in gear ${g} on the usual road and record it: then it can be planned.`,
+        notToday: {
+            noBaseline: 'No plan yet: first drive the usual road and record it (BASELINE below).',
+            notInResults: 'No plan: the simulation file has no effect listed for this cell.',
+            notDriven: 'No plan today: the car was not driven in this cell.',
+            noUsable: 'No plan today: the car passed through this cell, and none of it was usable.',
+            pullsTooFast: 'No plan today: every full-load pull crossed this band too fast.',
+        } as Record<string, string>,
         leftOut: 'Not in this plan:',
         up: 'more air', down: 'less air',
         move: 'MOVE', hold: 'HOLD', lift: 'LIFT',
         moveW: 'move', holdW: 'measure', liftW: 'lift',
         stepName: (k: number, test: boolean, cam: string, a: number) => `Step ${k} · ${test ? 'test' : 'reference'} ${cam} ${a}°`,
         doMove: (cam: string, a: number, ro: number) => `Keep the opening at or below ${ro} %; command ${cam} ${a}° and wait until the actual angle is there.`,
-        doHold: (r: string, ro: number, s: number) => `Hold ${r} rpm ±${TEST_MATCH.rpm} at RO ${ro} % or more (${s} s left). The λ integrator is recorded.`,
+        doHold: (r: string, ro: string, s: number) => `Hold ${r} rpm ±${TEST_MATCH.rpm} at RO ${ro} (${s} s left). The λ integrator is recorded.`,
         doLift: 'Lift. On to the next step.',
         expect: 'λ INT. EXPECTED', other: 'not moved', clock: 'example timing',
         cam: { intake: 'intake', exhaust: 'exhaust' }, CAM: { intake: 'INTAKE', exhaust: 'EXHAUST' },
@@ -68,15 +76,23 @@ const TEXT = {
     },
     ja: {
         where: 'セル', step: '段', play: 'PLAY', pause: 'PAUSE', playAria: '手順を動かす', pauseAria: '手順を止める',
-        plan: 'PLAN', planAria: 'このセルの段を、下の CAM TEST に入れる', planned: (r: string) => `${r} rpm の段を CAM TEST に入れました。構えるのは停車中に、そこで。`,
-        plannedFirst: (r: string, ro: number) => `${r} rpm は全開のセルです。全開の段は、同じ角度を部分負荷で比べ終えてからでないと構えられないので、先に、同じ角度を部分負荷で比べる段を CAM TEST に入れました（RO ${ro}。車のマップの角度が、試す角度から 15 度以内にある中で、いちばん低い開度）。停車中に構え、段ごとに ${r} rpm・RO ${ro} を保って走り、比べ終えたら、もう一度 PLAN を押すと全開の段が入ります。`,
+        plan: 'PLAN', planAria: 'このセルの段を、下の CAM TEST に入れる', planned: (w: string) => `${w} の段を CAM TEST に入れました。構えるのは停車中に、そこで。`,
+        full: '全開', others: (n: number) => `ほかのセル（${n}）`, fewer: '今回のセルだけ', orderNote: 'セルは走る順に並んでいます。部分負荷が先、全開が最後です。計画にできるのは、シミュレーションが「角度を変えると効く」と言い、車が実際に走れたセルです（下の BASELINE）。',
+        proposed: (g: number) => `いつもの道で、この回転数の幅を全開で ${g} 速で通って記録すると、計画にできるようになります。`,
+        notToday: {
+            noBaseline: 'まだ計画にできません。先に、いつもの道を走って記録します（下の BASELINE）。',
+            notInResults: '計画にできません。シミュレーションのファイルに、このセルの効きがありません。',
+            notDriven: '今回は計画にできません。このセルを、車が走っていません。',
+            noUsable: '今回は計画にできません。このセルは通りましたが、使えるサンプルがありませんでした。',
+            pullsTooFast: '今回は計画にできません。全開の加速がどれも、この回転数の幅を速く通りすぎました。',
+        } as Record<string, string>,
         leftOut: 'この計画に入れていない段：',
         up: '増えるはず', down: '減るはず',
         move: 'MOVE', hold: 'HOLD', lift: 'LIFT',
         moveW: '動かす', holdW: '測る', liftW: '戻す',
         stepName: (k: number, test: boolean, cam: string, a: number) => `段 ${k} · ${test ? '試す' : '基準'} ${cam} ${a}°`,
         doMove: (cam: string, a: number, ro: number) => `開度 ${ro} % 以下のまま、${cam}を ${a}° に指令する。実角が届くまで待つ。`,
-        doHold: (r: string, ro: number, s: number) => `RO ${ro} % 以上で ${r} rpm ±${TEST_MATCH.rpm} を保つ（あと ${s} 秒）。λ 積分を記録する。`,
+        doHold: (r: string, ro: string, s: number) => `RO ${ro} で ${r} rpm ±${TEST_MATCH.rpm} を保つ（あと ${s} 秒）。λ 積分を記録する。`,
         doLift: '開度を戻す。次の段へ。',
         expect: 'λ 積分 見込み', other: '動かさない', clock: '時間は例',
         cam: { intake: '吸気', exhaust: '排気' }, CAM: { intake: 'INTAKE', exhaust: 'EXHAUST' },
@@ -99,10 +115,18 @@ type T = (typeof TEXT)['en'] | (typeof TEXT)['ja'];
 // The procedure as a function of the example clock.
 // ---------------------------------------------------------------------------------------------
 
-const roAt = (t: number, moveRo: number) => {
+/** Where the cell is measured: a full-load cell with the pedal down, a part-load cell held at its
+ *  own RO, inside the same margin below and above it. */
+const isFull = (c: TestCell) => c.ro >= TEST_MATCH.fullLoadRo;
+const holdAt = (c: TestCell) => (isFull(c) ? 100 : c.ro);
+const holdTop = (c: TestCell) => (isFull(c) ? 100 : c.ro + (c.ro - c.hold_ro_min));
+/** The opening to hold, in the screen's words: "≥ 85 %" at full load, "28–32 %" at part load. */
+const roBand = (c: TestCell) => (isFull(c) ? `≥ ${c.hold_ro_min} %` : `${c.hold_ro_min}–${holdTop(c)} %`);
+const roAt = (t: number, moveRo: number, cell: TestCell) => {
     const l = t % STEP;
-    return l < MOVE ? moveRo * 0.75 : l < MOVE + RAMP ? moveRo * 0.75 + (100 - moveRo * 0.75) * (l - MOVE) / RAMP
-        : l < HOLD_END ? 100 : 100 - (100 - moveRo * 0.75) * (l - HOLD_END) / (STEP - HOLD_END);
+    const top = holdAt(cell), low = Math.min(moveRo * 0.75, top);
+    return l < MOVE ? low : l < MOVE + RAMP ? low + (top - low) * (l - MOVE) / RAMP
+        : l < HOLD_END ? top : top - (top - low) * (l - HOLD_END) / (STEP - HOLD_END);
 };
 /** The car's rpm in the picture: drifting while the cam moves, inside ±150 while it is measured. */
 const rpmAt = (rpm: number, t: number) => {
@@ -148,10 +172,13 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
     const est = tabs.sim?.estimate ?? null;
     const cells = est?.test.cells ?? [];
     const cell = cells[tabs.ftCell] ?? null;
+    const offered = tabs.order.find(o => o.index === tabs.ftCell)?.today ?? null;
+    const whereS = (rpm: number, ro: number) => `${rpmS(rpm)} rpm · ${ro >= TEST_MATCH.fullLoadRo ? tx.full : `RO ${ro}`}`;
     const steps = cell?.steps ?? [];
     const total = Math.max(1, steps.length) * STEP;
     const [t, setT] = useState(STEP + 8);
     const [playing, setPlaying] = useState(true);
+    const [showAll, setShowAll] = useState(false);
     const [reduced, setReduced] = useState(false);
 
     useEffect(() => {
@@ -181,18 +208,27 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
         <div className="h-full w-full overflow-y-auto">
             <div className="space-y-1 border-b border-slate-800 bg-slate-900/50 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <div role="group" aria-label={tx.where} className="flex gap-1">
-                        {cells.map((c, i) => {
+                    <div role="group" aria-label={tx.where} className="flex flex-wrap gap-1">
+                        {(showAll ? tabs.order : tabs.listed).map(({ index: i, cell: c, today }) => {
                             const up = (c.steps.find(s => s.role === 'test')?.expected?.min_pct ?? 0) > 0;
+                            const on = i === tabs.ftCell;
                             return (
-                                <button key={`${c.rpm}-${c.ro}`} type="button" aria-pressed={i === tabs.ftCell}
+                                <button key={`${c.rpm}-${c.ro}-${c.cam}`} type="button" aria-pressed={on}
                                     onClick={() => { tabs.setFtCell(i); setT(STEP + 8); }}
-                                    className={`flex min-h-[28px] max-[899px]:min-h-[40px] items-center gap-1.5 rounded px-2 transition-colors ${i === tabs.ftCell ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}>
+                                    className={`flex min-h-[28px] max-[899px]:min-h-[40px] items-center gap-1.5 rounded px-2 transition-colors ${on ? 'bg-blue-600 text-white' : today.offered ? 'bg-slate-800 text-slate-300 hover:text-white' : 'bg-slate-800/50 text-slate-600 hover:text-slate-400'}`}>
                                     <span className="font-mono text-[11px] font-bold">{rpmS(c.rpm)}</span>
+                                    <span className="font-mono text-[10px]">{c.ro >= TEST_MATCH.fullLoadRo ? tx.full : `RO ${c.ro}`}</span>
+                                    <span className="text-[10px]">{tx.CAM[c.cam]}</span>
                                     <span className={`text-[10px] ${up ? 'text-red-300' : 'text-blue-300'}`}>{up ? '▲' : '▼'}<span className="max-[899px]:hidden"> {up ? tx.up : tx.down}</span></span>
                                 </button>
                             );
                         })}
+                        {tabs.order.length > tabs.listed.length && (
+                            <button type="button" aria-pressed={showAll} onClick={() => setShowAll(v => !v)}
+                                className={`${LABEL} flex min-h-[28px] max-[899px]:min-h-[40px] items-center rounded bg-slate-800 px-2 text-blue-400 hover:text-blue-300`}>
+                                {showAll ? tx.fewer : tx.others(tabs.order.length - tabs.listed.length)}
+                            </button>
+                        )}
                     </div>
                     {ctx && (
                         <div role="group" aria-label={tx.step} className="flex gap-1">
@@ -212,12 +248,14 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
                         </button>
                     )}
                     {ctx && (
-                        <button type="button" onClick={() => tabs.takePlan(tabs.ftCell)} aria-label={tx.planAria} title={tx.planAria}
-                            className={`${LABEL} ml-auto flex min-h-[28px] max-[899px]:min-h-[40px] items-center gap-1.5 rounded bg-slate-800 px-2 text-slate-200 hover:text-white`}>
+                        <button type="button" disabled={!offered?.offered} onClick={() => tabs.takePlan(tabs.ftCell)} aria-label={tx.planAria} title={tx.planAria}
+                            className={`${LABEL} ml-auto flex min-h-[28px] max-[899px]:min-h-[40px] items-center gap-1.5 rounded bg-slate-800 px-2 text-slate-200 hover:text-white disabled:text-slate-600`}>
                             <ListPlus className="h-3 w-3" />{tx.plan}
                         </button>
                     )}
                 </div>
+                {offered && !offered.offered && <p className="text-[11px] leading-relaxed text-amber-300">{tx.notToday[offered.why]}</p>}
+                {offered && !offered.offered && offered.proposedGear !== null && <p className="text-[11px] leading-relaxed text-amber-300">{tx.proposed(offered.proposedGear)}</p>}
                 <div className="text-[10px] [@media(max-height:560px)]:hidden"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} /></div>
             </div>
             <BadEstimates list={estimates} />
@@ -241,10 +279,11 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
                     )}
                     {est?.test.what && <p className="text-[11px] leading-relaxed text-slate-400">{est.test.what}</p>}
                     <p className="text-[11px] leading-relaxed text-slate-500">{tx.note}</p>
+                    <p className="text-[11px] leading-relaxed text-slate-500">{tx.orderNote}</p>
                     {/* On a short screen the procedure gets the top of the pane; where the simulation
                         came from is said here, under it. */}
                     <div className="hidden text-[10px] [@media(max-height:560px)]:block"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} /></div>
-                    {tabs.draft && <p className="text-[11px] leading-relaxed text-emerald-400">{tabs.draft.partLoadRo !== null ? tx.plannedFirst(rpmS(tabs.draft.rpm), tabs.draft.partLoadRo) : tx.planned(rpmS(tabs.draft.rpm))}</p>}
+                    {tabs.draft && <p className="text-[11px] leading-relaxed text-emerald-400">{tx.planned(whereS(tabs.draft.rpm, tabs.draft.ro))}</p>}
                     {tabs.draft && tabs.draft.leftOut.length > 0 && (
                         <div className="text-[11px] leading-relaxed text-amber-300">
                             <p>{tx.leftOut}</p>
@@ -257,7 +296,7 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
             <div className="space-y-5 p-3 text-slate-300">
                 {practice && <p className="text-[11px] leading-relaxed text-amber-400">{tx.practice}</p>}
                 <p className="text-[10px] text-slate-500">{tx.hz(expectedHz(LOG_PROFILES.VANOS.exchanges).toFixed(1))}</p>
-                <VanosBaseline sessionId={sessionId} loadRuns={loadRuns} estimate={tabs.fill} />
+                <VanosBaseline sessionId={sessionId} loadRuns={loadRuns} estimate={tabs.fill} onToday={tabs.setToday} />
                 <VanosCamTest key={tabs.draft?.id ?? 0} cam={camTest} canCommand={canCommandCams} recording={recording} initialPlan={tabs.draft?.plan ?? null} onClearVanos={onClearVanos} />
             </div>
         </div>
@@ -291,11 +330,11 @@ function NowCard({ ctx }: { ctx: Ctx }) {
             <div className="text-[14px] font-bold leading-snug text-slate-100">{tx.stepName(k + 1, test, camW, s.angle_display)}</div>
             <div className="min-h-[34px] text-[11px] leading-relaxed text-slate-400 [@media(max-height:560px)]:min-h-0 [@media(max-height:560px)]:leading-snug">
                 {moving ? tx.doMove(camW, s.angle_display, moveRo)
-                    : hold ? tx.doHold(rpmS(cell.rpm), cell.hold_ro_min, Math.max(0, Math.ceil(HOLD_END - l))) : tx.doLift}
+                    : hold ? tx.doHold(rpmS(cell.rpm), roBand(cell), Math.max(0, Math.ceil(HOLD_END - l))) : tx.doLift}
             </div>
             <div className="mt-auto grid grid-cols-3 gap-2">
                 <Readout k={tx.CAM[cell.cam]} v={reached ? `${ang.cmd}°` : `${Math.round(ang.now)}° → ${ang.cmd}°`} color={reached ? '#DFDFE6' : C.blue} />
-                <Readout k="RO" v={moving ? `≤ ${moveRo} %` : hold ? `≥ ${cell.hold_ro_min} %` : '—'} color={moving ? C.blue3 : hold ? C.violet3 : C.s4} />
+                <Readout k="RO" v={moving ? `≤ ${moveRo} %` : hold ? roBand(cell) : '—'} color={moving ? C.blue3 : hold ? C.violet3 : C.s4} />
                 <Readout k={tx.expect} v={`${sgi(band.lo)}〜${sgi(band.hi)} %`} color={test ? (band.lo > 0 ? C.red3 : C.blue3) : C.s4} />
             </div>
         </section>
@@ -361,27 +400,27 @@ function Aim({ ctx }: { ctx: Ctx }) {
     const ax = (r: number) => L + (R - L) * (Math.max(rLo, Math.min(rHi, r)) - rLo) / (rHi - rLo);
     const ay = (ro: number) => B - (B - Tp) * ro / 100;
     const { l, moving, hold } = phaseOf(ctx);
-    const rpm = rpmAt(cell.rpm, ctx.t), ro = roAt(ctx.t, moveRo);
-    const inside = hold && Math.abs(rpm - cell.rpm) <= TEST_MATCH.rpm && ro >= cell.hold_ro_min;
+    const rpm = rpmAt(cell.rpm, ctx.t), ro = roAt(ctx.t, moveRo, cell);
+    const inside = hold && Math.abs(rpm - cell.rpm) <= TEST_MATCH.rpm && ro >= cell.hold_ro_min && ro <= holdTop(cell);
     const trail = [1, 2, 3, 4, 5, 6, 7, 8].map(n => {
         const q = (ctx.t - n * 0.25 + ctx.total) % ctx.total;
-        return { x: ax(rpmAt(cell.rpm, q)), y: ay(roAt(q, moveRo)), o: 0.5 - n * 0.055 };
+        return { x: ax(rpmAt(cell.rpm, q)), y: ay(roAt(q, moveRo, cell)), o: 0.5 - n * 0.055 };
     });
     return (
         <section ref={ref} aria-label="AIM" className="h-[216px] min-w-[220px] flex-1 rounded bg-slate-900 px-2 py-1 [@media(max-height:560px)]:h-[150px]">
             {W > 120 && H > 80 && (
-                <svg role="img" aria-label={`${rpmS(cell.rpm)} rpm ±${TEST_MATCH.rpm}, RO ≥ ${cell.hold_ro_min}`} width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+                <svg role="img" aria-label={`${rpmS(cell.rpm)} rpm ±${TEST_MATCH.rpm}, RO ${roBand(cell)}`} width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
                     {[0, moveRo, cell.hold_ro_min, 100].map(v => <line key={v} x1={L} y1={ay(v)} x2={R} y2={ay(v)} stroke={C.s8} />)}
                     <rect x={L} y={ay(moveRo)} width={R - L} height={ay(0) - ay(moveRo)} fill={moving ? 'rgba(10,155,219,.26)' : 'rgba(10,155,219,.10)'} />
                     <text x={L + 6} y={ay(moveRo) + 13} fill={C.blue3} fontSize="10">{tx.moveBand(moveRo)}</text>
-                    <rect x={ax(cell.rpm - TEST_MATCH.rpm)} y={ay(100)} width={ax(cell.rpm + TEST_MATCH.rpm) - ax(cell.rpm - TEST_MATCH.rpm)} height={ay(cell.hold_ro_min) - ay(100)}
+                    <rect x={ax(cell.rpm - TEST_MATCH.rpm)} y={ay(holdTop(cell))} width={ax(cell.rpm + TEST_MATCH.rpm) - ax(cell.rpm - TEST_MATCH.rpm)} height={ay(cell.hold_ro_min) - ay(holdTop(cell))}
                         fill={inside ? 'rgba(155,132,232,.30)' : 'rgba(155,132,232,.12)'} stroke={inside ? C.ink : C.violet} strokeWidth={inside ? 2 : 1} />
                     <text x={ax(cell.rpm + TEST_MATCH.rpm) + 6} y={ay(100) + 12} fill={C.violet3} fontSize="10">
                         <tspan x={ax(cell.rpm + TEST_MATCH.rpm) + 6}>{tx.box}</tspan>
-                        <tspan x={ax(cell.rpm + TEST_MATCH.rpm) + 6} dy="13">RO ≥ {cell.hold_ro_min}</tspan>
+                        <tspan x={ax(cell.rpm + TEST_MATCH.rpm) + 6} dy="13">RO {roBand(cell)}</tspan>
                         <tspan x={ax(cell.rpm + TEST_MATCH.rpm) + 6} dy="13">±{TEST_MATCH.rpm} rpm</tspan>
                     </text>
-                    {inside && <text x={ax(cell.rpm)} y={ay(80) + 8} fill={C.ink} fontSize="16" fontFamily={MONO} textAnchor="middle">{Math.max(0, Math.ceil(HOLD_END - l))} s</text>}
+                    {inside && <text x={ax(cell.rpm)} y={isFull(cell) ? ay(80) + 8 : ay(holdTop(cell)) - 6} fill={C.ink} fontSize="16" fontFamily={MONO} textAnchor="middle">{Math.max(0, Math.ceil(HOLD_END - l))} s</text>}
                     {trail.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="3" fill={C.ink} opacity={p.o} />)}
                     <circle cx={ax(rpm)} cy={ay(ro)} r="6" fill={C.ink} />
                     {[-400, 0, 400].map(d => <text key={d} x={ax(cell.rpm + d)} y={H - 6} fill={d === 0 ? C.s3 : C.s5} fontSize="10" fontFamily={MONO} textAnchor="middle">{rpmS(cell.rpm + d)}</text>)}
@@ -475,9 +514,9 @@ function Lanes({ ctx, lanes, height }: { ctx: Ctx; lanes: readonly LaneId[]; hei
                     ))}
                     {idx('ro') >= 0 && (
                         <>
-                            <rect x={X0} y={ly(idx('ro'), 1)} width={X1 - X0} height={ly(idx('ro'), cell.hold_ro_min / 100) - ly(idx('ro'), 1)} fill="rgba(155,132,232,.10)" />
+                            <rect x={X0} y={ly(idx('ro'), holdTop(cell) / 100)} width={X1 - X0} height={ly(idx('ro'), cell.hold_ro_min / 100) - ly(idx('ro'), holdTop(cell) / 100)} fill="rgba(155,132,232,.10)" />
                             <rect x={X0} y={ly(idx('ro'), moveRo / 100)} width={X1 - X0} height={ly(idx('ro'), 0) - ly(idx('ro'), moveRo / 100)} fill="rgba(10,155,219,.10)" />
-                            <path d={path(q => ly(idx('ro'), roAt(q, moveRo) / 100))} fill="none" stroke={C.s3} strokeWidth="1.5" />
+                            <path d={path(q => ly(idx('ro'), roAt(q, moveRo, cell) / 100))} fill="none" stroke={C.s3} strokeWidth="1.5" />
                         </>
                     )}
                     {idx('rpm') >= 0 && (
@@ -511,7 +550,7 @@ function Lanes({ ctx, lanes, height }: { ctx: Ctx; lanes: readonly LaneId[]; hei
                     <text x={X0 - 6} y={idx('ro') >= 0 ? ly(idx('ro'), cell.hold_ro_min / 100) + 4 : -10} fill={C.violet3} fontSize="9" fontFamily={MONO} textAnchor="end">{cell.hold_ro_min}</text>
                     <text x={X0 - 6} y={idx('ro') >= 0 ? ly(idx('ro'), moveRo / 100) + 4 : -10} fill={C.blue3} fontSize="9" fontFamily={MONO} textAnchor="end">{moveRo}</text>
                     <line x1={xs(ctx.t)} y1="30" x2={xs(ctx.t)} y2={height} stroke={C.ink} strokeWidth="1.5" />
-                    {idx('ro') >= 0 && <circle cx={xs(ctx.t)} cy={ly(idx('ro'), roAt(ctx.t, moveRo) / 100)} r="3.5" fill={C.ink} />}
+                    {idx('ro') >= 0 && <circle cx={xs(ctx.t)} cy={ly(idx('ro'), roAt(ctx.t, moveRo, cell) / 100)} r="3.5" fill={C.ink} />}
                     {idx('cam') >= 0 && <circle cx={xs(ctx.t)} cy={ly(idx('cam'), aF(ang.now))} r="3.5" fill={C.violet3} />}
                 </svg>
             )}
@@ -526,9 +565,12 @@ export function VanosFieldTestGraph({ tabs }: { tabs: VanosTabs }) {
     const tx = TEXT[useDialogLang()];
     const [ref, { w, h }] = useBoxSize<HTMLDivElement>();
     const est = tabs.sim?.estimate ?? null;
-    const cells = est?.test.cells ?? [];
+    // The cells the screen lists (the ones offered today), a dozen at most: a file with generated
+    // cells has too many to draw side by side.
+    const all = est?.test.cells ?? [];
+    const cells = tabs.listed.slice(0, 12).map(o => o.cell);
     if (!est || !cells.length) return <div ref={ref} className="h-full w-full" />;
-    const sel = cells[tabs.ftCell];
+    const sel = all[tabs.ftCell];
     const W = Math.floor(w) - 24, H = Math.max(140, Math.floor(h) - 120);
     const bands = cells.flatMap(c => c.steps.filter(s => s.role === 'test' && s.expected).map(s => ({ c, s })));
     const meas = tabs.compared.filter(x => x.meanPct !== null).map(x => x.meanPct!);
@@ -562,7 +604,7 @@ export function VanosFieldTestGraph({ tabs }: { tabs: VanosTabs }) {
                             <g key={i}>
                                 {tests.map((s, j) => {
                                     const x = x0 + j * (bw + 4), y = cy(s.expected!.max_pct), hh = cy(s.expected!.min_pct) - y;
-                                    const m = tabs.compared.find(q => q.rpm === c.rpm && q.cam === c.cam && q.angle_display === s.angle_display);
+                                    const m = tabs.compared.find(q => q.rpm === c.rpm && q.ro === c.ro && q.cam === c.cam && q.angle_display === s.angle_display);
                                     return (
                                         <g key={j}>
                                             <rect x={x} y={y} width={bw} height={hh} rx="2" fill={TEST_FILL[j % TEST_FILL.length]} stroke={c === sel ? C.ink : 'none'} strokeWidth={c === sel ? 1.5 : 0} />
@@ -572,7 +614,7 @@ export function VanosFieldTestGraph({ tabs }: { tabs: VanosTabs }) {
                                         </g>
                                     );
                                 })}
-                                <text x={L + slot * i + slot / 2} y={H - 6} fill={c === sel ? C.blue : C.s4} fontSize="11" fontFamily={MONO} textAnchor="middle">{rpmS(c.rpm)}</text>
+                                <text x={L + slot * i + slot / 2} y={H - 6} fill={c === sel ? C.blue : C.s4} fontSize="11" fontFamily={MONO} textAnchor="middle">{rpmS(c.rpm)}{slot > 70 ? ` · ${c.ro >= TEST_MATCH.fullLoadRo ? tx.full : `RO ${c.ro}`}` : ''}</text>
                             </g>
                         );
                     })}

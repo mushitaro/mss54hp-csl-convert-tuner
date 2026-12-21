@@ -41,8 +41,6 @@ const { SimCar } = await import('./vanos-sim/car.mjs');
 const { SimPage, sha } = await import('./vanos-sim/page.mjs');
 const { TRUTH, CELLS, MOVE_MAX_RO, buildEstimate, notebookEntry } = await import('./vanos-sim/fixture.mjs');
 const { driver, Voice } = await import('./vanos-sim/people.mjs');
-const { buildBaseline, tierRun } = await import('../src/lib/vanos/baseline.ts');
-const { todaysChecks } = await import('../src/lib/vanos/checks.ts');
 const { scoreSteps, BETWEEN_WORDS } = await import('../src/lib/vanos/score.ts');
 const { compareTest, planFor } = await import('../src/lib/vanos/estimateV2.ts');
 const { CHANGE_TABLES } = await import('../src/lib/vanos/change.ts');
@@ -50,9 +48,7 @@ const { readVanosMap, vanosMapTarget } = await import('../src/lib/vanos/vanosMap
 const { readRfGrid } = await import('../src/lib/vanos/change.ts');
 const { displayToDegKw } = await import('../src/lib/vanos/estimate.ts');
 const { TOOL_NAMES } = await import('../src/lib/bridge/tools.ts');
-const { APP_CONFIG } = await import('../src/config/constants.ts');
 
-const AXES = { rpm: APP_CONFIG.MSS54HP.AXIS_RPM, ro: APP_CONFIG.MSS54HP.AXIS_LOAD };
 const BASE = new Uint8Array(readFileSync(new URL('../public/mock/csl-0401-community-patch-v1.partial.bin', import.meta.url)));
 const reportPath = process.argv.includes('--report') ? process.argv[process.argv.indexOf('--report') + 1] : null;
 
@@ -91,6 +87,16 @@ async function idlePassed(page) {
     await clock.flush();
 }
 
+/** Step 0 in a world of its own: the usual road with cell A's point in it, recorded and read on the
+ *  screen. Without it the screen offers no plan. */
+async function usualDrive(w) {
+    w.page.startRecord(); await w.dr.park(3);
+    await w.dr.away(3100, 30, 3); await w.dr.hold(3100, 30, 3, 30);
+    await w.dr.ramp({ rpm: 900, ro: 2 }, 1, 4); await w.dr.park(3);
+    w.page.stopRecord();
+    await w.page.readBaseline();
+}
+
 const W = world();
 const { car, page, dr, voice } = W;
 await withEstimate(page);
@@ -103,6 +109,12 @@ check('0.3', '試験のセルが五つ並ぶ', page.tabs.sim?.estimate.test.cell
 check('0.4', 'AI の道具に、計画を構える・角度を選ぶ・書き込む道具が無い',
     !TOOL_NAMES.some(n => /vanos/.test(n) && /arm|write|flash|angle|plan/.test(n)) && TOOL_NAMES.filter(n => /vanos/.test(n)).length === 5,
     TOOL_NAMES.filter(n => /vanos/.test(n)).join(', '));
+
+const idOf = (o) => CELLS.find(x => x.rpm === o.cell.rpm && x.ro === o.cell.ro && x.cam === o.cell.cam)?.id;
+const whyNot = (o) => (o.today.offered ? '計画にできる' : `計画にできない（${o.today.why}${o.today.proposedGear ? `、${o.today.proposedGear} 速で通る提案` : ''}）`);
+check('0.5', 'いつもの道を走って記録する前は、どのセルも計画にできない（画面の PLAN は何も渡さない）',
+    page.tabs.order.length === 5 && page.tabs.order.every(o => !o.today.offered && o.today.why === 'noBaseline') && page.tabs.takePlan(0) === false && page.tabs.draft === null,
+    page.tabs.order.map(o => `${idOf(o)}：${whyNot(o)}`).join('、'));
 
 // ── 1  driving first ──────────────────────────────────────────────────────────────────────────────
 section('1 先に走ってもらう：記録、三つの数え方、今日できる確認');
@@ -123,21 +135,29 @@ await campaignDrive(1);
 await campaignDrive(2);
 check('1.1', '二つのランが保存された', page.runs.length === 2, page.runs.map(r => r.length).join(' + ') + ' サンプル');
 
-const inputs = await page.loadRuns();
-const tiered = inputs.map(r => ({ run: r.run, samples: tierRun(r.raw, r.usable, r.loadOf) }));
-const baseline = buildBaseline(tiered, AXES);
+// The screen (VanosBaseline): the runs counted, crossed with the simulation's cells, the list handed to the tabs.
+const { baseline, today: screenToday } = await page.readBaseline();
+const firstRun = page.runs[0];   // the usual road on the BASE table, for section 7
 check('1.2', '三つの数え方が入れ子（通った ≥ VE に使える ≥ モデルに使える）、セルごとに', baseline.cells.every(c => c.samples >= c.usable && c.usable >= c.model) && baseline.passed >= baseline.veUsable && baseline.veUsable >= baseline.model,
     `通った ${baseline.passed}、VE ${baseline.veUsable}、モデル ${baseline.model}`);
 const reasons = Object.entries(baseline.reasons).filter(([, n]) => n > 0).map(([r, n]) => `${r} ${n}`).join('、');
 check('1.3', 'モデルに使えない理由が、理由ごとに数えられる', reasons.length > 0, reasons);
-// The screen (VanosBaseline) reads the simulation as tabs.fill; what it lists:
-const screenToday = todaysChecks(page.tabs.fill, baseline, AXES);
 const cellName = (c) => `${c.rpm}/${c.ro}`;
 check('1.4', '画面：部分負荷の三つのセル（2,400/20、2,700/20、3,100/30）が「保持で確かめられる」', ['2400/20', '2700/20', '3100/30'].every(k => screenToday.possible.some(p => cellName(p.cell) === k && p.form === 'hold')),
     screenToday.possible.map(p => `${cellName(p.cell)} ${p.form}`).join('、'));
 const full = [...screenToday.possible, ...screenToday.notPossible].find(p => p.cell.ro >= 85);
 check('1.5', '画面：全負荷の 3,100 rpm は引っ張りで扱われる（できる、または速すぎて一つ上のギアの提案）', !!full && (full.form === 'pull' || full.reason === 'pullsTooFast' || screenToday.proposals.length > 0),
     full ? (full.form ? `${full.form}、${full.gear} 速 ${Math.round(full.rpmPerS)} rpm/s` : `${full.reason}`) : 'なし');
+{
+    const o = page.tabs.order;
+    const offered = o.filter(x => x.today.offered), not = o.filter(x => !x.today.offered);
+    const e = not.find(x => idOf(x) === 'E'), c = not.find(x => idOf(x) === 'C');
+    const n0 = page.tabs.draft;
+    check('1.5b', '計画にできるのは「今回できる検証」のセルだけ：走れた部分負荷の A・B・D。走っていない E（3,100 rpm・RO 45）と、全開の加速が速すぎた C は計画にできず、理由（C は通るギアの提案つき）が出て、PLAN は何も渡さない',
+        offered.map(idOf).sort().join('') === 'ABD' && offered.every(x => x.cell.ro < 85) && e?.today.why === 'notDriven' && c?.today.why === 'pullsTooFast' && c.today.proposedGear > 4
+        && page.tabs.takePlan(e.index) === false && page.tabs.takePlan(c.index) === false && page.tabs.draft === n0,
+        o.map(x => `${idOf(x)}：${whyNot(x)}`).join('、'));
+}
 // The assistant, asked by voice:
 const cov = await voice.call('tuner_vanos_coverage');
 check('1.6', 'AI（声）：「今日は何を確かめられる？」に、画面と同じ確認の一覧を返す', Array.isArray(cov.possible) && cov.possibleCount === screenToday.possible.length,
@@ -152,6 +172,7 @@ const cov2 = await voice.call('tuner_vanos_coverage');
 check('1.9', '「はい」のあと：ラン 2 が外れ、数え直される（ラン自体は残る）', ok1.changed === true && JSON.stringify(cov2.runsIn) === '[1]' && cov2.runsLeftOut?.[0]?.run === 2 && page.runs.length === 2,
     `数えるラン ${JSON.stringify(cov2.runsIn)}、外したラン ${JSON.stringify(cov2.runsLeftOut)}`);
 await voice.call('tuner_vanos_runs', { restore: 2, confirmed: true });
+await page.readBaseline();
 const cov3 = await voice.call('tuner_vanos_coverage');
 check('1.10', '戻すと、外す前と同じ数に戻る', cov3.summary === cov.summary, cov3.summary);
 
@@ -317,32 +338,39 @@ const ran = {};
 // The screen keeps every step's result across plans; what one cell added is the tail it grew by.
 const beforeCells = page.cam.stepResults().length;
 const added = async (run) => { const n = page.cam.stepResults().length; const r = await run(); r.results = page.cam.stepResults().slice(n); return r; };
-// A full-load cell before anything was compared at part load: the screen hands over the same angles
-// as part-load steps first, and the full-load steps themselves are refused (design §3.5). This is the
-// first real simulation file's case: its test cells are full-load cells only.
+// A plan is made from today's list. Cell E (not driven) and cell C (full load, crossed too fast) are
+// not in it yet. The driver adds to the usual road what the screen proposed — the same band at full
+// load in the gear it named, and a stay at 3,100 rpm · RO 45 — and the list is made anew (design
+// §3.4: the list is rebuilt each time the record grows).
 const cellC = CELLS.find(x => x.id === 'C');
 {
+    const pr = page.tabs.order.find(o => idOf(o) === 'C').today;
+    const rate = Math.min(200, Math.round(screenToday.proposals.find(p => p.cell.ro >= 85)?.expectedRpmPerS ?? 180));
+    page.stopRecord();
+    page.startRecord();
+    await dr.park(3);
+    await dr.away(3100, 45, 3); await dr.hold(3100, 45, 3, 30);
+    await dr.ramp({ rpm: 2200, ro: 8 }, pr.proposedGear, 4);
+    await dr.pull(pr.proposedGear, 2200, 3500, rate, 92);
+    await dr.ramp({ rpm: 900, ro: 2 }, 1, 4); await dr.park(3);
+    page.stopRecord();
+    await page.readBaseline();
+    const o = page.tabs.order;
+    check('3.0a', '提案どおりに走り足して記録すると（3,100 rpm・RO 45 を保つ、提案のギアで全開の幅を通る）、一覧が作り直され、E と C も計画にできるようになる。並びは部分負荷が先、全開の C が最後',
+        o.every(x => x.today.offered) && idOf(o.at(-1)) === 'C' && o.slice(0, -1).every(x => x.cell.ro < 85) && o.at(-1).today.form === 'pull',
+        o.map(x => `${idOf(x)}（RO ${x.cell.ro}）：${whyNot(x)}`).join(' → ') + `。走り足した全開：${pr.proposedGear} 速、約 ${rate} rpm/秒`);
+    page.startRecord();
+    await dr.park(3);
     page.tabs.takePlan(camWin(cellC)); await page.rerender();
-    const first = { ...page.tabs.draft };
-    const fullPlan = page.tabs.sim.estimate.test.cells[camWin(cellC)];
-    const direct = page.cam.controller.arm(planFor(page.tabs.sim.estimate, fullPlan));
-    check('3.0a', '全開のセル C を、部分負荷で比べる前に構えようとすると、アプリは断る', direct.ok === false && direct.refusal === 'partLoadFirst', direct.message);
-    check('3.0b', 'そのとき画面の PLAN は、同じ角度を部分負荷で比べる段を先に渡す（どの段も全開より低い RO、車のマップの角度から始まって戻る）',
-        first.partLoadRo !== null && first.partLoadRo < 85 && first.plan.steps.every(st => st.at.ro === first.partLoadRo && st.expectedPct === null)
-        && first.plan.steps[0].intake === first.plan.steps.at(-1).intake,
-        `RO ${first.partLoadRo}、吸気 ${first.plan.steps.map(st => st.intake).join('→')} °KW`);
-    ran.CP = await added(() => runCell(cellC));
-    const r = ran.CP;
-    check('3.0c', 'その部分負荷の段を、構えて、声の「次へ」で全段を進み、「止めて」でマップへ戻る', r.draft.partLoadRo !== null && r.armed.ok && r.said.every(x => x.out.sent === true) && backConfirmed(r),
-        `段 ${r.said.map(x => x.step).join('→')}、${howStopped(r)}${r.armed.ok ? '' : `、構え：${r.armed.message ?? ''}`}`);
-    if (r.after?.stopReason && r.after.stopReason !== 'operator') note('3.0c', `安全の止めが働いた：${r.after.message}`);
-    const moved = [...new Set(planFor(page.tabs.sim.estimate, fullPlan).steps.map(st => st.intake))].filter(a => Math.abs(a - displayToDegKw('intake', fullPlan.car_angles.intake)) > 0.75);
-    page.tabs.takePlan(camWin(cellC)); await page.rerender();
-    check('3.0d', '比べ終えたあと、もう一度 PLAN を押すと、全開の段が渡る（全開で動かす角度は、どれも部分負荷の結果がある）',
-        page.tabs.draft.partLoadRo === null && page.tabs.draft.plan.steps.every(st => st.at.ro >= 85) && moved.length > 0 && moved.every(a => page.cam.partLoadCompared('intake', a, cellC.rpm)),
-        `全開で動かす角度 ${moved.join('、')} °KW。部分負荷の結果：${r.results.map(x => `${x.intake}° ${x.ratio === null ? `なし（${x.missing ?? ''}）` : `${((x.ratio - 1) * 100).toFixed(1)} %`}`).join('、')}`);
+    const early = await armOnScreen(page, page.tabs.draft.plan);
+    check('3.0b', '順番は部分負荷が先：全開のセル C を、同じ回転数の幅の部分負荷で吸気を比べる前に構えようとすると、アプリは断る', early.ok === false && early.refusal === 'partLoadFirst', early.message);
+    check('3.0c', '計画の段は、どれもファイルの段そのまま（試す所はセルの rpm と RO、シミュレーションの値は PC が計算したその段の値。アプリが作った段や値は無い）',
+        o.every(x => { const plan = planFor(page.tabs.sim.estimate, x.cell); return !plan.leftOut && plan.steps.length === x.cell.steps.length && plan.steps.every((st, i) => st.at.rpm === x.cell.rpm && st.at.ro === x.cell.ro && st[x.cell.cam] === displayToDegKw(x.cell.cam, x.cell.steps[i].angle_display) && (x.cell.steps[i].role === 'reference' || (st.expectedPct.min === x.cell.steps[i].expected.min_pct && st.expectedPct.max === x.cell.steps[i].expected.max_pct))); }),
+        o.map(x => `${idOf(x)}：${planFor(page.tabs.sim.estimate, x.cell).steps.map(st => `${st[x.cell.cam]}°${st.expectedPct && st.expectedPct.max !== 0 ? `（${st.expectedPct.min}〜${st.expectedPct.max} %）` : ''}`).join('→')}`).join('、'));
 }
-for (const c of CELLS.filter(x => x.ro < 85)) {
+// Part load, in the order the screen lists them.
+for (const o of page.tabs.order.filter(x => x.cell.ro < 85)) {
+    const c = CELLS.find(x => x.id === idOf(o));
     ran[c.id] = await added(() => runCell(c));
     const r = ran[c.id];
     check(`3.${c.id}`, `セル ${c.id}（${c.rpm} rpm、RO ${c.ro}、${c.cam === 'intake' ? '吸気' : '排気'}）：構えて、声の「次へ」で全段を進み、「止めて」でマップへ戻る`,
@@ -350,6 +378,8 @@ for (const c of CELLS.filter(x => x.ro < 85)) {
         `段 ${r.said.map(s => s.step).join('→')}、${howStopped(r)}`);
     if (r.after?.stopReason && r.after.stopReason !== 'operator') note(`3.${c.id}`, `安全の止めが働いた：${r.after.message}`);
 }
+check('3.0d', '部分負荷を比べ終えると、同じ回転数の幅の全開（セル C の吸気）を構えられるようになる。排気は 3,100 rpm の近くで比べていないので、まだ', page.cam.partLoadCompared('intake', cellC.rpm) === true && page.cam.partLoadCompared('exhaust', cellC.rpm) === false,
+    `吸気 ${page.cam.partLoadCompared('intake', cellC.rpm)}、排気 ${page.cam.partLoadCompared('exhaust', cellC.rpm)}`);
 ran.A2 = await added(() => runCell(CELLS[0]));
 check('3.A2', 'セル A をもう一度（採点にはランが二つ要る）', ran.A2.said.every(s => s.out.sent === true) && backConfirmed(ran.A2), `段 ${ran.A2.said.map(s => s.step).join('→')}、${howStopped(ran.A2)}`);
 if (ran.A2.after?.stopReason && ran.A2.after.stopReason !== 'operator') note('3.A2', `安全の止めが働いた：${ran.A2.after.message}`);
@@ -390,6 +420,7 @@ async function heldWorld(opts = {}, { toStep = 2 } = {}) {
     const w = world({ ...opts, sessionId: `sim-fail-${++failWorlds}` });   // each its own car: nothing kept about one reaches the next
     await withEstimate(w.page);
     await idlePassed(w.page);
+    await usualDrive(w);
     w.page.startRecord();
     await w.dr.park(3);
     w.page.tabs.takePlan(camWin(CELLS[0])); await w.page.rerender();
@@ -551,6 +582,7 @@ const stopOff = (w) => { for (const h of w.page.loops) clearInterval(h); w.car.p
     // car first drives the point free; the angles come once in eight samples.
     const w = world({ sessionId: `sim-fail-${++failWorlds}` });
     await withEstimate(w.page); await idlePassed(w.page);
+    await usualDrive(w);
     w.page.startRecord(); await w.dr.park(3);
     w.page.tabs.takePlan(camWin(CELLS[0])); await w.page.rerender();
     await armOnScreen(w.page, w.page.tabs.draft.plan);
@@ -593,7 +625,7 @@ const stopOff = (w) => { for (const h of w.page.loops) clearInterval(h); w.car.p
 section('5 段の比、シミュレーションとの比べ、採点（画面と声）');
 // What the screen holds now, at the end of the campaign, and what it held after each cell.
 const held = page.cam.stepResults();
-const runs = [ran.CP, ran.A, ran.B, ran.D, ran.E, ran.A2, ran.C, ran.C5, ...(ran.C5b ? [ran.C5b] : []), ran.C7];
+const runs = [ran.A, ran.B, ran.D, ran.E, ran.A2, ran.C, ran.C5, ...(ran.C5b ? [ran.C5b] : []), ran.C7];
 const arrived = runs.reduce((n, r) => n + r.plan.steps.length, 0);
 check('5.0', '試験の結果が、次のセルの計画を構えても消えずに残る（画面の結果と比べは全部のセルを見る）', held.length - beforeCells === arrived,
     `${runs.length} の計画の段 ${arrived}、画面が最後に持っている段 ${held.length}（そのうち空ぶかしの試験の段 ${beforeCells}）`);
@@ -608,7 +640,7 @@ const rows = all.map(h => {
     const c = CELLS.find(x => h.rpm !== null && Math.abs(x.rpm - h.rpm) < 150 && (x.ro >= 85 ? h.ro >= 85 : Math.abs(x.ro - h.ro) < 3));
     return { h, c, truth: c && h[c.cam] !== null ? truthPct(c, h[c.cam], h.rpm, h.ro) : null };
 });
-const partRuns = [['C の前の部分負荷', ran.CP], ['A', ran.A], ['B', ran.B], ['D', ran.D], ['E', ran.E], ['A（二回目）', ran.A2]];
+const partRuns = [['A', ran.A], ['B', ran.B], ['D', ran.D], ['E', ran.E], ['A（二回目）', ran.A2]];
 const partSteps = partRuns.reduce((n, [, r]) => n + r.plan.steps.length, 0);
 const measured = rows.filter(r => r.h.ratio !== null && r.c && r.c.ro < 85);
 // A run the cam test ended on its own (a safety stop) may leave its last step without a ratio: the
@@ -621,7 +653,7 @@ const noRatio = partRuns.flatMap(([id, r]) => {
     return (r.results ?? []).filter((x, i, a) => x.ratio === null && !(cut && i === a.length - 1)).map(x => `${id} 段 ${x.n}：${x.missing}`)
         .concat((r.results ?? []).length === r.plan.steps.length || cut ? [] : [`${id}：段 ${r.plan.steps.length} のうち結果 ${(r.results ?? []).length}`]);
 });
-check('5.1', '部分負荷の全段で比が出る（全開のセル C の前の部分負荷、A を二回、B、D、E）。安全の止めで途中で終わったランの最後の段だけは、比が出なくてよい',
+check('5.1', '部分負荷の全段で比が出る（A を二回、B、D、E）。安全の止めで途中で終わったランの最後の段だけは、比が出なくてよい',
     noRatio.length === 0 && measured.length >= partSteps - cutShort.length,
     `${noRatio.length ? `比が出なかった段：${noRatio.join('、')}。` : ''}比が出た段 ${measured.length} / ${partSteps}${cutShort.length ? `。安全の止めで終わったラン：${cutShort.map(([id, r]) => `${id}（${r.after.message}）`).join('、')}` : ''}`);
 const errs = measured.map(r => (r.h.ratio - 1) * 100 - r.truth);
@@ -826,7 +858,7 @@ await dr.away(3100, 30, 3);
 await dr.hold(3100, 30, 3, 25);
 const stftAfter = mean(page.recording.slice(-60).map(s => (s.stft1 + s.stft2) / 2));
 // what the same point read in section 1 (map angles, BASE table)
-const run1 = page.sessions[0] && inputs[0].raw.filter(p => Math.abs(p.rpm - 3100) < 100 && Math.abs(p.rawLoad - 30) < 1.5);
+const run1 = firstRun.filter(p => Math.abs(p.rpm - 3100) < 100 && Math.abs(p.rawLoad - 30) < 1.5);
 const stftBefore = mean(run1.map(p => (p.stft1 + p.stft2) / 2));
 check('7.3', 'セル A に新しい角度で行くと、λ 積分器は書く前と同じところに落ち着く（新しい表が空気を知っている）', Math.abs(stftAfter - stftBefore) < 0.01,
     `書く前 ${stftBefore.toFixed(3)}、書いたあと ${stftAfter.toFixed(3)}（カム ${r1(car.cam.intake)}°）`);
@@ -873,7 +905,12 @@ ran.A3 = await added(() => runCell(CELLS[0]));
 await page.rerender();
 const afterWrite = page.tabs.compared.filter(c => c.rpm === CELLS[0].rpm && c.ro === CELLS[0].ro && c.cam === CELLS[0].cam);
 const aRows = afterWrite.map(c => ({ c, t: truthPct(CELLS[0], displayToDegKw(c.cam, c.angle_display), c.rpm, c.ro), was: aBefore.find(b => b.angle_display === c.angle_display) }));
-check('7.5', '補正した表でセル A をもう一度試す：実証テストは書く前の表と比べ、車の本当の値に合う（±1.5 ポイント）', aRows.length > 0 && aRows.every(r => r.c.meanPct !== null && Math.abs(r.c.meanPct - r.t) <= 1.5),
+// As in 5.1: a run the lean stop ended leaves its last step without a ratio (the stop came before the
+// integrator settled). The broad car's +12° does that on the new table as it did on the old one.
+const cut7 = !!ran.A3.after?.stopReason && ran.A3.after.stopReason !== 'operator';
+if (cut7) note('7.5', `安全の止めが働いた：${ran.A3.after.message}`);
+check('7.5', '補正した表でセル A をもう一度試す：実証テストは書く前の表と比べ、車の本当の値に合う（±1.5 ポイント）。安全の止めで終わったランの最後の段だけは、比が出なくてよい',
+    aRows.some(r => r.c.meanPct !== null) && aRows.every((r, i) => (r.c.meanPct !== null ? Math.abs(r.c.meanPct - r.t) <= 1.5 : cut7 && i === aRows.length - 1)),
     aRows.map(r => `${r.c.angle_display}：${r.c.meanPct === null ? '比なし' : r1(r.c.meanPct)} %（本当 ${r1(r.t)}、書く前 ${r.was?.meanPct === null || !r.was ? '—' : r1(r.was.meanPct)}）${r.c.verdict}`).join('／'));
 check('7.6', '…判定も書く前と同じ（書く前は安全の止めで測れなかった段は、今回の判定が車の本当の値から言える判定と同じ）',
     aRows.every(r => r.was && (r.was.verdict === r.c.verdict || (r.was.verdict === 'noMeasurement' && [-0.5, 0, 0.5].some(d => verdictOf(r.t + d, r.c.expected.min_pct, r.c.expected.max_pct) === r.c.verdict)))),

@@ -7,8 +7,8 @@
  *   A  intake,  3,100 rpm, RO 30 — the simulation is right (inside its range)
  *   B  exhaust, 2,400 rpm, RO 20 — the simulation has the direction wrong (reversed)
  *   D  intake,  2,700 rpm, RO 20 — the simulation is too small (above its range)
- *   E  intake,  3,100 rpm, RO 45 — part load, at the very angles cell C tests at full load (the
- *      cam controller arms a full-load step only where the same angle was compared at part load)
+ *   E  intake,  3,100 rpm, RO 45 — part load the usual road does not reach at first: not in today's
+ *      checks until the driver adds a stay there
  *   C  intake,  3,100 rpm, RO 85 — full load, driven as full-throttle accelerations
  *
  * Every test angle is within 15 degrees of the car's own map at its point (the cam controller
