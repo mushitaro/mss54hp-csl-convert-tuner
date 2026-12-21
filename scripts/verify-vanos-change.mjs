@@ -337,18 +337,18 @@ console.log('\n[step 1 result: the λ integrator ratio at a held step]');
     const ramping = R.filter(x => x.free || x.atMs < 6000);
     const [rn] = stepRatios(ramping, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 6000 }], 6000);
     check('...still ramping when the step ends: no ratio', rn.ratio === null, rn.missing);
-    // Full load (D13): the same integrator, held at 3,100 rpm on a dyno, gives the ratio; on a pull
+    // Full load (D13): the same integrator, held at 3,100 rpm, gives the ratio; on a pull
     // (the rpm sweeping through 3,100) it gives the direction only.
     const full = (sweep) => R.map(x => ({ ...x, ro: 95, rpm: sweep ? 2600 + ((x.atMs % 4250) / 4250) * 1000 : 3100 }));
-    const [dyno] = stepRatios(full(false), [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 16000, at: { rpm: 3100, ro: 95 } }], 16000);
-    check('full load held on a dyno: a ratio, as at part load', dyno.ratio !== null && Math.abs(dyno.ratio - 1.05) < 0.006 && !dyno.pull, String(dyno.ratio));
+    const [held] = stepRatios(full(false), [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 16000, at: { rpm: 3100, ro: 95 } }], 16000);
+    check('full load held at one rpm: a ratio, as at part load', held.ratio !== null && Math.abs(held.ratio - 1.05) < 0.006 && !held.pull, String(held.ratio));
     const P = [];
     for (let k = 0; k < 8; k++) for (let i = 0; i < 12; i++) {
         const t = k * 6000 + i * 425;
         P.push({ atMs: t, rpm: 2700 + i * 70, ro: 95, stft: k < 4 ? 1.0 : 1.08, free: k < 4 });
     }
     const [pull] = stepRatios(P, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } }], 48000);
-    check('full load on a pull: no ratio, the direction and why', pull.ratio === null && pull.pull?.direction === 'more' && /向きだけ/.test(pull.missing) && /台上/.test(pull.missing), pull.missing);
+    check('full load on a pull: no ratio, the direction and why', pull.ratio === null && pull.pull?.direction === 'more' && /向きだけ/.test(pull.missing) && /道の引っ張りでは測らない/.test(pull.missing), pull.missing);
     const small = P.map(x => (x.free ? x : { ...x, stft: 1.02 }));
     const [tiny] = stepRatios(small, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } }], 48000);
     check('...a change under 3 % on a pull is not called a direction', tiny.ratio === null && tiny.pull?.direction === null, tiny.missing);

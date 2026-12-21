@@ -25,9 +25,10 @@
  *
  * Full load on the road is a pull, and the rpm runs ahead of the integrator: even in 5th from 2,200
  * rpm the ratio came out 1–3 points low (verify:vanos-workflow 5.3b). So a pull gives the direction
- * only — more air, less, or too small to tell — and no ratio; the size at full load is measured on a
- * dyno that holds the rpm, where the step is held like a part-load one (owner's decision D13,
- * 2026-12-21, after `rf` turned out to be the table's own figure, not a measurement).
+ * only — more air, less, or too small to tell — and no ratio (owner, 2026-12-21, after `rf` turned
+ * out to be the table's own figure, not a measurement). The owner does not use a chassis
+ * dynamometer, so how to measure the size on the road is being worked out (D13, reopened
+ * 2026-12-21); a full-load step held at one rpm still gives a ratio like a part-load one.
  */
 
 export interface StepSample {
@@ -167,7 +168,7 @@ function atPoint(list: StepSample[], point: Point, from: number, o: Opts, stretc
     return out;
 }
 
-/** The step's full-load samples swept the rpm (a pull on the road), rather than holding it (a dyno). */
+/** The step's full-load samples swept the rpm (a pull on the road), rather than holding it. */
 function isPull(inWindow: StepSample[], o: Opts): boolean {
     const rpms = inWindow.filter(x => x.ro >= o.fullLoadRo).map(x => x.rpm);
     return rpms.length > 0 && Math.max(...rpms) - Math.min(...rpms) > o.maxRpmSpread;
@@ -199,8 +200,8 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
                 const leadText = lead.length ? `全開から ${rpm} rpm まで ${median(lead).toFixed(1)} 秒` : `${rpm} rpm ±${o.rpmBand} に届いた引っ張りが無い`;
                 out.missing = isPull(inWindow, o)
                     ? `引っ張り ${stretches.length} 回で、λ 積分器が向きを変えてから ${rpm} rpm ±${o.rpmBand} にいたサンプルが ${held.length} 個（${o.minSamples} 個要る）。`
-                        + `${leadText}。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、向きを見るなら、もっと遅く上がるギアで、もっと低い回転数から全開にする。大きさは台上で回転を保って測る`
-                    : `全開で ${rpm} rpm に、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。台上で回転をもっと長く保つ`;
+                        + `${leadText}。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、向きを見るなら、もっと遅く上がるギアで、もっと低い回転数から全開にする。大きさは道の引っ張りでは測らない`
+                    : `全開で ${rpm} rpm に、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。回転をもっと長く保つ`;
             } else {
                 // One unbroken stretch at the point long enough for a turn means the hold was too
                 // short for the integrator; none means the engine did not stay at the point.
@@ -226,7 +227,7 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
             const direction: PullDirection = pct >= o.pullTellPct ? 'more' : pct <= -o.pullTellPct ? 'less' : null;
             out.pull = { pct, direction };
             out.missing = `道の引っ張りでは向きだけ：${PULL_WORDS[direction ?? 'unknown'].ja}（λ 積分器で ${pct > 0 ? '+' : ''}${pct.toFixed(1)} %。`
-                + `引っ張りでは積分器が追いつかず 1〜3 ポイント低く出るので、大きさには使わない）。大きさは台上で ${Math.round(point!.rpm).toLocaleString('en-US')} rpm を保って測る`;
+                + `引っ張りでは積分器が追いつかず 1〜3 ポイント低く出るので、大きさには使わない）。大きさは道の引っ張りでは測らない`;
             return out;
         }
         out.ratio = ratio;

@@ -175,7 +175,7 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
             })),
         })),
         ...(unmeasured.length ? { stepsWithoutRatio: unmeasured.map(s => ({ step: s.n, why: s.missing, ...(s.pull ? { pullDirectionOnly: { pct: s.pull.pct, words: PULL_WORDS[s.pull.direction ?? 'unknown'] } } : {}) })) } : {}),
-        fullLoad: 'On the road a full-load pull gives the direction only (the integrator lags the rpm and reads 1-3 points low); the size is measured on a dyno holding the rpm, and only that writes a full-load cell (owner, 2026-12-21).',
+        fullLoad: 'On the road a full-load pull gives the direction only (the integrator lags the rpm and reads 1-3 points low); a pull gives no size, so it cannot write a full-load cell (owner, 2026-12-21). The owner does not use a chassis dynamometer; do not suggest one.',
     };
 }
 
