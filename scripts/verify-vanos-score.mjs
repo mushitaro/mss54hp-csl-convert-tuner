@@ -40,7 +40,8 @@ check('a car that went the other way against a small estimate is reversed, not p
     grade(0.5, [-3, -3.05, -2.95]).verdict === 'reversed');
 check('...but with a spread larger than half the effect it cannot tell', grade(0.5, [-3, -2, -4]).verdict === 'undeterminable');
 check('|e| exactly T is matched (≤), just past it is not', grade(6, runs(4, 1)).verdict === 'matched' && grade(6, runs(3.9, 1)).verdict === 'magnitude');
-check('runs that agree perfectly: T = 0, so any difference is "size differs"', grade(6, [5, 5, 5]).verdict === 'magnitude' && grade(6, [6, 6]).verdict === 'matched');
+check('runs that agree perfectly: T is the 1-point floor, not 0 (D10, 2026-12-21)', grade(6, [5, 5, 5]).verdict === 'matched' && grade(6, [5, 5, 5]).t === 1 && grade(6, [4.9, 4.9]).verdict === 'magnitude' && grade(6, [6, 6]).verdict === 'matched');
+check('...the floor does not make a small effect "cannot tell" (that is the runs\' own spread)', grade(0.5, [-3, -3.05, -2.95]).verdict === 'reversed');
 
 console.log('\n[may it be written]');
 check('matched and banks agree: yes', mayWrite(grade(6, runs(5.5, 0.5)), 6, true));

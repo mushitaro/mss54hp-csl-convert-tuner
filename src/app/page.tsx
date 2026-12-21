@@ -35,7 +35,6 @@ import { idleReachIfLlsTakes } from '@/lib/lls/composeLlsTv';
 import { summariseSession, type LlsSample } from '@/lib/lls/fromLog';
 import LlsPanel from '@/components/LlsPanel';
 import ObservePanel from '@/components/ObservePanel';
-import { loadedV1 } from '@/components/vanos/shared';
 import VanosSimMap, { VanosSimMapGraph } from '@/components/vanos/VanosSimMap';
 import VanosFieldTest, { VanosFieldTestGraph } from '@/components/vanos/VanosFieldTest';
 import VanosDifference, { VanosDifferenceGraph } from '@/components/vanos/VanosDifference';
@@ -45,6 +44,8 @@ import { proposalAxes } from '@/lib/vanos/estimateV2';
 import { useCamTest } from '@/hooks/useCamTest';
 import { useVanosChange } from '@/hooks/useVanosChange';
 import { CHANGE_TABLES, VANOS_PARAM_IDS, checkBuild, type CheckResult } from '@/lib/vanos/change';
+import { checkSamples, withBefore } from '@/lib/vanos/checkAt';
+import { readExcluded } from '@/lib/vanos/excluded';
 import type { VanosRunInput } from '@/components/VanosBaseline';
 import { EMPTY_PLAN, activeSteps, marksOf, planMark, planProblems, stepMark, summariseWatch, watchExchanges, watchKey, windowOf, type ObservePlan } from '@/lib/log-engine/observe';
 import { WriteManifest, ManifestCorner, type ManifestGroup } from '@/components/WriteManifest';
@@ -378,12 +379,38 @@ export default function Home() {
    * Step 2 of the VANOS work (Motion M6): the plan the VANOS manifest row carries. Planned against
    * the image the next write starts from — the car image, or the BASE in a session never written.
    */
-  const vanosChange = useVanosChange(binaryFileState.carImage ?? binaryFileState.binaryBuffer);
+  // Which car the open session is of: the first session of its chain (a READ, or an uploaded BIN).
+  // What the VANOS work keeps about a CAR is kept under it: the tables to go back to, and the idle
+  // check of the cam command. Another chain is another car until it is shown otherwise.
+  const vanosCarKey = useMemo(() => {
+    let node = activeSessionId ? sessionDb.sessions.find(x => x.id === activeSessionId) : undefined;
+    for (let hops = 0; node?.parentSessionId && hops < 500; hops++) {
+      const parent = sessionDb.sessions.find(x => x.id === node!.parentSessionId);
+      if (!parent) break;
+      node = parent;
+    }
+    return node?.id ?? null;
+  }, [activeSessionId, sessionDb.sessions]);
+  const vanosChange = useVanosChange(binaryFileState.carImage ?? binaryFileState.binaryBuffer, vanosCarKey);
+  // The cam test reads the maps the CAR holds (the car image), like the plan above: after a write
+  // the session's BASE is still the image from before it.
   const camTest = useCamTest(
     dmeLink.camLink,
-    binaryFileState.binaryBuffer,
+    binaryFileState.carImage ?? binaryFileState.binaryBuffer,
     useCallback((text: string) => { pendingMarksRef.current.push(text); }, []),
+    vanosCarKey,
   );
+  // The cam test by ear (lib/linkCues.ts): a step arrived, and the hold ended. The driver is not
+  // looking at the screen, and a stop the app makes by itself has to be heard without an assistant.
+  const camPhaseRef = useRef(camTest.state.phase);
+  useEffect(() => {
+    const prev = camPhaseRef.current;
+    const next = camTest.state.phase;
+    camPhaseRef.current = next;
+    if (next === prev) return;
+    if (next === 'holding') playLinkCue('camArrived');
+    else if ((next === 'stopped' || next === 'mapFollow') && (prev === 'stopping' || prev === 'holding' || prev === 'moving')) playLinkCue('camStopped');
+  }, [camTest.state.phase]);
   /**
    * Which run the workspace log is (`SessionLogRecord.runId`): a fresh id when a recording starts or
    * a CSV is read, the stored id when a session is opened, none when there is no log.
@@ -1466,7 +1493,11 @@ export default function Home() {
   // held here so the grid in MAP and the surface in GRAPH never disagree about what is chosen. BASE is
   // the car image — the bytes the simulation was computed on and CHANGE writes over.
   const vanosTabOn = activeTab === 'vanosmap' || activeTab === 'vanostest' || activeTab === 'vanosdiff';
-  const vanosTabs = useVanosTabs({ binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn });
+  const vanosEarlierTables = useMemo(
+    () => [...(vanosChange.beforeTest ? [vanosChange.beforeTest] : []), ...vanosChange.history],
+    [vanosChange.beforeTest, vanosChange.history],
+  );
+  const vanosTabs = useVanosTabs({ binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn, earlierTables: vanosEarlierTables });
   const coworkSteps = coworkPlan?.body.kind === 'plan' ? coworkPlan.body.steps : null;
   const coworkCounts = useMemo(() => stepCounts(notebook.entries, workspaceRun), [notebook.entries, workspaceRun]);
   const dialogLang = useDialogLang();
@@ -3072,9 +3103,11 @@ export default function Home() {
    * as the child's own entries pointing back. An estimate the desk sent to a FINISHED session asks
    * for exactly this (`attach: 'next'`): it is for the next session on those bytes.
    */
-  const carryNotebookEstimates = async (parentId: string, childId: string, childBase: ArrayBuffer) => {
+  const carryNotebookEstimates = async (parentId: string, childId: string, childBase: ArrayBuffer, parentBaseSha256?: string | null) => {
     try {
-      const carried = carriedEstimates(await sessionEntries(parentId), childId, await sha256Of(childBase), Date.now());
+      // And the parent's BASE: after a VANOS write, the simulation of the table before it (D11,
+      // lib/vanos/earlier.ts), which the child compares against.
+      const carried = carriedEstimates(await sessionEntries(parentId), childId, await sha256Of(childBase), Date.now(), parentBaseSha256);
       if (carried.length) await sessionDb.writeNotebook(childId, carried);
     } catch { /* best effort, like the plan */ }
   };
@@ -3130,7 +3163,7 @@ export default function Home() {
     // The plan the parent was working to goes with it: the next drive is usually this child, and a
     // plan the desk wrote into the parent between drives is meant for it.
     void carryNotebookPlan(parent.id, created.id);
-    void carryNotebookEstimates(parent.id, created.id, start.base);
+    void carryNotebookEstimates(parent.id, created.id, start.base, parent.baseSha256?.toLowerCase() ?? null);
     // The same landing CONTINUE makes, and for the same reason: a new session is the start of a
     // job, and the first thing it needs is the hub — connect, write the patch, start a run. The map
     // is one tap away and is where you go once there is something to look at.
@@ -3803,7 +3836,10 @@ export default function Home() {
       // By ear, because the driver is driving. The notice line says the same in words; the hub does
       // not change while the run reconnects — it is still a run, and STOP is still what it offers.
       (event) => {
-        if (event.kind === 'lost') playLinkCue('lost');
+        // A link lost in the middle of a record lets go of a held cam (the DME drops the override
+        // when the keep-alive stops arriving). The controller is told at once, so it does not go on
+        // counting samples as "held" after the link comes back (independent review, 2026-12-21).
+        if (event.kind === 'lost') { camTest.onLinkLost(); playLinkCue('lost'); }
         else if (event.kind === 'resumed') playLinkCue('back');
         else if (event.kind === 'gaveUp') playLinkCue('gaveUp');
       },
@@ -4129,7 +4165,15 @@ export default function Home() {
       binaryFileState.setCarImage(patchedBuffer);
       // The three tables as the car held them before this write: "one before", and "before the
       // test" the first time. Only when the write carried the VANOS row.
-      if (vanosPlan && carBefore) vanosChange.recordWrite(carBefore);
+      // With them, the points the plan asked to drive to after the write and what λ read there in
+      // this session (D12), so the next session can say before → after.
+      // Not in PRACTICE: nothing reached a car, so there is nothing to go back to.
+      if (vanosPlan && carBefore && !practice) {
+        const before = vanosPlan.checkAt.length && vanosLoadRuns
+          ? withBefore(vanosPlan.checkAt, checkSamples(await vanosLoadRuns(), readExcluded(activeSessionId)))
+          : undefined;
+        vanosChange.recordWrite(carBefore, patchedBuffer, before);
+      }
 
       // Post-write instruction: the DME must be power-cycled to reinitialize with the new data.
       alert(claimsTune ? dialogText().writeDone(verification) : dialogText().patchWriteDone(verification));
@@ -4868,12 +4912,22 @@ export default function Home() {
     // open session is in the VANOS mode of a build that has it. The same estimate, runs and cam
     // controller the VANOS tab shows; arming a plan and writing stay on the screen.
     vanos: () => (featureEnabled('vanos', featurePreview) && logProcess === 'VANOS' ? {
-      estimate: () => loadedV1(vanosEstimates, vanosCarSha)?.estimate ?? null,
+      // The simulation as the VANOS tabs read it — version 1's cells, else version 2's — so the
+      // assistant and the screen list the same checks and the same grades (verify:vanos-workflow).
+      simulation: () => {
+        const id = vanosTabs.v1?.estimate.identity ?? vanosTabs.sim?.estimate.identity;
+        return id ? { version: id.version, made: id.made } : null;
+      },
+      checkCells: () => vanosTabs.fill,
+      gradeCells: () => vanosTabs.testFill,
       sessionId: () => activeSessionId,
       loadRuns: vanosLoadRuns,
+      checkAfterWrite: () => vanosChange.checkAfterWrite,
       cam: () => ({
         state: () => camTest.controller.state,
-        stepResults: () => camTest.stepResults(),
+        // As the simulation is compared with them: against the table before a write when the
+        // simulation was computed on it (D11), so RESULT and the assistant grade the same numbers.
+        stepResults: () => vanosTabs.stepsVsSim(),
         next: (n: number) => camTest.controller.next(n),
         stop: () => camTest.controller.stop('operator'),
       }),
@@ -7342,6 +7396,7 @@ export default function Home() {
                   sessionId={activeSessionId}
                   loadRuns={vanosLoadRuns}
                   practice={dmeLink.mockMode}
+                  onClearVanos={dmeLink.state === 'connected' ? dmeLink.resetVanosAdaptations : null}
                 />
               )}
 
@@ -7356,6 +7411,8 @@ export default function Home() {
                   vanosChange={vanosChange}
                   vanosDryCheck={vanosDryCheck}
                   vanosLock={vanosLock}
+                  sessionId={activeSessionId}
+                  loadRuns={vanosLoadRuns}
                 />
               )}
 

@@ -24,7 +24,7 @@ import {
     parseEstimate, checkBase, baseMatches, displayToDegKw, degKwToDisplay, anglesAgree, BASE_TABLES,
 } from '../src/lib/vanos/estimate.ts';
 import { validate } from '../src/lib/vanos/jsonSchema.ts';
-import { LOG_PROFILES, VANOS_CAM_READ_NAME, selectableModes } from '../src/lib/log-engine/logProfile.ts';
+import { LOG_PROFILES, VANOS_CAM_READ_NAME, VANOS_SPEED_READ_NAME, selectableModes } from '../src/lib/log-engine/logProfile.ts';
 import { FEATURES, MODE_TABS, MODE_WRITES, featureEnabled } from '../src/lib/features.ts';
 
 let failed = 0;
@@ -180,11 +180,20 @@ console.log('\n[the record]');
     const cam = vanos.exchanges.filter(isCam);
     check('VANOS reads it once per sample, on every sample', cam.length === 1 && cam[0].every === undefined, JSON.stringify(cam));
     check('...from the same window', cam[0]?.address === veCam?.address && cam[0]?.count === veCam?.count);
+    // The road speed is read with every sample too (2026-12-21): once in 32 it was eleven seconds
+    // old, which read pulls in the wrong gear and let a plan be armed while rolling.
+    const isSpeed = x => x.kind === 'ram' && x.name === VANOS_SPEED_READ_NAME;
+    const veSpeed = ve.exchanges.find(isSpeed);
+    const speed = vanos.exchanges.filter(isSpeed);
+    check('VE reads the road speed one sample in many', (veSpeed?.every ?? 1) > 1, JSON.stringify(veSpeed?.every));
+    check('VANOS reads it once per sample, on every sample', speed.length === 1 && speed[0].every === undefined, JSON.stringify(speed));
+    const own = x => isCam(x) || isSpeed(x);
     check('everything else is the VE list, in its order',
-        JSON.stringify(vanos.exchanges.filter(x => !isCam(x))) === JSON.stringify(ve.exchanges.filter(x => !isCam(x))));
+        JSON.stringify(vanos.exchanges.filter(x => !own(x))) === JSON.stringify(ve.exchanges.filter(x => !own(x))));
     const fb = vanos.fallback ?? [];
     check('the fallback reads the cams every sample too', fb.filter(isCam).length === 1 && fb.find(isCam).every === undefined);
-    check('...on top of the VE fallback', JSON.stringify(fb.filter(x => !isCam(x))) === JSON.stringify(ve.fallback ?? []));
+    check('...and the road speed', fb.filter(isSpeed).length === 1 && fb.find(isSpeed).every === undefined);
+    check('...on top of the VE fallback', JSON.stringify(fb.filter(x => !own(x))) === JSON.stringify((ve.fallback ?? []).filter(x => !own(x))));
     check('VANOS needs the VE patch', JSON.stringify(vanos.requires) === JSON.stringify(['PATCH']));
     check('VANOS is runnable', vanos.runnable === true);
 }

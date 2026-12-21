@@ -21,6 +21,7 @@ import {
     rebuildOnAxes, axesFor, readVanosAxes,
 } from '../src/lib/vanos/change.ts';
 import { stepRatios } from '../src/lib/vanos/stepResult.ts';
+import { checkLine, readCheckPoints, withBefore } from '../src/lib/vanos/checkAt.ts';
 import { readVanosMap, vanosMapTarget } from '../src/lib/vanos/vanosMaps.ts';
 
 let failed = 0;
@@ -101,6 +102,28 @@ check('edits carry the catalog ids', plan.edits.map(e => e.paramId).sort().join(
 const rfCell = plan.cells.find(c => c.table === 'kf_rf_soll' && c.row === 5 && c.col === 12);
 check('kf_rf_soll cell = BASE x ratio, rounded to the stored step', rfCell && rfCell.after === Math.round(rfGrid[5][12] * 1.05 * 1000), `${rfCell?.before}->${rfCell?.after}`);
 check('a VANOS cell knows its address and both bytes', plan.cells.some(c => c.table === 'KF_EVAN1_SOLL' && c.address === CHANGE_TABLES.KF_EVAN1_SOLL.data + R * 16 + C && c.before === iWas && c.after === iNew));
+
+console.log('\n[the points to drive to after the write (D12)]');
+{
+    const ax = readVanosAxes(base, 'intake');
+    const half = plan.checkAt.filter(p => p.share === 0.5);
+    // Two changed cells, each half-way to up to four neighbours; a point two cells share is named once.
+    check('half-way to each neighbouring breakpoint of a changed cell, at half the change',
+        half.length === plan.checkAt.length && plan.checkAt.some(p => p.rpm === Math.round((ax.rpm[C] + ax.rpm[C + 1]) / 2) && Math.abs(p.ro - Math.round(ax.ro[R] * 10) / 10) < 0.05),
+        JSON.stringify(plan.checkAt));
+    check('an unchanged angle names no point', !plan.checkAt.some(p => p.rpm === Math.round((ax.rpm[C + 1] + ax.rpm[C + 2]) / 2)));
+    check('no point twice', new Set(plan.checkAt.map(p => `${p.rpm}:${p.ro}`)).size === plan.checkAt.length);
+    const rp = restorePlan(base, base, 'x');
+    check('a restore names none', rp.checkAt.length === 0);
+    const pts = [{ rpm: 3550, ro: 30, share: 0.5, before: 0.996 }];
+    const s = (rpm, ro, lambda, usable = true) => ({ rpm, ro, lambda, usable });
+    const samples = [...Array(6)].map(() => s(3560, 30.5, 0.95)).concat([s(3100, 30, 0.99), s(3550, 30, 0.80, false), s(3700, 30, 0.7)]);
+    const [r] = readCheckPoints(pts, samples);
+    check('λ at a point: usable samples inside ±75 rpm and ±5 % of the opening only', r.n === 6 && r.lambda === 0.95, JSON.stringify(r));
+    check('fewer than 5 samples read as not driven', readCheckPoints(pts, samples.slice(0, 4))[0].lambda === null);
+    check('the line says before → after with the change', /書く前 0\.996 → 書いたあと 0\.950（差 -4\.6 %/.test(checkLine(r, true)), checkLine(r, true));
+    check('withBefore keeps λ as before only where driven', withBefore(pts, samples)[0].before === 0.95 && withBefore(pts, [])[0].before === undefined);
+}
 
 console.log('\n[what the plan refuses]');
 {
@@ -295,9 +318,56 @@ console.log('\n[step 1 result: the λ integrator ratio at a held step]');
     check('no map-side samples at that point: no ratio, and it says why', none.ratio === null && /マップの角度/.test(none.missing));
     const wander = S.map(s => (s.free ? s : { ...s, rpm: 2600 + (s.atMs % 1000) }));
     const [w] = stepRatios(wander, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4000, leftAtMs: 9000 }], 9000);
-    check('rpm wandered while held: no ratio', w.ratio === null && /回転数が動いた/.test(w.missing));
+    check('rpm wandered while held: no ratio, and it says so', w.ratio === null && /回転数/.test(w.missing), w.missing);
     const [short] = stepRatios(S, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 8500, leftAtMs: 9000 }], 9000);
     check('too short a hold: no ratio', short.ratio === null && short.heldN < 5);
+    // The integrator as the July drives show it: a ramp of ~0.016 a sample (2.35 Hz), then swinging
+    // around the answer. Counted from its turn, the mean is the answer; a fixed settling time would
+    // have taken the ramp in and come out short.
+    const R = [];
+    for (let t = 0; t < 4000; t += 425) R.push({ atMs: t, rpm: 3100, ro: 20, stft: 1.0 + (Math.floor(t / 425) % 2 ? 0.006 : -0.006), free: true });
+    let v = 1.0, up = true;
+    for (let t = 4250; t < 16000; t += 425) {
+        v += up ? 0.016 : -0.014;
+        if (up && v > 1.062) up = false; else if (!up && v < 1.038) up = true;
+        R.push({ atMs: t, rpm: 3100, ro: 20, stft: v, free: false });
+    }
+    const [rr] = stepRatios(R, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 16000 }], 16000);
+    check('a ramping integrator: counted from its turn, the ratio is the answer (1.05 ± 0.006)', rr.ratio !== null && Math.abs(rr.ratio - 1.05) < 0.006, String(rr.ratio));
+    const ramping = R.filter(x => x.free || x.atMs < 6000);
+    const [rn] = stepRatios(ramping, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 6000 }], 6000);
+    check('...still ramping when the step ends: no ratio', rn.ratio === null, rn.missing);
+    // Full load (D13): the same integrator, held at 3,100 rpm, gives the ratio.
+    const full = (sweep) => R.map(x => ({ ...x, ro: 95, rpm: sweep ? 2600 + ((x.atMs % 4250) / 4250) * 1000 : 3100 }));
+    const [held] = stepRatios(full(false), [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 16000, at: { rpm: 3100, ro: 95 } }], 16000);
+    check('full load held at one rpm: a ratio, as at part load', held.ratio !== null && Math.abs(held.ratio - 1.05) < 0.006 && !held.pull, String(held.ratio));
+    // A pull (D13, pullRange.ts): the integrator moves as the DME moves it — 0.0498 a second up while
+    // the sensor says lean, 0.0405 down while it says rich. Swinging around a value (up at the full
+    // rate, then back) it brackets that value; running one way through the rpm it bounds one side only.
+    const UP = 0.0498 * 0.425, DOWN = 0.0405 * 0.425;
+    const pulls = (shape) => {
+        const out = [];
+        for (let k = 0; k < 8; k++) for (let i = 0; i < 12; i++) {
+            const free = k < 4, v = shape(free, i);
+            out.push({ atMs: k * 6000 + i * 425, rpm: 2700 + i * 70, ro: 95, stft: v, banks: [v, v], free });
+        }
+        return out;
+    };
+    const at = { n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } };
+    const swing = (mid) => (i) => mid - UP / 2 + (i % 2 ? UP : 0);
+    const [pull] = stepRatios(pulls((free, i) => swing(free ? 1.0 : 1.08)(i)), [at], 48000);
+    // The range is what is claimed; a middle value is given only when the range is narrow and there
+    // were enough pulls (verify:vanos-pull drives the reading against a λ loop made independently).
+    check('full load on pulls, the integrator swinging around its value in both: a range on both sides that holds 8 %, and "more air"',
+        pull.pull?.loPct !== null && pull.pull?.hiPct !== null && pull.pull.loPct <= 8 && pull.pull.hiPct >= 8 && pull.pull.direction === 'more'
+        && (pull.ratio === null || Math.abs(pull.ratio - 1.08) < 0.012),
+        `${pull.ratio?.toFixed(3)} (${pull.pull?.loPct} … ${pull.pull?.hiPct} %)`);
+    const [climbing] = stepRatios(pulls((free, i) => (free ? swing(1.0)(i) : 1.02 + i * UP)), [at], 48000);
+    check('...still climbing through the rpm at the step: "at least", no ratio, and what to drive',
+        climbing.ratio === null && climbing.pull?.loPct > 0 && climbing.pull?.hiPct === null && climbing.pull?.direction === 'more' && /以上/.test(climbing.missing) && /ゆっくり回転が上がるギア/.test(climbing.missing), climbing.missing);
+    const [rich] = stepRatios(pulls((free, i) => (free ? 1.10 - i * DOWN : swing(1.0)(i))), [at], 48000);
+    check('...the map-side integrator falling through the whole pull (July 2026): nothing to compare against, match the full-load VE first',
+        rich.ratio === null && /下がり続けていた/.test(rich.missing) && /VE モードで全開の表を合わせる/.test(rich.missing), rich.missing);
 }
 
 console.log('\n[which cells: nearest VANOS cell, and the kf_rf_soll cells it reaches]');

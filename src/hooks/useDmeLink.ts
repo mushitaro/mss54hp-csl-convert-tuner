@@ -970,6 +970,16 @@ export function useDmeLink() {
     const resetAdaptations = useCallback(
         () => runAdaptationOp(link => link.clearTuneAdaptations()), [runAdaptationOp]);
 
+    /**
+     * Clears the VANOS adaptation only and reads it back (the cam test's first idle check asks for
+     * it once). Null when the link cannot, or the exchange failed (the reason is in `error`).
+     */
+    const resetVanosAdaptations = useCallback(
+        () => runAdaptationOp(link => {
+            if (!link.clearVanosAdaptations) throw new DmeLinkError('This link cannot clear the VANOS adaptation');
+            return link.clearVanosAdaptations();
+        }), [runAdaptationOp]);
+
     /** Folds a fresh counter reading into `identity`, so the header updates without a reconnect.
      *  Functional update: the reset takes minutes, and re-reading `identity` from this closure would
      *  write back whatever it held when the operation started. */
@@ -1249,6 +1259,7 @@ export function useDmeLink() {
         write,
         readAdaptations,
         resetAdaptations,
+        resetVanosAdaptations,
         readFlashCounter,
         readServiceBlocks,
         getServiceBlockBytes,

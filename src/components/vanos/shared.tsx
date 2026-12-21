@@ -5,7 +5,7 @@ import { Check, Download, X } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { checkBaseV2 } from '@/lib/vanos/estimateV2';
-import { forCarImage, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { forCarImage, fromEarlierTable, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
 
 /**
  * What the three VANOS tabs (SIMULATION MAP, FIELD TEST, DIFFERENCE) share: which of the session's
@@ -37,9 +37,10 @@ export function loadedV1(list: readonly SessionEstimate[], carSha256: string | n
     return e && e.kind === 'v1' ? { fileName: `v${e.version} ${e.title}`, fileSha256: e.sha256, estimate: e.estimate } : null;
 }
 
-/** The newest version 2 computed on this car image — what the three tabs draw. */
+/** The newest version 2 computed on this car image — what the three tabs draw. With none, the
+ *  newest one NEXT carried from the table before a write (lib/vanos/earlier.ts). */
 export function loadedV2(list: readonly SessionEstimate[], carSha256: string | null): LoadedV2 | null {
-    const e = forCarImage(list, carSha256).find(x => x.kind === 'v2');
+    const e = forCarImage(list, carSha256).find(x => x.kind === 'v2') ?? fromEarlierTable(list, carSha256).find(x => x.kind === 'v2');
     return e && e.kind === 'v2' ? e : null;
 }
 
@@ -57,6 +58,9 @@ const TEXT = {
         from: (seq: number) => `from session #${seq}'s BIN`,
         same: 'computed on the loaded BIN\'s VANOS maps',
         sameShort: 'same BIN', differsShort: 'another BIN',
+        earlier: (at: string) => `computed on the table before the VANOS write (${at.slice(0, 10)}); the car is compared against that table`,
+        earlierShort: 'table before the write',
+        earlierLost: 'computed on the table before the VANOS write, which is not kept on this device: nothing is compared',
         differs: 'the loaded BIN\'s VANOS maps are not the ones it was computed on',
         none: 'No simulation in this session yet. The PC computes one from this session\'s BIN and adds it to the notebook; it arrives when the session is opened or synced. Until then only BASE is drawn.',
         elsewhere: (n: number) => `${n === 1 ? 'The simulation' : `${n} simulations`} in this notebook ${n === 1 ? 'was' : 'were'} computed on another BIN, not the one this session's car holds, so ${n === 1 ? 'it is' : 'they are'} not used. Only BASE is drawn.`,
@@ -71,6 +75,9 @@ const TEXT = {
         from: (seq: number) => `セッション #${seq} の BIN から`,
         same: '計算に使った VANOS マップは、読み込んだ BIN と同じ',
         sameShort: 'BIN は同じ', differsShort: 'BIN が違う',
+        earlier: (at: string) => `VANOS を書く前の表（${at.slice(0, 10)}）で計算したもの。車もその表と比べる`,
+        earlierShort: '書く前の表',
+        earlierLost: 'VANOS を書く前の表で計算したもの。その表がこの端末に残っていないので、比べない',
         differs: '読み込んだ BIN の VANOS マップは、この計算に使ったものではない',
         none: 'このセッションには、まだシミュレーションがありません。PC がこのセッションの BIN から計算して実験ノートに足すと、セッションを開いたときと SYNC のときに取り込みます。それまでは BASE だけを描きます。',
         elsewhere: (n: number) => `実験ノートのシミュレーション（${n} 件）は、このセッションの車の BIN ではない BIN で計算したものなので使いません。BASE だけを描きます。`,
@@ -83,7 +90,7 @@ const TEXT = {
 } as const;
 
 /** One line: which simulation, from which session's BIN, when, and whether the BIN on the page is it. */
-export function SimSourceLine({ sim, matches, elsewhere = 0 }: { sim: LoadedV2 | null; matches: boolean | null; elsewhere?: number }) {
+export function SimSourceLine({ sim, matches, elsewhere = 0, earlier = null }: { sim: LoadedV2 | null; matches: boolean | null; elsewhere?: number; earlier?: { at: string | null } | null }) {
     const t = TEXT[useDialogLang()];
     if (!sim) return <span className={elsewhere ? 'text-amber-400' : 'text-slate-500'}>{elsewhere ? t.elsewhere(elsewhere) : t.none}</span>;
     const id = sim.estimate.identity;
@@ -94,7 +101,13 @@ export function SimSourceLine({ sim, matches, elsewhere = 0 }: { sim: LoadedV2 |
                 check, and gives the session and the date's line to the grid. */}
             {id.session && <span className="text-slate-400 [@media(max-height:560px)]:hidden">{t.from(id.session.seq)}</span>}
             <span className="font-mono text-slate-500 [@media(max-height:560px)]:hidden">{id.made.slice(0, 10)}</span>
-            {matches !== null && (
+            {earlier && (
+                <span className={`inline-flex items-center gap-1 ${earlier.at ? 'text-sky-300' : 'text-amber-400'}`}>
+                    <span className="[@media(max-height:560px)]:hidden">{earlier.at ? t.earlier(earlier.at) : t.earlierLost}</span>
+                    <span className="hidden [@media(max-height:560px)]:inline">{t.earlierShort}</span>
+                </span>
+            )}
+            {!earlier && matches !== null && (
                 <span className={`inline-flex items-center gap-1 ${matches ? 'text-emerald-400' : 'text-amber-400'}`}>
                     {matches ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
                     <span className="[@media(max-height:560px)]:hidden">{matches ? t.same : t.differs}</span>

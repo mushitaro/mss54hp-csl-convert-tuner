@@ -12,9 +12,10 @@
  *   the runs      leaving a run out takes its samples out of every count and lists it with its
  *                 reason; putting it back gives exactly the counts before (review answer 04);
  *   the checks    a part-load cell with VE-usable samples is a hold with passes per setting; one
- *                 passed through with none kept is "none usable"; a full-load cell crossed by a 4th
- *                 gear pull is a pull with pulls per setting; one crossed only by a 3rd gear pull
- *                 faster than the plan allows is refused and proposed in 4th, at the rate scaled by
+ *                 passed through with none kept is "none usable"; a full-load cell crossed by a 5th
+ *                 gear acceleration (~180 rpm/s) is a pull, two per setting (the λ integrator can be
+ *                 read only that slowly, D9 and D13); one crossed only in 3rd (~520 rpm/s) or 4th
+ *                 (~280 rpm/s) is refused as too fast and proposed in 5th, at the rate scaled by
  *                 the ratio squared; C2 and D2 disagreeing makes a cell measure-only; a cell off the
  *                 binary's breakpoints is refused; biggest effect first.
  *
@@ -95,6 +96,39 @@ console.log('[the region — ported from OpenWAM, same answers]');
     let threw = false;
     try { mergeRegions([r, drivenRegion([sample(0, 2900, 30, 60)], { rpm: [1000, 2900], ro: [30] })]); } catch { threw = true; }
     check('runs on different axes are refused, never re-binned', threw);
+
+    // The five faults the independent review found in this code (2026-12-21).
+    // A road speed read once in 32 samples and carried between (the VE profile): a 3rd-gear pull.
+    const carried = [];
+    for (let k = 0, held = 0; k < 20; k++) {
+        const rpm = 2400 + k * 170;
+        if (k % 32 === 0) held = speedIn(3, rpm);
+        carried.push(sample(k * 0.35, rpm, 100, held));
+    }
+    const rc = drivenRegion(carried, AXES);
+    check('a carried road speed names no wrong gear: once the rpm has moved 8 % from where it was read, the gear is not judged',
+        rc.gears.every(g => g.gear === 3) && rc.pulls.every(x => x.gear === 3), JSON.stringify(rc.gears.map(g => [g.gear, g.samples])));
+    const fresh = drivenRegion(carried.map(x => ({ ...x, speed: speedIn(3, x.rpm) })), AXES);
+    check('...and with the speed read on every sample the same pull is one pull in 3rd, end to end',
+        fresh.pulls.length === 1 && fresh.pulls[0].gear === 3 && fresh.pulls[0].startRpm === 2400 && fresh.pulls[0].endRpm === 2400 + 19 * 170);
+    const cruise = drivenRegion(Array.from({ length: 12 }, (_, k) => sample(k * 0.35, 3000 + (k % 2) * 20, 20, speedIn(5, 3000))), AXES);
+    check('...a steady cruise at one speed is still judged', cruise.gears.length === 1 && cruise.gears[0].gear === 5 && cruise.gears[0].samples === 12);
+    // A hold that begins while pulling away (under 10 km/h).
+    const away = [sample(0, 1200, 20, 6), ...Array.from({ length: 14 }, (_, k) => sample(0.4 + k * 0.4, 2000, 20, speedIn(2, 2000)))];
+    check('a hold that follows a sample under 10 km/h is kept (it used to be dropped whole)',
+        drivenRegion(away, AXES).holds.some(h => near(h.seconds, 13 * 0.4, 1e-6)));
+    // One sample 20 rpm under the one before.
+    const dip = [2400, 2600, 2800, 2780, 3000, 3200, 3400].map((rpm, k) => sample(k * 0.4, rpm, 100, speedIn(4, rpm)));
+    const dipPulls = drivenRegion(dip, AXES).pulls;
+    check('a 20 rpm dip does not cut a pull in two', dipPulls.length === 1 && dipPulls[0].startRpm === 2400 && dipPulls[0].endRpm === 3400, JSON.stringify(dipPulls.map(x => [x.startRpm, x.endRpm])));
+    check('...a real fall of 200 rpm still ends it',
+        drivenRegion([2400, 2800, 3200, 3000, 3400, 3800].map((rpm, k) => sample(k * 0.4, rpm, 100, speedIn(4, rpm))), AXES).pulls.map(x => `${x.startRpm}-${x.endRpm}`).join() === '2400-3200,3000-3800');
+    // Two samples with the same time stamp.
+    const same = [0, 0.4, 0.4, 0.8, 1.2, 1.6].map((tt, k) => sample(tt, 2400 + k * 150, 100, speedIn(4, 2400 + k * 150)));
+    check('two samples with one time stamp do not end a pull', drivenRegion(same, AXES).pulls.length === 1);
+    // A full-load part of two samples.
+    const two = [2000, 2200, 2400, 2600, 2800, 3000].map((rpm, k) => sample(k * 0.4, rpm, k >= 4 ? 100 : 40, speedIn(4, rpm)));
+    check('a full-load part of two samples is not a full-load pull (its rate would be planned on)', drivenRegion(two, AXES).pulls[0]?.fullLoad === null);
 }
 
 // ── A synthetic run in TUNER's own sample shape ──────────────────────────────────────────────────
@@ -181,8 +215,9 @@ console.log('\n[the runs]');
 console.log('\n[the checks]');
 {
     // Part load: one hold cell driven with VE-usable samples (2900 × 30 %), one passed with none kept
-    // (2900 × 25 %), one never reached (2100 × 30 %). Full load: 3100 crossed by a 4th-gear pull at
-    // ~280 rpm/s, 2400 crossed only by a 3rd-gear pull at ~520 rpm/s, 1800 never.
+    // (2900 × 25 %), one never reached (2100 × 30 %). Full load: 3100 crossed by a 5th-gear pull at
+    // ~180 rpm/s, 2400 crossed only by a 3rd-gear pull at ~520 rpm/s, 3900 only by a 4th-gear pull
+    // at ~280 rpm/s, 1800 never.
     const period = 0.35;
     const raw = [];
     let t = 0;
@@ -192,9 +227,11 @@ console.log('\n[the checks]');
     for (let k = 0; k < 6; k++) push(2900, 30, 4);                 // pass 2, 6 usable
     for (let k = 0; k < 5; k++) push(2900, 25, 4, false);          // passed, none kept
     t += 5;
-    for (let rpm = 2700; rpm <= 3500; rpm += 280 * period) push(Math.round(rpm), 100, 4);
+    for (let rpm = 2700; rpm <= 3500; rpm += 180 * period) push(Math.round(rpm), 100, 5);
     t += 5;
     for (let rpm = 2000; rpm <= 2800; rpm += 520 * period) push(Math.round(rpm), 100, 3);
+    t += 5;
+    for (let rpm = 3600; rpm <= 4300; rpm += 280 * period) push(Math.round(rpm), 100, 4);
     const kept = annotate(raw.filter(p => p.keep));
     const base = buildBaseline([{ run: 1, samples: tierRun(raw, kept, loadOf) }], AXES);
 
@@ -206,7 +243,7 @@ console.log('\n[the checks]');
     });
     const estimate = { fill: { cells: [
         fill(2900, 30, 3.1, 2.4), fill(2900, 25, 1.0, 1.2), fill(2100, 30, 4.0, 3.0),
-        fill(3100, 100, 2.5, 2.6), fill(2400, 100, 41, 38), fill(1800, 100, 5, 5),
+        fill(3100, 100, 2.5, 2.6), fill(2400, 100, 41, 38), fill(3900, 100, 6, 6), fill(1800, 100, 5, 5),
         fill(1800, 20, 1.19, -2.91, 'split'), fill(3000, 30, 9, 9),
     ] } };
     const effects = cellEffects(estimate);
@@ -222,18 +259,21 @@ console.log('\n[the checks]');
     check('a part-load cell passed through with none kept is "none usable"', find(today.notPossible, 2900, 25)?.reason === 'noUsable');
     check('a part-load cell never reached is "not driven"', find(today.notPossible, 2100, 30)?.reason === 'notDriven');
     const pull = find(today.possible, 3100, 100);
-    const expectPer = Math.ceil(6 / (300 / (280 * period)));
-    check(`a full-load cell crossed in 4th at ~280 rpm/s is a pull, ${expectPer} per setting`,
-        pull?.form === 'pull' && pull.gear === 4 && pull.perSetting === expectPer, JSON.stringify(pull));
+    check('a full-load cell crossed in 5th at ~180 rpm/s is a pull, 2 per setting (map angles included: 6 in all)',
+        pull?.form === 'pull' && pull.gear === 5 && pull.perSetting === 2 && pull.total === 6, JSON.stringify(pull));
     const fast = find(today.notPossible, 2400, 100);
-    check('crossed only by a 3rd-gear pull faster than 450 rpm/s: refused as too fast', fast?.reason === 'pullsTooFast' && fast.gear === 3, JSON.stringify(fast));
+    check('crossed only by a 3rd-gear pull at ~520 rpm/s: refused as too fast to read', fast?.reason === 'pullsTooFast' && fast.gear === 3, JSON.stringify(fast));
     const prop = today.proposals.find(p => p.cell.rpm === 2400);
-    check('…and proposed in 4th, the rate scaled by (1.23 / 1.67)²',
-        prop?.gear === 4 && near(prop.expectedRpmPerS, fast.rpmPerS * (1.23 / 1.67) ** 2, 1e-9));
+    check('…and proposed in 5th (4th would still be ~280 rpm/s), the rate scaled by (1.00 / 1.67)²',
+        prop?.gear === 5 && near(prop.expectedRpmPerS, fast.rpmPerS * (1.0 / 1.67) ** 2, 1e-9), JSON.stringify(prop));
+    const fast4 = find(today.notPossible, 3900, 100);
+    const prop4 = today.proposals.find(p => p.cell.rpm === 3900);
+    check('crossed only by a 4th-gear pull at ~280 rpm/s: too fast as well, proposed in 5th',
+        fast4?.reason === 'pullsTooFast' && fast4.gear === 4 && prop4?.gear === 5, JSON.stringify([fast4, prop4]));
     check('a full-load cell no pull crossed is "not driven"', find(today.notPossible, 1800, 100)?.reason === 'notDriven');
     check('a cell off the binary\'s breakpoints is refused', find(today.notPossible, 3000, 30)?.reason === 'offAxis');
     check('biggest effect first', today.possible.every((p, i, a) => i === 0 || a[i - 1].cell.effect >= p.cell.effect));
-    check('3,300 rpm at full load was crossed by the 4th-gear pull; 3,700 was not',
+    check('3,300 rpm at full load was crossed by the 5th-gear pull; 3,700 only by the 4th-gear one, which is too fast',
         today.wanted.find(w => w.rpm === 3300).covered && !today.wanted.find(w => w.rpm === 3700).covered);
 }
 

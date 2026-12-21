@@ -92,7 +92,10 @@ export interface CamVerdict {
 const has = (x: number | undefined): x is number => typeof x === 'number' && Number.isFinite(x);
 const bit = (st: number, b: number) => (Math.round(st) & b) !== 0;
 
-function readingFor(r: CamReading, cam: Cam) {
+/** A sample's cam values without its clock: what `camStateOf` and `overrideDown` read. */
+export type CamValues = Omit<CamReading, 'atMs'>;
+
+function readingFor(r: CamValues, cam: Cam) {
     return cam === 'intake'
         ? { ist: r.evan1Ist, soll: r.evanSoll, st: r.evan1St }
         : { ist: r.avan1Ist, soll: r.avanSoll, st: r.avan1St };
@@ -193,6 +196,11 @@ export const STOP_LIMITS: StopLimits = { egtMaxC: 850, lambdaMax: 1.15, ignition
 
 export type StopReason =
     | 'egt' | 'lean' | 'ignition' | 'camGap'
+    /** The DME stopped following the command while the controller still held it (the override bit
+     *  fell): the samples from then on are not the step's, and nothing must be said to be held. */
+    | 'overrideLost'
+    /** The engine speed left the range the step is for (design §3.5: the angle is held only there). */
+    | 'rpmLimit'
     | 'linkLost' | 'recordEnded' | 'arrivalTimeout' | 'refused' | 'exception' | 'operator';
 
 /** The sample fields the stop conditions read. */
@@ -221,4 +229,46 @@ export function stopCondition(
     const gap = (ist?: number, target?: number | null) => (has(ist) && typeof target === 'number' ? Math.abs(ist - target) : 0);
     if (gap(s.evan1Ist, cmd.intake ?? s.evanSoll) >= l.camGapDeg || gap(s.avan1Ist, cmd.exhaust ?? s.avanSoll) >= l.camGapDeg) return 'camGap';
     return null;
+}
+
+/**
+ * What a sample says the cams were doing, for the step results (stepResult.ts): at the commanded
+ * angles, on the map, or neither. Read off the car, not off what the controller believes it sent
+ * (independent review, 2026-12-21): a DME that let go while the controller still said "holding"
+ * left its samples counted as the step's.
+ *
+ *   held   every commanded cam has its DS2-override bit up and its actual angle within the arrival
+ *          tolerance of the commanded angle; a cam left to the map is at the map's target
+ *   free   nothing is commanded, both override bits are down, both actual angles at the map's targets
+ *   null   anything else, including a sample that lacks one of the values: it counts for neither
+ */
+export function camStateOf(
+    r: CamValues, cmd: { intake: number | null; exhaust: number | null }, tol: Partial<CamTolerances> = {},
+): 'held' | 'free' | null {
+    const t = { ...CAM_TOLERANCES, ...tol };
+    const i = readingFor(r, 'intake');
+    const e = readingFor(r, 'exhaust');
+    if (![i.ist, i.soll, i.st, e.ist, e.soll, e.st].every(has)) return null;
+    const commanded = cmd.intake !== null || cmd.exhaust !== null;
+    for (const cam of ['intake', 'exhaust'] as const) {
+        const v = cam === 'intake' ? i : e;
+        const want = cmd[cam];
+        const over = bit(v.st!, VANOS_ST_DS2_OVERRIDE);
+        if (want === null) {
+            if (over || Math.abs(v.ist! - v.soll!) > t.otherTolDeg) return null;
+        } else if (!over || Math.abs(v.ist! - want) > t.arrivalTolDeg) return null;
+    }
+    return commanded ? 'held' : 'free';
+}
+
+/** The commanded cam's override bit is down in this sample (null when the sample cannot say). */
+export function overrideDown(r: CamValues, cmd: { intake: number | null; exhaust: number | null }): boolean | null {
+    let any = false;
+    for (const cam of ['intake', 'exhaust'] as const) {
+        if (cmd[cam] === null) continue;
+        const st = readingFor(r, cam).st;
+        if (!has(st)) return null;
+        if (!bit(st, VANOS_ST_DS2_OVERRIDE)) any = true;
+    }
+    return any;
 }

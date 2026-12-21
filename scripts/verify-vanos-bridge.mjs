@@ -48,7 +48,9 @@ const cam = {
     stop: async () => ({ ...state, phase: 'stopped', message: 'カムはマップの角度に戻りました。', releasedBy: 'keepAliveStopped' }),
 };
 let inVanos = true;
-const vanos = { estimate: () => estimate, sessionId: () => 's1', loadRuns: async () => runs, cam: () => cam };
+const vanos = {
+    simulation: () => (estimate ? { version: estimate.identity.version, made: estimate.identity.made } : null),
+    checkCells: () => estimate, gradeCells: () => estimate, sessionId: () => 's1', loadRuns: async () => runs, cam: () => cam };
 const h = bridgeHandlers({ status: () => ({ app: 'TUNER' }), vanos: () => (inVanos ? vanos : null) });
 
 console.log('\n[the tools]');
@@ -64,7 +66,7 @@ inVanos = true;
 console.log('\n[status]');
 const st = await h.tuner_status({});
 check('status keeps the tab\'s own fields and adds vanos', st.app === 'TUNER' && st.vanos?.camTest?.phase === 'armed' && st.vanos.camTest.plan.steps === 2);
-check('...with the one-line result', typeof st.vanos.result === 'string' && /手順 1/.test(st.vanos.result), st.vanos.result);
+check('...with the one-line result', typeof st.vanos.result === 'string' && /カム角の試験/.test(st.vanos.result) && !/手順/.test(st.vanos.result), st.vanos.result);
 
 console.log('\n[coverage]');
 const cov = await h.tuner_vanos_coverage({});
@@ -77,9 +79,10 @@ check('max_rows bounds the lists', (await h.tuner_vanos_coverage({ max_rows: 2 }
 console.log('\n[summary]');
 const sum = await h.tuner_vanos_summary({});
 check('a held step is one row, the car at +2 %', sum.cells.length === 1 && sum.cells[0].carPct === 2 && sum.cells[0].runs === 1);
-check('one run is graded "too few"', sum.cells[0].grades.every(g => g.verdict === 'insufficient') || !!sum.cells[0].noEstimate);
+check('one run is graded "too few"', sum.cells[0].grades.every(g => g.verdict === 'insufficient') || !!sum.cells[0].noSimulation);
 check('a step with no ratio says why', sum.stepsWithoutRatio?.[0]?.step === 2 && /足りない/.test(sum.stepsWithoutRatio[0].why));
-check('it says the banks are not compared', /not compared/.test(sum.banks));
+check('it says the banks are compared before a write, and what may be written', /both banks moved the same way/.test(sum.banks) && /2 runs or more/.test(sum.write) && /not written/.test(sum.write));
+check('it never names a dynamometer, and says "simulation"', !/dyno|dynamometer|estimate/i.test(JSON.stringify(sum)));
 
 console.log('\n[runs]');
 const list = await h.tuner_vanos_runs({});

@@ -7,7 +7,8 @@
  *
  *   coverage   step 0: the runs counted in three tiers, why samples are not model-usable, the checks
  *              this driving can give, the ones it cannot, and the proposals (baseline.ts, checks.ts)
- *   summary    step 3: the one line and the grade per cell (score.ts), from step 1's held steps
+ *   summary    step 3: the one line and the grade per cell (score.ts), from step 1's held steps,
+ *              with the rule for what may be written (writeGate.ts)
  *   runs       the runs, and leaving one out / putting it back by the driver's words — a mark, never
  *              a deletion, and only with `confirmed: true` after it was read back (excluded.ts)
  *   next       step n of the plan a PERSON armed on the screen, when the driver says "next" — no
@@ -24,18 +25,35 @@ import { buildBaseline, tierRun, MODEL_GATE_UNCHECKED, type BaselineRun, type Va
 import { todaysChecks } from '@/lib/vanos/checks';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { markExcluded, readExcluded } from '@/lib/vanos/excluded';
-import { scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
-import type { StepRatio } from '@/lib/vanos/stepResult';
+import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
+import { PULL_WORDS, type StepRatio } from '@/lib/vanos/stepResult';
+import type { CheckPoint } from '@/lib/vanos/change';
+import { checkLine, readCheckPoints } from '@/lib/vanos/checkAt';
 import type { CamState, Outcome } from '@/lib/vanos/camController';
 
 const AXES: MapAxes = { rpm: APP_CONFIG.MSS54HP.AXIS_RPM, ro: APP_CONFIG.MSS54HP.AXIS_LOAD };
 
-/** What the page hands the bridge while the open session is in the VANOS mode. */
+/**
+ * What the page hands the bridge while the open session is in the VANOS mode.
+ *
+ * The simulation is handed over as the VANOS tabs read it (useVanosTabs `fill` and `testFill`), not
+ * as a file: version 1's cells when one is loaded, else version 2's read as them. Until 2026-12-21
+ * this was `loadedV1(...)` alone, so with the version 2 file every simulation now is, the assistant
+ * said "no simulation file is loaded" while the screen listed today's checks and graded the steps
+ * (workflow simulation, verify:vanos-workflow 1.6 and 5.6).
+ */
 export interface VanosBridge {
-    estimate(): VanosEstimate | null;
+    /** Which simulation the tabs read; null when none is loaded on this car image. */
+    simulation(): { version: number; made: string } | null;
+    /** The cells BASELINE's check list reads (useVanosTabs `fill`). */
+    checkCells(): Pick<VanosEstimate, 'fill'> | null;
+    /** The cells RESULT grades the held steps against (useVanosTabs `testFill`). */
+    gradeCells(): Pick<VanosEstimate, 'fill'> | null;
     sessionId(): string | null;
     /** The session's stored runs; null when no session is open. */
     loadRuns: (() => Promise<VanosRunInput[]>) | null;
+    /** The points the last VANOS write asked to drive to (useVanosChange `checkAfterWrite`, D12). */
+    checkAfterWrite?(): { at: string; points: CheckPoint[] } | null;
     /** Step 1's controller as the page holds it; null when the build has no cam command. */
     cam(): {
         state(): CamState;
@@ -46,6 +64,11 @@ export interface VanosBridge {
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Confirmed back on the map: stopped by a rung that was seen to work, or with nothing commanded
+ *  (a plan not started, or no plan at all: the cams were never taken off the map). */
+const backOnTheMap = (st: CamState) => (st.phase === 'stopped' && st.releasedBy !== null)
+    || ((st.phase === 'idle' || st.phase === 'armed') && st.command === null && st.sent.intake === null && st.sent.exhaust === null);
 
 async function baselineOf(v: VanosBridge) {
     if (!v.loadRuns) throw new Error('No session is open. Its runs are what step 0 counts.');
@@ -63,9 +86,8 @@ async function baselineOf(v: VanosBridge) {
 export function vanosStatus(v: VanosBridge): Record<string, unknown> {
     const cam = v.cam();
     const st = cam?.state();
-    const est = v.estimate();
     return {
-        estimate: est ? { version: est.identity.version, made: est.identity.made } : null,
+        simulation: v.simulation(),
         camTest: st ? {
             phase: st.phase,
             plan: st.plan ? { kind: st.plan.kind, steps: st.plan.steps.length } : null,
@@ -73,19 +95,38 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
             sentDegKw: st.sent,
             message: st.message,
             ...(st.stopReason ? { stoppedBecause: st.stopReason } : {}),
+            ...(st.phase === 'stopped' ? { backOnTheMap: backOnTheMap(st) } : {}),
             ...(st.releasedBy ? { releasedBy: st.releasedBy, releasedAfterS: st.releasedAfterMs === null ? null : r1(st.releasedAfterMs / 1000) } : {}),
         } : null,
-        result: cam ? summaryLine(scoreSteps(est, cam.stepResults())) : null,
+        result: cam ? summaryLine(scoreSteps(v.gradeCells(), cam.stepResults())) : null,
+        ...afterWriteOf(v),
     };
 }
 
+/** Where the drive after the last write should go (D12); what λ read there is in tuner_vanos_coverage. */
+function afterWriteOf(v: VanosBridge): Record<string, unknown> {
+    const w = v.checkAfterWrite?.() ?? null;
+    if (!w) return {};
+    return {
+        checkAfterWrite: {
+            writtenAt: w.at,
+            why: CHECK_WHY,
+            points: w.points.map(p => ({ rpm: p.rpm, ro: p.ro, share: p.share, ...(p.before !== undefined ? { lambdaBefore: p.before } : {}) })),
+        },
+    };
+}
+
+const CHECK_WHY = 'Points half-way from each VANOS cell the last write changed to its neighbouring breakpoints: the cam moves part of the way there and the fuel is a straight line between breakpoints, which the air need not follow. The cell was measured; these were not. Drive to each and hold it; tuner_vanos_coverage then gives the lambda integrator there, against its value before the write when that session drove it. Say what it read and by how much it moved; do not say it is fixed.';
+
 export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } = {}): Promise<Record<string, unknown>> {
-    const { baseline } = await baselineOf(v);
-    const est = v.estimate();
+    const { runs, baseline } = await baselineOf(v);
+    const est = v.checkCells();
     const max = Math.max(1, Math.min(60, opts.maxRows ?? 12));
     const today = est ? todaysChecks(est, baseline, AXES) : null;
     const cell = (c: { rpm: number; ro: number; c2: number | null; d2: number | null; measureOnly: boolean }) =>
-        ({ rpm: c.rpm, ro: c.ro, estimatePct: { C2: c.c2, D2: c.d2 }, ...(c.measureOnly ? { measureOnly: true } : {}) });
+        ({ rpm: c.rpm, ro: c.ro, simulationPct: { C2: c.c2, D2: c.d2 }, ...(c.measureOnly ? { measureOnly: true } : {}) });
+    const w = v.checkAfterWrite?.() ?? null;
+    const readings = w ? readCheckPoints(w.points, runs.filter(r => r.excluded === undefined).flatMap(r => r.samples)) : null;   // as checkSamples
     return {
         summary: `${baseline.included.length} run(s) in: ${baseline.passed} samples passed, ${baseline.veUsable} VE-usable, ${baseline.model} model-usable.`,
         runsIn: baseline.included,
@@ -104,31 +145,50 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
             proposals: today.proposals.slice(0, max).map(p => ({ ...cell(p.cell), gear: p.gear, expectedRpmPerS: p.expectedRpmPerS })),
             wanted: today.wanted,
         } : { checks: 'No simulation file is loaded on the VANOS tab, so there is nothing to check against yet.' }),
+        ...(w && readings ? {
+            checkAfterWrite: {
+                writtenAt: w.at,
+                why: CHECK_WHY,
+                points: readings.map(r => ({ rpm: r.rpm, ro: r.ro, share: r.share, samples: r.n, lambda: r.lambda, ...(r.before !== undefined ? { lambdaBefore: r.before } : {}), words: { ja: checkLine(r, true), en: checkLine(r, false) } })),
+            },
+        } : {}),
     };
 }
 
 export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     const cam = v.cam();
     if (!cam) throw new Error('This build has no cam test.');
-    const rows = scoreSteps(v.estimate(), cam.stepResults());
+    const rows = scoreSteps(v.gradeCells(), cam.stepResults());
     const unmeasured = cam.stepResults().filter(s => s.ratio === null);
+    const pulls = cam.stepResults().filter(s => s.pull);
     return {
         line: summaryLine(rows),
-        rule: 'e = car − simulation (points); T = 2 × the spread of the car\'s runs. First that holds: too few runs, cannot tell (T > half the simulation), reversed, size differs (|e| > T), matched.',
-        banks: 'not compared: a step\'s ratio is the mean of both lambda integrators',
+        rule: 'e = the car\'s change in air minus the simulation\'s, in points. The margin t is twice the spread of the car\'s runs at the same place, and never under 1 point. The first that holds: too few runs (fewer than 2); cannot tell (twice the spread, before the 1-point floor, is more than half the simulation\'s change); reversed; size differs (|e| > t); matched. A car between C2 and D2 is "between the two models (inside the range)", as FIELD TEST says.',
+        banks: 'A held step\'s ratio is the mean of both lambda integrators, and each bank\'s own ratio is kept with it. A result may go into a write only when both banks moved the same way in every run (the CHANGE panel says which results may). A full-load acceleration is read bank by bank and keeps what holds for both.',
+        write: 'A result goes into a write only on the screen, by a person, and only when: the same angles were compared at the same place in 2 runs or more and the runs agree; both banks moved the same way; and, where there is a simulation, the car matched it, was larger in the same direction, or lies between the two models. A value read from a full-load acceleration is not written.',
         cells: rows.map(r => ({
             rpm: r.rpm, ro: r.ro, intakeDegKw: r.intake, exhaustDegKw: r.exhaust,
             carPct: r.runs.length ? r1(r.runs.reduce((a, b) => a + b, 0) / r.runs.length) : null,
             runs: r.runs.length,
             ...(r.split ? { split: 'C2 and D2 disagree on the direction: measure, do not write' } : {}),
-            ...(r.missing ? { noEstimate: r.missing } : {}),
+            ...(r.between ? { between: BETWEEN_WORDS } : {}),
+            ...(r.missing ? { noSimulation: r.missing } : {}),
             grades: r.models.map(m => ({
-                model: m.name, estimatePct: m.estimatePct,
+                model: m.name, simulationPct: m.estimatePct,
                 verdict: m.grade.verdict, words: VERDICT_WORDS[m.grade.verdict],
                 e: m.grade.e === null ? null : r1(m.grade.e), t: m.grade.t === null ? null : r1(m.grade.t),
             })),
         })),
         ...(unmeasured.length ? { stepsWithoutRatio: unmeasured.map(s => ({ step: s.n, why: s.missing })) } : {}),
+        ...(pulls.length ? {
+            fullLoadPulls: pulls.map(s => ({
+                step: s.n, rpm: s.rpm,
+                valuePct: s.ratio === null ? null : r1((s.ratio - 1) * 100),
+                atLeastPct: s.pull!.loPct, atMostPct: s.pull!.hiPct,
+                ...(s.pull!.direction ? { words: PULL_WORDS[s.pull!.direction] } : {}),
+            })),
+        } : {}),
+        fullLoad: 'A full-load step driven as accelerations on the road is read as a range: each pair of lambda-integrator samples says the needed correction is above the integrator, below it, or was crossed. Say the range, not only the middle: "plus 5, somewhere between 3.5 and 6.5". With one side only, say "at least" or "at most", and that a higher gear from a lower rpm (5th from about 2,200 rpm), driven twice on the map\'s angles and twice at the step, closes it. A value read this way is compared with the simulation and is not written. Measuring happens on the road only.',
     };
 }
 
@@ -176,9 +236,11 @@ export async function vanosStop(v: VanosBridge): Promise<Record<string, unknown>
     const st = await cam.stop();
     return {
         phase: st.phase,
-        // "Stopped" and "back on the map" are two things: only `stopped` means the DME's target
-        // matched the map twice in a row (design §11.1).
-        backOnTheMap: st.phase === 'stopped',
+        // "Stopped" and "back on the map" are two things (design §11.1): back only when a rung was
+        // seen to work (the bits down and the cams at the map's target twice in a row), or when
+        // nothing had been commanded. A stop after a lost link or an ended record is `stopped` with
+        // no rung: not confirmed, and not said to be (verify:vanos-workflow 2.8).
+        backOnTheMap: backOnTheMap(st),
         said: st.message,
         ...(st.releasedBy ? { releasedBy: st.releasedBy } : {}),
     };

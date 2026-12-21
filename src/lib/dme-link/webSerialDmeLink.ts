@@ -2650,6 +2650,8 @@ export class WebSerialDmeLink implements DmeLink {
         let ltft1: number | undefined;
         let ltft2: number | undefined;
         let stftSource: 'ram' | 'block19' | undefined;
+        // When the trim was read (LiveMeasurement.stftAtS): the sample's own `time` is its delivery.
+        let stftAtS: number | undefined;
         let slowLane: SlowLaneChannels | null = null;
         let density: Partial<SlowLaneChannels> | null = null;
         let ambient: Partial<SlowLaneChannels> | null = null;
@@ -2778,7 +2780,7 @@ export class WebSerialDmeLink implements DmeLink {
                     }
                     const b1 = decodeRamSignal(Mss54HpRamSignals.LA_F_REGLER1, bytes, exchange.address);
                     const b2 = decodeRamSignal(Mss54HpRamSignals.LA_F_REGLER2, bytes, exchange.address);
-                    if (b1 !== null) { stft1 = b1; stftSource = 'ram'; }
+                    if (b1 !== null) { stft1 = b1; stftSource = 'ram'; stftAtS = (performance.now() - this.startTime) / 1000; }
                     if (b2 !== null) stft2 = b2;
                     // The long-term store, out of the same eight bytes. `la_f_regler` above is the
                     // two-point controller's output; this is where its mean has been learned to,
@@ -2833,7 +2835,7 @@ export class WebSerialDmeLink implements DmeLink {
                     // No RAM read in this list, so block 19 IS the source.
                     stft1 = block19Trim;
                     stft2 = op.stft2 ?? undefined;
-                    if (stft1 !== undefined) stftSource = 'block19';
+                    if (stft1 !== undefined) { stftSource = 'block19'; stftAtS = (performance.now() - this.startTime) / 1000; }
                 }
             } catch {
                 try { await this.resyncTransport(); } catch { }
@@ -2863,6 +2865,7 @@ export class WebSerialDmeLink implements DmeLink {
             ltft2,
             stft2,
             stftSource,
+            ...(stftAtS !== undefined ? { stftAtS } : {}),
             coolantTemp: std.coolantTemp ?? undefined,
             // Same 35-byte response, no extra round trip. Both are `?? undefined` for the same
             // reason coolantTemp is: decodeField returns null on a short block, and a null there

@@ -2,9 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useDialogLang } from '@/hooks/useDialogLang';
-import type { CamTest } from '@/hooks/useCamTest';
+import type { StepRatio } from '@/lib/vanos/stepResult';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
-import { scoreSteps, summaryLine, VERDICT_WORDS, type ScoreRow } from '@/lib/vanos/score';
+import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS, type ScoreRow } from '@/lib/vanos/score';
 
 /**
  * RESULT — step 3 and the model's grade (Motion design §3.7 and §9; review answer 05).
@@ -21,15 +21,17 @@ const LABEL = 'text-[10px] font-bold tracking-widest uppercase';
 const TEXT = {
     en: {
         title: 'RESULT',
-        what: 'The car\'s improvement in air against the simulation\'s, cell by cell. e = car − simulation, T = 2 × the spread of the car\'s runs. Too few runs → cannot tell → reversed → size differs → matched, the first that holds.',
-        cell: 'Cell', angles: 'Angles °KW', car: 'Car %', runs: 'Runs', spread: 'u', est: 'Simulation %', verdict: 'Verdict',
+        what: 'How much the air changed on the car against the simulation, place by place. "Spread" is how far the runs at the same place differ from each other. Fewer than two runs → the spread is too large to tell → reversed → size differs → matched: the first that holds.',
+        cell: 'Place', angles: 'Angles °KW', car: 'Car %', runs: 'Runs', spread: 'Spread', est: 'Simulation %', verdict: 'Verdict',
+        assumed: 'Steps measured after the write are shown against the table from before it, taking the fuel that was written to have matched the car\'s air exactly. With records on the map\'s own angles at the same place both before and after the write, the difference between them is used instead.',
         split: 'C2 and D2 disagree on the direction here: measure, do not write.',
         after: 'After the write, a VE run (VE mode) settles the written cells: its corrected kf_rf_soll against "before the test" is the car\'s ratio.',
     },
     ja: {
         title: 'RESULT',
-        what: '空気の改善を、車とシミュレーションでセルごとに比べます。e ＝ 車 − シミュレーション、T ＝ 車の走行どうしのばらつきの 2 倍。サンプル不足 → 判定できない → 向きが逆 → 大きさが違う → 合った、の順に最初に当たったものです。',
-        cell: 'セル', angles: '角度 °KW', car: '車 %', runs: '本数', spread: 'u', est: 'シミュレーション %', verdict: '分類',
+        what: '空気がどれだけ変わったかを、車とシミュレーションで、試した所ごとに比べます。「ばらつき」は、同じ所を比べた走行どうしの差です。走行が 2 回に足りない → ばらつきが大きくて判定できない → 向きが逆 → 大きさが違う → 合った、の順に、最初に当たったものを出します。',
+        cell: '試した所', angles: '角度 °KW', car: '車 %', runs: '走行の回数', spread: 'ばらつき', est: 'シミュレーション %', verdict: '結果',
+        assumed: '書き込みのあとに測った段は、書いた燃料の量が車の空気にちょうど合ったと仮定して、書く前の表に対する値に直しています。書く前と書いたあとの両方に、マップの角度のままその所を走った記録があるときは、その差で直します。',
         split: 'ここは C2 と D2 で向きが割れています。書かずに、測る点にします。',
         after: '書いたあとは、VE モードの走行で書いたセルを確かめます。補正後の kf_rf_soll ÷「試験の前」が車の比です。',
     },
@@ -37,15 +39,22 @@ const TEXT = {
 
 const fmt = (v: number | null, d = 1) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(d)}`);
 
-export default function VanosResult({ cam, estimate }: { cam: CamTest; estimate: Pick<VanosEstimate, 'fill'> | null }) {
+/** `results`: the cam test's step results as the simulation is compared with them (useVanosTabs
+ *  stepsVsSim — against the table before a write, when the simulation was computed on it). */
+export default function VanosResult({ results, estimate }: { results: () => StepRatio[]; estimate: Pick<VanosEstimate, 'fill'> | null }) {
     const lang = useDialogLang();
     const ja = lang === 'ja';
     const t = TEXT[ja ? 'ja' : 'en'];
     const [rows, setRows] = useState<ScoreRow[]>([]);
-    const poll = useRef({ results: cam.stepResults, estimate });
-    useEffect(() => { poll.current = { results: cam.stepResults, estimate }; });
+    const [assumed, setAssumed] = useState(false);
+    const poll = useRef({ results, estimate });
+    useEffect(() => { poll.current = { results, estimate }; });
     useEffect(() => {
-        const id = setInterval(() => setRows(scoreSteps(poll.current.estimate, poll.current.results())), 1000);
+        const id = setInterval(() => {
+            const steps = poll.current.results();
+            setRows(scoreSteps(poll.current.estimate, steps));
+            setAssumed(steps.some(s => s.viaWrite === 'assumed'));
+        }, 1000);
         return () => clearInterval(id);
     }, []);
 
@@ -73,12 +82,14 @@ export default function VanosResult({ cam, estimate }: { cam: CamTest; estimate:
                                 <td className="font-mono">{r.models[0]?.grade.u === null || !r.models.length ? '—' : r.models[0].grade.u!.toFixed(1)}</td>
                                 <td className="font-mono">{r.models.length ? r.models.map(m => `${m.name} ${fmt(m.estimatePct, 2)}`).join('  ') : <span className="text-slate-500">{r.missing}</span>}</td>
                                 <td>{r.split ? <span className="text-amber-400">{t.split}</span>
+                                    : r.between ? BETWEEN_WORDS[ja ? 'ja' : 'en']
                                     : r.models.map(m => `${m.name} ${VERDICT_WORDS[m.grade.verdict][ja ? 'ja' : 'en']}`).join(' / ')}</td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
             )}
+            {assumed && <p className="text-[11px] text-amber-300">{t.assumed}</p>}
             <p className="text-[11px] text-slate-500">{t.after}</p>
         </section>
     );

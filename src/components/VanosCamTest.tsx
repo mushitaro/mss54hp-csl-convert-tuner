@@ -4,7 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { Octagon, Play, ShieldCheck } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import type { CamTest, IdleTestRecord } from '@/hooks/useCamTest';
-import { GATE_UNCHECKED, type CamPlan, type CamStep } from '@/lib/vanos/camController';
+import { CAM_CONTROLLER_DEFAULTS, GATE_UNCHECKED, type CamPlan, type CamStep } from '@/lib/vanos/camController';
+import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
 import { VANOS_ST_DS2_OVERRIDE } from '@/lib/vanos/camCommand';
 import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
 import type { LiveMeasurement } from '@/lib/dme-link/types';
@@ -16,6 +17,10 @@ import type { LiveMeasurement } from '@/lib/dme-link/types';
  * parked, "next" (here, or the driver's voice through the AI), STOP, and the first idle test. The
  * controller decides everything that matters — this component never sends an angle itself, so
  * nothing on this screen can reach the DME outside the armed plan.
+ *
+ * The plan the editor opens with is the car's own map at idle, five degrees off (an idle plan): the
+ * controller refuses a step further than that without a simulation, and the example used to be a
+ * fixed 30 / 15 °KW, a 16 degree move on this car (independent review, 2026-12-21).
  */
 
 const LABEL = 'text-[10px] font-bold tracking-widest uppercase';
@@ -27,6 +32,18 @@ const TEXT = {
         needRecord: 'Start a record in the VANOS mode; the cam test reads every sample of it.',
         noLink: 'This link cannot command the cams (connect the car or PRACTICE).',
         unchecked: 'Not in the record, so not checked before a step is sent: oil temperature and battery voltage. Check them on the dash.',
+        limits: (l: { egtMaxC: number; lambdaMax: number; ignitionRetardDeg: number; camGapDeg: number }) => `A held angle is let go by itself at: exhaust temperature ${l.egtMaxC} °C, λ integrator ${l.lambdaMax.toFixed(2)}, ignition ${l.ignitionRetardDeg}° later than on the map's angles, actual angle ${l.camGapDeg}° from the command, the engine speed leaving the step's range, the DME dropping the hold, the link lost. The limits are fixed in the app.`,
+        notNow: 'Not being checked right now:',
+        rules: (w: number, d: number, p: number, tot: number) => `A plan is armed only when every angle is within ${w}° of the car's own map at the step's place, a step moves the simulated air by no more than ${p} % (no more than +${tot} % in all), or, without a simulation, a cam by no more than ${d}° a step. A full-load step needs the same angle compared at part load first.`,
+        atRpm: 'At rpm', atRo: 'At RO %',
+        clearTitle: 'VANOS adaptation',
+        clearWhat: 'Clear the learned offsets of the two cams once before the first idle check, parked, with the record stopped. Nothing else is cleared.',
+        clear: 'Clear the VANOS adaptation',
+        clearing: 'Clearing…',
+        cleared: (i: string, e: string) => `Read back after the clear: intake ${i}, exhaust ${e} °KW.`,
+        clearFailed: 'The clear did not go through (see the link message). The offsets were not changed.',
+        clearNeeds: 'Connect the car and stop the record to clear it.',
+        noCar: 'Open a session first: the idle check is kept per car.',
         plan: 'PLAN',
         kindIdle: 'Idle test',
         kindDrive: 'Driving',
@@ -39,7 +56,7 @@ const TEXT = {
         cams: 'CAMS NOW',
         actual: 'actual', target: 'map target', held: 'held by DS2', free: 'on the map',
         idleTitle: 'FIRST IDLE TEST',
-        idleWhy: 'Before any driving plan: at idle, after clearing the VANOS adaptation once (ADAPT tab).',
+        idleWhy: 'Before any driving plan, once per car: clear the VANOS adaptation with the button above, start a record, and check at idle.',
         i1: '① The command was accepted and the cam moved to it',
         i2: '② Seconds from STOP to the confirmed return',
         i3: '③ What brought it back while the record kept running',
@@ -54,6 +71,18 @@ const TEXT = {
         needRecord: 'VANOS モードで記録を始めてください。カムのテストは、その記録のサンプルを全部読みます。',
         noLink: 'この接続ではカムを指令できません（実車か PRACTICE につないでください）。',
         unchecked: '記録に無いので、段を送る前に確かめていないもの：油温とバッテリーの電圧。メーターで見てください。',
+        limits: (l: { egtMaxC: number; lambdaMax: number; ignitionRetardDeg: number; camGapDeg: number }) => `保っている角度を自動で手放すとき：排気温度 ${l.egtMaxC} ℃、λ 積分器 ${l.lambdaMax.toFixed(2)}、点火時期がマップの角度のときより ${l.ignitionRetardDeg} 度遅れた、実角が指令から ${l.camGapDeg} 度離れた、回転数がその段の範囲を超えた、DME が保持をやめた、通信が切れた。限度はアプリで決まっています。`,
+        notNow: 'いま確かめられていないもの：',
+        rules: (w: number, d: number, p: number, tot: number) => `構えられる計画は、どの段の角度も、その段を試す所の車のマップから ${w} 度以内で、シミュレーションで空気が変わる量が一段 ${p} % 以内（合わせて +${tot} % 以内）のものです。シミュレーションの無い段は、カムを一段に ${d} 度までしか動かせません。全開の段は、同じ角度を先に部分負荷で比べ終えた所だけです。`,
+        atRpm: '試す回転数', atRo: '試す RO %',
+        clearTitle: 'VANOS の学習値',
+        clearWhat: 'アイドルでの最初の確認の前に一度、停車して記録を止めた状態で、二つのカムの学習値（ずれの補正）だけを消します。ほかの学習値は消しません。',
+        clear: 'VANOS の学習値を消す',
+        clearing: '消しています…',
+        cleared: (i: string, e: string) => `消したあとに読み返した値：吸気 ${i}、排気 ${e} °KW。`,
+        clearFailed: '消せませんでした（接続のメッセージを見てください）。学習値は変わっていません。',
+        clearNeeds: '消すには、車につなぎ、記録を止めてください。',
+        noCar: '先にセッションを開いてください。アイドルでの確認は、車ごとに残します。',
         plan: '計画',
         kindIdle: 'アイドルでの確認',
         kindDrive: '走行',
@@ -66,7 +95,7 @@ const TEXT = {
         cams: 'いまのカム',
         actual: '実角', target: 'マップの目標', held: 'DS2 で保持中', free: 'マップのまま',
         idleTitle: 'アイドルでの最初の確認',
-        idleWhy: '走行の計画の前に一度だけ。停車中に VANOS の学習だけを消してから（ADAPT タブ）、アイドルで確かめます。',
+        idleWhy: '走行の計画の前に、車ごとに一度だけ。上のボタンで VANOS の学習値を消し、記録を始めて、アイドルで確かめます。',
         i1: '① 指令が受理され、実角がその角度へ動いた',
         i2: '② 止めるから、マップへ戻ったと確かめるまでの秒数',
         i3: '③ 記録を続けたまま、何で外れたか',
@@ -90,28 +119,50 @@ interface Props {
     canCommand: boolean;
     /** A VANOS-mode record is running (the cam test needs its samples). */
     recording: boolean;
-    /** The plan the editor starts from (an estimate's test); null = the usual two-step example. */
+    /** The plan the editor starts from (an estimate's test); null = the car's map at idle, 5° off. */
     initialPlan?: CamPlan | null;
+    /** Clear the VANOS adaptation and read it back (useDmeLink.resetVanosAdaptations); null while
+     *  it cannot run (not connected, or a record is running). */
+    onClearVanos?: (() => Promise<AdaptationSnapshot | null>) | null;
 }
 
-export default function VanosCamTest({ cam, canCommand, recording, initialPlan }: Props) {
+/** The plan the editor opens with: the map's own angles at idle, intake 5° off, then exhaust 4° off
+ *  as well. The map's angles are the controller's `mapHere` (a mean over the last seconds: at idle
+ *  one sample's lookup wanders by degrees), so the plan it opens with is one it will arm. Blank
+ *  (the map) when no BIN is read. */
+function examplePlan(cam: CamTest): CamStep[] {
+    const m = cam.maps;
+    if (!m) return [blankStep(1)];
+    const here = cam.controller.mapHere() ?? { intake: vanosMapTarget(m.intake, 900, 0), exhaust: vanosMapTarget(m.exhaust, 900, 0) };
+    const toward = (v: number, by: number, lo: number, hi: number) => {
+        const a = Math.round(v) - by;
+        return a >= lo ? a : Math.min(hi, Math.round(v) + by);
+    };
+    const intake = toward(here.intake, 5, 0, 60);
+    const exhaust = toward(here.exhaust, 4, 0, 45);
+    return [
+        { n: 1, intake, exhaust: null, moveMaxRo: 5, label: '' },
+        { n: 2, intake, exhaust, moveMaxRo: 5, label: '' },
+    ];
+}
+
+export default function VanosCamTest({ cam, canCommand, recording, initialPlan, onClearVanos }: Props) {
     const lang = useDialogLang();
     const t = TEXT[lang];
     const st = cam.state;
     // A simulation's test (FIELD TEST's PLAN) arrives as `initialPlan`; the tab remounts this section with it,
     // so it is the editor's starting point and stays editable like any typed plan.
     const [kind, setKind] = useState<CamPlan['kind']>(initialPlan?.kind ?? 'idle');
-    const [steps, setSteps] = useState<CamStep[]>(initialPlan?.steps.map(s => ({ ...s })) ?? [
-        { n: 1, intake: 30, exhaust: null, moveMaxRo: 5, label: '' },
-        { n: 2, intake: 30, exhaust: 15, moveMaxRo: 5, label: '' },
-    ]);
+    const [steps, setSteps] = useState<CamStep[]>(() => initialPlan?.steps.map(s => ({ ...s })) ?? examplePlan(cam));
+    const [clearState, setClearState] = useState<'idle' | 'busy' | 'failed' | { intake: string; exhaust: string }>('idle');
+    const [notNow, setNotNow] = useState<string[]>([]);
     const [outcome, setOutcome] = useState<string | null>(null);
     const [latest, setLatest] = useState<LiveMeasurement | null>(null);
     const [unplug, setUnplug] = useState(false);
 
     // The last sample, on this tab's own clock — the page does not re-render per sample.
     useEffect(() => {
-        const h = setInterval(() => setLatest(cam.latest()), 500);
+        const h = setInterval(() => { setLatest(cam.latest()); setNotNow(cam.controller.uncheckedNow()); }, 500);
         return () => clearInterval(h);
     }, [cam]);
 
@@ -121,7 +172,26 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
     const editable = !held;
 
     const setCell = (i: number, key: 'intake' | 'exhaust' | 'moveMaxRo' | 'label', v: string) => {
-        setSteps(prev => prev.map((s, j) => (j !== i ? s : key === 'label' ? { ...s, label: v } : key === 'moveMaxRo' ? { ...s, moveMaxRo: num(v) ?? 0 } : { ...s, [key]: num(v) })));
+        // A typed angle is no longer the angle the simulation computed: its expected air goes with it.
+        setSteps(prev => prev.map((s, j) => (j !== i ? s : key === 'label' ? { ...s, label: v } : key === 'moveMaxRo' ? { ...s, moveMaxRo: num(v) ?? 0 } : { ...s, [key]: num(v), expectedPct: null })));
+    };
+    /** The place a driving step is for (rpm and RO): what `arm` checks the angle against. */
+    const setAt = (i: number, key: 'rpm' | 'ro', v: string) => {
+        setSteps(prev => prev.map((s, j) => {
+            if (j !== i) return s;
+            const at = { rpm: s.at?.rpm ?? 0, ro: s.at?.ro ?? 0, [key]: num(v) ?? 0 };
+            return { ...s, at: at.rpm > 0 ? at : undefined, expectedPct: null };
+        }));
+    };
+    const clearVanos = async () => {
+        if (!onClearVanos) return;
+        setClearState('busy');
+        const snap = await onClearVanos();
+        const read = (sym: string) => {
+            const v = snap?.readings.find(r => r.symbol === sym)?.value;
+            return typeof v === 'number' ? v.toFixed(1) : '—';
+        };
+        setClearState(snap ? { intake: read('evan1_adap'), exhaust: read('avan1_adap') } : 'failed');
     };
 
     const arm = () => {
@@ -151,7 +221,9 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
     };
 
     const rung = (r: IdleTestRecord['releasedBy']) => (r === 'keepAliveStopped' ? t.rungKa : r === 'diagnosticEnded' ? t.rungDiag : t.rungNone);
-    const idleReady = moved && st.plan?.kind === 'idle' && st.phase === 'stopped' && (st.releasedBy === 'keepAliveStopped' || st.releasedBy === 'diagnosticEnded') && unplug;
+    // ② ③ from the last confirmed return of an idle plan, not from the last stop: ④ is a stop too.
+    const ret = cam.idleReturn;
+    const idleReady = moved && !!ret && unplug;
 
     return (
         <section className="space-y-3 rounded bg-slate-900 p-3">
@@ -169,6 +241,8 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
             {!canCommand && <p className="text-[11px] text-amber-400">{t.noLink}</p>}
             {canCommand && !recording && <p className="text-[11px] text-amber-400">{t.needRecord}</p>}
             <p className="text-[11px] text-slate-500" title={GATE_UNCHECKED.join(', ')}>{t.unchecked}</p>
+            <p className="text-[11px] leading-relaxed text-slate-500">{t.limits(cam.controller.limits)}</p>
+            {recording && notNow.length > 0 && <p className="text-[11px] leading-relaxed text-amber-400">{t.notNow}{notNow.join('、')}</p>}
 
             <p className={`text-[11px] leading-relaxed ${st.phase === 'mapFollow' || st.stopReason && st.stopReason !== 'operator' ? 'text-amber-400' : 'text-slate-200'}`}>{st.message}</p>
             {outcome && outcome !== st.message && <p className="text-[11px] text-amber-400">{outcome}</p>}
@@ -194,7 +268,9 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                     <thead>
                         <tr className="text-left text-slate-500">
                             <th className="font-normal">{t.step}</th><th className="font-normal">{t.intake}</th><th className="font-normal">{t.exhaust}</th>
-                            <th className="font-normal">{t.ro}</th><th className="font-normal">{t.note}</th><th />
+                            <th className="font-normal">{t.ro}</th>
+                            {kind === 'drive' && <><th className="font-normal">{t.atRpm}</th><th className="font-normal">{t.atRo}</th></>}
+                            <th className="font-normal">{t.note}</th><th />
                         </tr>
                     </thead>
                     <tbody>
@@ -211,6 +287,16 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                                         />
                                     </td>
                                 ))}
+                                {kind === 'drive' && (['rpm', 'ro'] as const).map(k => (
+                                    <td key={k}>
+                                        <input
+                                            className="w-16 rounded bg-slate-800 px-1 font-mono disabled:opacity-50"
+                                            disabled={!editable}
+                                            value={s.at ? String(s.at[k]) : ''}
+                                            onChange={e => setAt(i, k, e.target.value)}
+                                        />
+                                    </td>
+                                ))}
                                 <td>
                                     <input className="w-full rounded bg-slate-800 px-1 disabled:opacity-50" disabled={!editable} value={s.label ?? ''} onChange={e => setCell(i, 'label', e.target.value)} />
                                 </td>
@@ -222,9 +308,10 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                         ))}
                     </tbody>
                 </table>
+                <p className="text-[11px] leading-relaxed text-slate-500">{t.rules(CAM_CONTROLLER_DEFAULTS.windowDeg, CAM_CONTROLLER_DEFAULTS.maxStepDegNoSim, CAM_CONTROLLER_DEFAULTS.maxStepPct, CAM_CONTROLLER_DEFAULTS.maxTotalPct)}</p>
                 <div className="flex flex-wrap items-center gap-3">
                     <button type="button" disabled={!editable} className={`${LABEL} text-slate-400 hover:text-slate-200 disabled:opacity-30 max-[899px]:min-h-[40px]`}
-                        onClick={() => setSteps(prev => [...prev, { ...blankStep(prev.length + 1), intake: prev.at(-1)?.intake ?? null, exhaust: prev.at(-1)?.exhaust ?? null }])}>{t.add}</button>
+                        onClick={() => setSteps(prev => [...prev, { ...blankStep(prev.length + 1), intake: prev.at(-1)?.intake ?? null, exhaust: prev.at(-1)?.exhaust ?? null, at: prev.at(-1)?.at }])}>{t.add}</button>
                     <button type="button" disabled={!editable || !canCommand || !recording} onClick={arm}
                         className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}>
                         <ShieldCheck className="w-3 h-3" />{t.arm}
@@ -237,23 +324,36 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
             </div>
 
             <div className="space-y-1 border-t border-slate-800 pt-2">
+                <div className={`${LABEL} text-slate-500`}>{t.clearTitle}</div>
+                <p className="text-[11px] leading-relaxed text-slate-500">{t.clearWhat}</p>
+                <button type="button" disabled={!onClearVanos || recording || held || clearState === 'busy'} onClick={() => { void clearVanos(); }}
+                    className={`${LABEL} text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}>
+                    {clearState === 'busy' ? t.clearing : t.clear}
+                </button>
+                {!onClearVanos && <p className="text-[11px] text-slate-500">{t.clearNeeds}</p>}
+                {clearState === 'failed' && <p className="text-[11px] text-amber-400">{t.clearFailed}</p>}
+                {typeof clearState === 'object' && <p className="text-[11px] text-emerald-400">{t.cleared(clearState.intake, clearState.exhaust)}</p>}
+            </div>
+
+            <div className="space-y-1 border-t border-slate-800 pt-2">
                 <div className={`${LABEL} text-slate-500`}>{t.idleTitle}</div>
-                {cam.controller.idleTestPassed
+                {!cam.hasCar && <p className="text-[11px] text-amber-400">{t.noCar}</p>}
+                {cam.idlePassed
                     ? <p className="text-[11px] text-emerald-400">{t.passed}{cam.idleTest ? ` (${cam.idleTest.at.slice(0, 10)}, ${rung(cam.idleTest.releasedBy)}${cam.idleTest.returnSeconds !== null ? `, ${cam.idleTest.returnSeconds.toFixed(1)} s` : ''})` : ''}</p>
                     : (
                         <>
                             <p className="text-[11px] text-slate-500">{t.idleWhy}</p>
                             <div className="text-[11px] text-slate-300">{moved ? '✓' : '○'} {t.i1}</div>
-                            <div className="text-[11px] text-slate-300">{st.releasedAfterMs !== null && st.plan?.kind === 'idle' ? '✓' : '○'} {t.i2}：<span className="font-mono">{st.releasedAfterMs !== null && st.plan?.kind === 'idle' ? (st.releasedAfterMs / 1000).toFixed(1) : '—'}</span></div>
-                            <div className="text-[11px] text-slate-300">{st.plan?.kind === 'idle' && st.releasedBy && st.releasedBy !== 'none' ? '✓' : '○'} {t.i3}：{rung(st.plan?.kind === 'idle' ? st.releasedBy : null)}</div>
+                            <div className="text-[11px] text-slate-300">{ret?.releasedAfterMs != null ? '✓' : '○'} {t.i2}：<span className="font-mono">{ret?.releasedAfterMs != null ? (ret.releasedAfterMs / 1000).toFixed(1) : '—'}</span></div>
+                            <div className="text-[11px] text-slate-300">{ret ? '✓' : '○'} {t.i3}：{rung(ret?.releasedBy ?? null)}</div>
                             <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
                                 <input type="checkbox" checked={unplug} onChange={e => setUnplug(e.target.checked)} />{t.i4}
                             </label>
-                            <button type="button" disabled={!idleReady}
+                            <button type="button" disabled={!idleReady || !cam.hasCar}
                                 className={`${LABEL} text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}
                                 onClick={() => cam.saveIdleTest({
-                                    at: new Date().toISOString(), moved, returnSeconds: st.releasedAfterMs === null ? null : st.releasedAfterMs / 1000,
-                                    releasedBy: st.releasedBy, unplugReleases: unplug,
+                                    at: new Date().toISOString(), moved, returnSeconds: ret?.releasedAfterMs == null ? null : ret.releasedAfterMs / 1000,
+                                    releasedBy: ret?.releasedBy ?? null, unplugReleases: unplug,
                                 })}>{t.save}</button>
                         </>
                     )}

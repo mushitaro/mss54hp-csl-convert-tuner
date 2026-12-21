@@ -9,6 +9,7 @@ import type { CamTest } from '@/hooks/useCamTest';
 import type { VanosChange as Change } from '@/hooks/useVanosChange';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { CheckResult } from '@/lib/vanos/change';
+import type { VanosRunInput } from '@/lib/vanos/baseline';
 import { estimateMayWrite } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import { lookup, type DiffPair, type Layer } from '@/lib/vanos/simLayers';
@@ -77,9 +78,12 @@ interface Props {
     vanosChange: Change;
     vanosDryCheck: () => CheckResult | null;
     vanosLock: string | null;
+    /** The open session and its runs: CHANGE reads λ at the points the last write named (D12). */
+    sessionId: string | null;
+    loadRuns: (() => Promise<VanosRunInput[]>) | null;
 }
 
-export default function VanosDifference({ tabs, estimates, hasBinary, onRead, zoom, camTest, vanosChange, vanosDryCheck, vanosLock }: Props) {
+export default function VanosDifference({ tabs, estimates, hasBinary, onRead, zoom, camTest, vanosChange, vanosDryCheck, vanosLock, sessionId, loadRuns }: Props) {
     const t = TEXT[useDialogLang()];
     const { diff, setDiff, diffView, sim } = tabs;
     const pick = React.useCallback((row: number, col: number) => setDiff(d => {
@@ -104,7 +108,7 @@ export default function VanosDifference({ tabs, estimates, hasBinary, onRead, zo
             </div>
             <div className="space-y-1 px-3 py-1.5 text-[10px] leading-relaxed [@media(max-height:560px)]:py-1">
                 <div className="text-slate-400 [@media(max-height:560px)]:hidden">{diff.pair === 'simBase' ? t.noteSim(layer) : t.noteActual}</div>
-                <div><SimSourceLine sim={sim} matches={tabs.matches} elsewhere={tabs.elsewhere} /></div>
+                <div><SimSourceLine sim={sim} matches={tabs.matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} /></div>
             </div>
             <BadEstimates list={estimates} />
             {/* A stated height rather than flex-1: RESULT and CHANGE follow it in the same scroll, and
@@ -138,8 +142,9 @@ export default function VanosDifference({ tabs, estimates, hasBinary, onRead, zo
                         </div>
                     </div>
                 )}
-                <VanosResult cam={camTest} estimate={tabs.testFill} />
-                <VanosChange change={vanosChange} cam={camTest} dryCheck={vanosDryCheck} lockReason={vanosLock} />
+                <VanosResult results={tabs.stepsVsSim} estimate={tabs.testFill} />
+                <VanosChange change={vanosChange} cam={camTest} dryCheck={vanosDryCheck} lockReason={vanosLock} sessionId={sessionId} loadRuns={loadRuns}
+                    sim={() => (tabs.testFill ? { fill: tabs.testFill, steps: tabs.stepsVsSim() } : null)} />
             </div>
         </div>
     );

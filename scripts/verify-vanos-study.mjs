@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { axisChanges, checkBaseV2, compareTest, estimateMayWrite, fillView, parseEstimateV2, planFor, proposalAxes, testFillView } from '../src/lib/vanos/estimateV2.ts';
+import { axisChanges, checkBaseV2, compareTest, estimateMayWrite, fillView, parseEstimateV2, partLoadFirst, planFor, proposalAxes, testFillView } from '../src/lib/vanos/estimateV2.ts';
 import { cellEffects } from '../src/lib/vanos/checks.ts';
 import { scoreSteps } from '../src/lib/vanos/score.ts';
 import { CHANGE_TABLES, axesFor, checkBuild, nearestVanosCell, planChange, rebuildOnAxes, readVanosAxes } from '../src/lib/vanos/change.ts';
@@ -192,27 +192,60 @@ if (!existsSync(`${DATA}/estimate.json`)) {
     console.log('\n[the test as a step-1 plan]');
     const c3100 = s.test.cells.find(c => c.rpm === 3100 && c.cam === 'intake');
     const plan = planFor(s, c3100);
-    check('a driving plan of four steps', plan.kind === 'drive' && plan.steps.length === 4 && plan.steps.every((st, i) => st.n === i + 1));
-    check('intake 70 / 85 / 100 / 70 → 0 / 15 / 30 / 0 °KW', JSON.stringify(plan.steps.map(st => st.intake)) === '[0,15,30,0]');
+    // The file's steps are 70 / 85 / 100 / 70 (0 / 15 / 30 °KW), simulated at +7.4..+12.9 % and
+    // +11.9..+26.1 %: larger than the limits a plan is held to (10 % a step, +15 % in all, 15° from the
+    // car's map). The plan is made to fit them (2026-12-21; until then the app refused to arm it).
+    const kws = plan.steps.map(st => st.intake);
+    check('a driving plan, numbered from 1', plan.kind === 'drive' && plan.steps.length >= 3 && plan.steps.every((st, i) => st.n === i + 1), JSON.stringify(kws));
+    check('it starts and ends on the reference (70 → 0 °KW) and goes to the file\'s 85 (15 °KW)', kws[0] === 0 && kws.at(-1) === 0 && kws.includes(15), JSON.stringify(kws));
+    check('the file\'s 100 (30 °KW, simulated up to +26.1 %) is left out and named', !kws.includes(30) && (plan.leftOut ?? []).length === 1 && /100/.test(plan.leftOut[0]), JSON.stringify(plan.leftOut));
+    const pcts = [{ min: 0, max: 0 }, ...plan.steps.map(st => st.expectedPct)];
+    check('no step changes the simulated air by more than 10 %, none is above +15 %',
+        pcts.every((e, i) => i === 0 || (e && pcts[i - 1] && Math.max(Math.abs(e.max - pcts[i - 1].max), Math.abs(e.min - pcts[i - 1].min)) <= 10 && e.max <= 15)), JSON.stringify(pcts));
+    check('the steps in between say that their simulated value is a straight line between the computed ones', plan.steps.filter(st => ![0, 15].includes(st.intake)).every(st => /間の段/.test(st.label)));
     check('the exhaust stays on the map in every step', plan.steps.every(st => st.exhaust === null));
     check('every angle is one the map can store', plan.steps.every(st => isStorable('intake', st.intake)));
     check('the cams move only at the file\'s low opening', plan.steps.every(st => st.moveMaxRo === s.test.move_max_ro));
-    const exPlan = planFor(s, { ...c3100, cam: 'exhaust', steps: [{ angle_display: 87, role: 'reference', expected: null }, { angle_display: 98, role: 'test', expected: null }] });
-    check('an exhaust cell moves the exhaust only, 87 / 98 → 41 / 30 °KW', JSON.stringify(exPlan.steps.map(st => [st.intake, st.exhaust])) === '[[null,41],[null,30]]');
+    const exPlan = planFor(s, { ...c3100, cam: 'exhaust', car_angles: { ...c3100.car_angles, exhaust: 87 }, steps: [{ angle_display: 87, role: 'reference', expected: null }, { angle_display: 98, role: 'test', expected: null }] });
+    const exKw = exPlan.steps.map(st => st.exhaust);
+    check('an exhaust cell moves the exhaust only, 87 → 98 (41 → 30 °KW), in moves of 5° at most where the file computed nothing',
+        exPlan.steps.every(st => st.intake === null) && exKw[0] === 41 && exKw.at(-1) === 30 && exKw.every((a, i) => i === 0 || Math.abs(a - exKw[i - 1]) <= 5), JSON.stringify(exKw));
 
     const deps = {
         link: { async setVanosTarget() { return { ok: true }; }, async keepAlive() { return true; }, async endDiagnosticMode() {} },
         now: () => 0, async sleep() {}, setInterval: () => 1, clearInterval() {}, mapTarget: () => ({ intake: 0, exhaust: 41 }),
     };
+    const parked = { rpm: 800, rawLoad: 3, coolantTemp: 90, vehicleSpeed: 0, evan1Ist: 0, evanSoll: 0, avan1Ist: 41, avanSoll: 41, evan1St: 0x88, avan1St: 0x88 };
     const ctl = new CamTestController(deps, {}, false);
-    ctl.onSample({ rpm: 800, rawLoad: 3, coolantTemp: 90, vehicleSpeed: 0, evan1Ist: 0, evanSoll: 0, avan1Ist: 41, avanSoll: 41, evan1St: 0x88, avan1St: 0x88 });
+    ctl.onSample(parked);
     check('the controller refuses it before the idle test', ctl.arm(plan).refusal === 'idleTestFirst');
     ctl.markIdleTestPassed();
-    const armed = ctl.arm(planFor(s, s.test.cells.find(c => c.rpm === 3500)));
-    check('and arms it parked after the idle test', armed.ok, armed.message);
+    const c3500 = s.test.cells.find(c => c.rpm === 3500);
+    const p3500 = planFor(s, c3500);
+    const before = ctl.arm(p3500);
+    if (c3500.ro >= 85) check('a full-load cell is refused until its angles were compared at part load', before.refusal === 'partLoadFirst', before.message);
+    for (const c of s.test.cells) {
+        // The car's map where the cell is: the angles the file says the car holds there.
+        const here = { intake: c.car_angles.intake - 70, exhaust: 128 - c.car_angles.exhaust };
+        const ctl2 = new CamTestController({ ...deps, mapTarget: () => here, partLoadCompared: () => true }, {}, false);
+        ctl2.onSample({ ...parked, evan1Ist: here.intake, evanSoll: here.intake, avan1Ist: here.exhaust, avanSoll: here.exhaust }); ctl2.markIdleTestPassed();
+        const p = planFor(s, c);
+        const armed = ctl2.arm(p);
+        check(`${c.rpm} · RO ${c.ro} · ${c.cam}: the plan made from the file arms, parked, after the idle test and the part-load comparison`, armed.ok,
+            `${armed.message} | ${c.cam} ${p.steps.map(st => st[c.cam]).join(' ')} | left out: ${(p.leftOut ?? []).join(' / ') || 'none'}`);
+    }
+    // The same angles at part load first: on a map like the car's (intake 25° at RO 20, 15° at RO 30,
+    // 0° at full load), RO 30 is the lowest opening whose window holds both 8° and 15°.
+    const mapAt = ro => (ro >= 65 ? 0 : ro >= 45 ? 8 : ro >= 30 ? 15 : 25);
+    const first = partLoadFirst(plan, mapAt);
+    const fKw = first?.steps.map(st => st.intake) ?? [];
+    check('a full-load plan as part-load steps first: RO 30, from the map\'s angle there and back, through every angle the full-load plan moves to, 5° a move at most',
+        !!first && first.ro === 30 && fKw[0] === 15 && fKw.at(-1) === 15 && kws.filter(a => a !== 0).every(a => fKw.includes(a))
+        && fKw.every((a, i) => i === 0 || Math.abs(a - fKw[i - 1]) <= 5) && first.steps.every(st => st.at.ro === 30 && st.expectedPct === null), JSON.stringify(fKw));
 
     console.log('\n[the car against the calculation]');
-    const held = (rpm, intake, ratio, exhaust = null) => ({ n: 1, intake, exhaust, rpm, ro: 80, heldN: 20, baseN: 20, ratio, missing: null });
+    // RO 98: the file's cells are full-load cells, and a full-load cell counts only steps held at full load (TEST_MATCH).
+    const held = (rpm, intake, ratio, exhaust = null) => ({ n: 1, intake, exhaust, rpm, ro: 98, heldN: 20, baseN: 20, ratio, missing: null });
     const r = compareTest(s, [
         held(3110, 15, 1.10),            // 3,100 · 85: inside +7.4..+12.9
         held(3090, 15, 1.12),

@@ -9,18 +9,31 @@
  * tab only shows it and asks it things.
  *
  * Also kept here, because they are facts about the car rather than the screen:
- *   - the reference ignition for a cell, learned from samples taken while nothing was commanded
- *     (the stop condition "ignition 4° or more under the reference" needs one);
- *   - whether the first idle test passed, and what it found (localStorage, per browser).
+ *   - the reference ignition for a cell, learned from samples taken while the cams were on the map
+ *     (the stop condition "ignition 4° or more under the reference" needs one). It belongs to the
+ *     three tables it was learned on, and starts again when they change;
+ *   - whether the first idle test passed, and what it found (localStorage, per browser and per car:
+ *     `carKey`, the first session of the open session's chain).
+ *
+ * What a sample counts as — at the step, on the map, or neither — is read off the CAR in that
+ * sample (`camStateOf`: the override bits and the actual angles), and each sample is tagged with
+ * the three tables the car held (independent review, 2026-12-21: a DME that had let go still gave
+ * "held" samples, and map-side samples from before a write were compared with steps after it).
+ * The image is the car's (the car image), not the session's BASE.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LiveMeasurement } from '@/lib/dme-link/types';
 import { CamTestController, type CamLink, type CamState, type GateSample } from '@/lib/vanos/camController';
+import { camStateOf, type Cam } from '@/lib/vanos/camCommand';
 import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
-import { stepRatios, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
+import { tablesFingerprint } from '@/lib/vanos/change';
+import { stepRatios, STEP_RESULT_DEFAULTS, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
 
 const IGNITION_KEYS = ['ignitionAngle1', 'ignitionAngle2', 'ignitionAngle3', 'ignitionAngle4', 'ignitionAngle5', 'ignitionAngle6'] as const;
-const IDLE_TEST_KEY = 'tuner.vanos.idleTest';
+/** Per car: { [carKey]: IdleTestRecord }. */
+const IDLE_TEST_KEY = 'tuner.vanos.idleTest.v2';
+/** The one record kept for the whole browser until 2026-12-21: not tied to a car, so dropped. */
+const IDLE_TEST_LEGACY_KEY = 'tuner.vanos.idleTest';
 
 /** What the first idle test found (design §3.5 ① – ④). */
 export interface IdleTestRecord {
@@ -50,6 +63,7 @@ type VanosMaps = { intake: VanosMap; exhaust: VanosMap } | null;
  */
 class CamTestHost {
     private maps: VanosMaps = null;
+    private table: string | null = null;
     private mark: ((text: string) => void) | undefined;
     /** cell → [sum, n] of mean ignition while nothing was commanded. */
     readonly ignition = new Map<string, [number, number]>();
@@ -58,11 +72,16 @@ class CamTestHost {
     latest: LiveMeasurement | null = null;
     private listeners = new Set<(s: CamState) => void>();
     private idleMovedListeners = new Set<() => void>();
+    private idleReturnListeners = new Set<(r: IdleReturn) => void>();
     readonly controller: CamTestController;
-    /** What step 1 measured (lib/vanos/stepResult): the samples with their λ integrators, and when
-     *  each step was held. Cleared when a new plan is armed. ~25 min at four samples a second. */
+    /** What step 1 measured (lib/vanos/stepResult): the samples with their λ integrators (~25 min
+     *  at four samples a second), and when each step was held. Kept across plans: RESULT grades a
+     *  cell on two runs or more, and FIELD TEST compares every cell, so arming the next cell's plan
+     *  must not take the last one's steps away (it did until 2026-12-21: verify:vanos-workflow 5.0).
+     *  A finished step whose samples are about to leave the buffer is computed once and kept. */
     private stepSamples: StepSample[] = [];
     private stepWindows: StepWindow[] = [];
+    private stepsDone: StepRatio[] = [];
 
     constructor(link: CamLink) {
         let prev: CamState | null = null;
@@ -82,12 +101,20 @@ class CamTestHost {
                 const r = this.ignition.get(cellKey(smp.rpm, smp.rawLoad));
                 return r && r[1] >= 3 ? r[0] / r[1] : null;
             },
+            // A full-load step is armed only where the same angle has a part-load result on the
+            // tables the car holds now (design §3.5).
+            partLoadCompared: (cam: Cam, degKw: number, rpm: number) => this.partLoadCompared(cam, degKw, rpm),
             onChange: next => {
                 // The record carries the transitions as marks, so a run says on its own samples which
                 // step was sent, when it arrived and how it stopped.
                 if (this.mark && prev) this.markTransition(prev, next, this.mark);
                 if (prev) this.trackSteps(prev, next);
                 if (next.plan?.kind === 'idle' && next.phase === 'holding') this.idleMovedListeners.forEach(f => f());
+                if (next.plan?.kind === 'idle' && next.phase === 'stopped' && prev?.phase !== 'stopped'
+                    && (next.releasedBy === 'keepAliveStopped' || next.releasedBy === 'diagnosticEnded')) {
+                    const r: IdleReturn = { releasedBy: next.releasedBy, releasedAfterMs: next.releasedAfterMs };
+                    this.idleReturnListeners.forEach(f => f(r));
+                }
                 prev = next;
                 this.listeners.forEach(f => f(next));
             },
@@ -95,17 +122,40 @@ class CamTestHost {
     }
 
     setMaps(maps: VanosMaps) { this.maps = maps; }
+    /** The three tables of the image the maps come from: each step is tagged with them. */
+    setTable(fp: string | null) {
+        // The reference ignition was learned on the old map's cam angles: it is not this map's.
+        if (fp !== this.table) this.ignition.clear();
+        this.table = fp;
+    }
+
+    /** The mean λ integrator on the map's own angles at a point, on one table (earlier.ts MapSideAt). */
+    mapSideAt(table: string, rpm: number, ro: number): number | null {
+        const o = STEP_RESULT_DEFAULTS;
+        const v = this.stepSamples.filter(s => s.free && s.table === table && Math.abs(s.rpm - rpm) <= o.rpmBand
+            && (ro >= o.fullLoadRo ? s.ro >= o.fullLoadRo : Math.abs(s.ro - ro) <= o.roBand)).map(s => s.stft);
+        return v.length >= o.minSamples ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    }
     setMark(mark: ((text: string) => void) | undefined) { this.mark = mark; }
 
-    subscribe(f: (s: CamState) => void, moved: () => void): () => void {
+    subscribe(f: (s: CamState) => void, moved: () => void, returned: (r: IdleReturn) => void): () => void {
         this.listeners.add(f);
         this.idleMovedListeners.add(moved);
-        return () => { this.listeners.delete(f); this.idleMovedListeners.delete(moved); };
+        this.idleReturnListeners.add(returned);
+        return () => { this.listeners.delete(f); this.idleMovedListeners.delete(moved); this.idleReturnListeners.delete(returned); };
     }
 
     sample(s: LiveMeasurement) {
         const st = this.controller.state;
-        const free = st.sent.intake === null && st.sent.exhaust === null && st.phase !== 'mapFollow';
+        // What the car says the cams are doing in this sample. Asked of the car, not of what this
+        // side sent: only a sample the car confirms is "at the step" or "on the map".
+        const nothingSent = st.sent.intake === null && st.sent.exhaust === null;
+        const state = st.phase === 'holding' && st.command
+            ? (camStateOf(s, st.command) === 'held' ? 'held' : null)
+            : nothingSent && st.phase !== 'mapFollow' && st.phase !== 'stopping' && st.phase !== 'moving'
+                ? (camStateOf(s, { intake: null, exhaust: null }) === 'free' ? 'free' : null)
+                : null;
+        const free = state === 'free';
         const ig = meanIgnition(s);
         if (free && ig !== null && typeof s.rpm === 'number' && typeof s.rawLoad === 'number') {
             const k = cellKey(s.rpm, s.rawLoad);
@@ -115,27 +165,50 @@ class CamTestHost {
         this.controller.onSample({ ...s, ignition: ig ?? undefined });
         this.latest = s;
         const stft = [s.stft1, s.stft2].filter((v): v is number => typeof v === 'number');
-        if (stft.length && typeof s.rpm === 'number' && typeof s.rawLoad === 'number') {
-            this.stepSamples.push({ atMs: performance.now(), rpm: s.rpm, ro: s.rawLoad, stft: stft.reduce((a, b) => a + b, 0) / stft.length, free });
-            if (this.stepSamples.length > 6000) this.stepSamples.splice(0, this.stepSamples.length - 6000);
+        if (state && stft.length && typeof s.rpm === 'number' && typeof s.rawLoad === 'number') {
+            // When the integrator was READ, not when the sample was handed over: the trim is one of
+            // the first things a poll reads and the sample arrives up to 0.4 s later, which is as
+            // long as the sensor's own delay (LiveMeasurement.stftAtS; pullRange.ts reads timing).
+            const now = performance.now();
+            const late = typeof s.stftAtS === 'number' && typeof s.time === 'number' ? Math.max(0, (s.time - s.stftAtS) * 1000) : 0;
+            this.stepSamples.push({ atMs: now - late, rpm: s.rpm, ro: s.rawLoad, stft: stft.reduce((a, b) => a + b, 0) / stft.length, banks: stft, free, table: this.table });
+            if (this.stepSamples.length > 6000) {
+                const cut = this.stepSamples[this.stepSamples.length - 6000].atMs;
+                const leaving = this.stepWindows.filter(w => w.leftAtMs !== null && w.arrivedAtMs < cut);
+                if (leaving.length) {
+                    this.stepsDone.push(...stepRatios(this.stepSamples, leaving, performance.now()));
+                    this.stepWindows = this.stepWindows.filter(w => !leaving.includes(w));
+                }
+                this.stepSamples.splice(0, this.stepSamples.length - 6000);
+            }
         }
     }
 
     /** Step 1's result so far, computed on demand (the screen polls it). */
+    /** Whether this angle has a part-load result near this rpm on the tables the car holds now:
+     *  what a full-load step needs before it is armed (design §3.5). */
+    partLoadCompared(cam: Cam, degKw: number, rpm: number): boolean {
+        return this.results().some(r =>
+            r.ratio !== null && !r.pull && r.table === this.table && r.ro !== null && r.ro < STEP_RESULT_DEFAULTS.fullLoadRo
+            && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null && Math.abs(r[cam]! - degKw) <= 1);
+    }
     results(): StepRatio[] {
-        return stepRatios(this.stepSamples, this.stepWindows, performance.now());
+        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now())];
     }
 
     private trackSteps(prev: CamState, next: CamState) {
         const t = performance.now();
-        if (next.phase === 'armed' && prev.phase !== 'armed') { this.stepWindows = []; return; }
         const open = this.stepWindows[this.stepWindows.length - 1];
         // Left: a new command went out, or the stop began.
         if (open && open.leftAtMs === null && (next.command !== prev.command || next.phase === 'stopping' || next.phase === 'stopped')) {
             open.leftAtMs = t;
         }
         if (next.phase === 'holding' && prev.phase !== 'holding') {
-            this.stepWindows.push({ n: next.step, intake: next.sent.intake, exhaust: next.sent.exhaust, arrivedAtMs: t, leftAtMs: null });
+            this.stepWindows.push({
+                n: next.step, intake: next.sent.intake, exhaust: next.sent.exhaust, arrivedAtMs: t, leftAtMs: null,
+                at: next.plan?.steps[next.step - 1]?.at ?? null,
+                table: this.table,
+            });
         }
     }
 
@@ -153,33 +226,57 @@ class CamTestHost {
     }
 }
 
+/**
+ * ② and ③ of the idle test: the last stop of an idle plan that was confirmed back on the map, and
+ * by which rung. Kept apart from the controller's state because ④ (pulling the cable) is a stop too,
+ * one that cannot confirm anything: read off the state, it wiped ② and ③ and the record could not be
+ * saved without doing ① – ③ again (workflow simulation, verify:vanos-workflow 2.9).
+ */
+export interface IdleReturn { releasedBy: 'keepAliveStopped' | 'diagnosticEnded'; releasedAfterMs: number | null }
+
 const passed = (rec: IdleTestRecord) => rec.moved && !!rec.releasedBy && rec.releasedBy !== 'none' && rec.unplugReleases;
 
-export function useCamTest(camLink: CamLink, binary: ArrayBuffer | null, onMark?: (text: string) => void) {
+function loadIdleTests(): Record<string, IdleTestRecord> {
+    try {
+        const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(IDLE_TEST_KEY);
+        const v = raw ? JSON.parse(raw) : null;
+        return v && typeof v === 'object' ? (v as Record<string, IdleTestRecord>) : {};
+    } catch { return {}; }
+}
+
+/**
+ * `image` is the image the car holds (the car image; the BASE in a session never written): the maps
+ * the cams follow and the three tables each sample and step is tagged with. `carKey` names the car
+ * (the first session of the open session's chain); the idle test is kept under it.
+ */
+export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?: (text: string) => void, carKey: string | null = null) {
     const [host] = useState(() => new CamTestHost(camLink));
     const ctl = host.controller;
     const maps = useMemo<VanosMaps>(() => {
-        if (!binary) return null;
-        const img = new Uint8Array(binary);
+        if (!image) return null;
+        const img = new Uint8Array(image);
         const intake = readVanosMap(img, 'intake');
         const exhaust = readVanosMap(img, 'exhaust');
         return intake && exhaust ? { intake, exhaust } : null;
-    }, [binary]);
+    }, [image]);
     useEffect(() => { host.setMaps(maps); }, [host, maps]);
+    const table = useMemo(() => (image ? tablesFingerprint(new Uint8Array(image)) : null), [image]);
+    useEffect(() => { host.setTable(table); }, [host, table]);
     useEffect(() => { host.setMark(onMark); }, [host, onMark]);
 
     const [state, setState] = useState<CamState>(() => ctl.state);
     /** ① of the idle test: an idle plan's step arrived at least once since this page opened. */
     const [idleMoved, setIdleMoved] = useState(false);
-    useEffect(() => host.subscribe(setState, () => setIdleMoved(true)), [host]);
+    const [idleReturn, setIdleReturn] = useState<IdleReturn | null>(null);
+    useEffect(() => host.subscribe(setState, () => setIdleMoved(true), setIdleReturn), [host]);
 
-    const [idleTest, setIdleTest] = useState<IdleTestRecord | null>(() => {
-        try {
-            const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(IDLE_TEST_KEY);
-            return raw ? (JSON.parse(raw) as IdleTestRecord) : null;
-        } catch { return null; }
-    });
-    useEffect(() => { if (idleTest && passed(idleTest)) ctl.markIdleTestPassed(); }, [ctl, idleTest]);
+    const [idleTests, setIdleTests] = useState<Record<string, IdleTestRecord>>(loadIdleTests);
+    useEffect(() => {
+        try { localStorage.removeItem(IDLE_TEST_LEGACY_KEY); } catch { /* private mode */ }
+    }, []);
+    const idleTest = carKey ? idleTests[carKey] ?? null : null;
+    // The pass is this car's: opening another car's session takes it away until that car is tested.
+    useEffect(() => { ctl.setIdleTestPassed(!!idleTest && passed(idleTest)); }, [ctl, idleTest]);
 
     // The page going away (the app closed, a reload) stops the timers; the DME drops the override
     // itself once the session is gone.
@@ -192,15 +289,25 @@ export function useCamTest(camLink: CamLink, binary: ArrayBuffer | null, onMark?
         if (failure) ctl.onLinkLost(); else ctl.onRecordEnded();
     }, [ctl]);
 
+    /** The link dropped in the middle of a record (it may come back): whatever was held is let go
+     *  by the DME, and the controller must not go on believing it holds an angle. */
+    const onLinkLost = useCallback(() => { ctl.onLinkLost(); }, [ctl]);
+
     const saveIdleTest = useCallback((rec: IdleTestRecord) => {
-        setIdleTest(rec);
-        try { localStorage.setItem(IDLE_TEST_KEY, JSON.stringify(rec)); } catch { /* private mode */ }
-    }, []);
+        if (!carKey) return;
+        setIdleTests(prev => {
+            const next = { ...prev, [carKey]: rec };
+            try { localStorage.setItem(IDLE_TEST_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+            return next;
+        });
+    }, [carKey]);
 
     const latest = useCallback(() => host.latest, [host]);
     const stepResults = useCallback(() => host.results(), [host]);
+    const partLoadCompared = useCallback((cam: Cam, degKw: number, rpm: number) => host.partLoadCompared(cam, degKw, rpm), [host]);
+    const mapSideAt = useCallback((t: string, rpm: number, ro: number) => host.mapSideAt(t, rpm, ro), [host]);
 
-    return { controller: ctl, state, latest, stepResults, maps, idleMoved, idleTest, saveIdleTest, onSample, onRecordEnd };
+    return { controller: ctl, state, latest, stepResults, partLoadCompared, mapSideAt, maps, idleMoved, idleReturn, idleTest, idlePassed: !!idleTest && passed(idleTest), hasCar: !!carKey, saveIdleTest, onSample, onRecordEnd, onLinkLost };
 }
 
 export type CamTest = ReturnType<typeof useCamTest>;

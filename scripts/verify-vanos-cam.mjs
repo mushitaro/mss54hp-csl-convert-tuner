@@ -18,6 +18,14 @@
  *                 plan only after the idle test; a step only when warm, both cams fresh, RO under
  *                 the step's ceiling; "next" only to the step after the current one, never after a
  *                 stop; nothing outside the plan is ever sent (D1);
+ *   the limits    a plan is armed only with every angle within 15 degrees of the car's map at the
+ *                 step's place; 5 degrees a step without a simulation, 10 % of simulated air a step
+ *                 and +15 % in all with one; a driving step names its place; a full-load step only
+ *                 where the angle was compared at part load; nothing without a map;
+ *   letting go    under load above the step's range of engine speed; when the DME drops the hold
+ *                 while this side still holds; a link lost while the return is being checked ends
+ *                 as "not confirmed";
+ *   a sample      counts as "at the step" or "on the map" by the car's own bits and angles;
  *   the stop path every way out — a stop condition, a refusal, an exception, a timeout, a lost link,
  *                 the operator — ends with the keep-alive stopped and no timer left; the ladder
  *                 confirms the return by the first rung that works (keep-alive stopped, diagnostic
@@ -34,7 +42,7 @@ import {
     VanosPin, VANOS_CMD_MIN_DEG, VANOS_CMD_MAX_DEG, buildVanosTargetPayload, describeVanosAck, VanosAckCode,
 } from '../src/lib/dme-link/ds2.ts';
 import {
-    judgeArrival, judgeReturn, planRamp, isStorable, stopCondition, VANOS_ST_DS2_OVERRIDE,
+    camStateOf, judgeArrival, judgeReturn, planRamp, isStorable, stopCondition, VANOS_ST_DS2_OVERRIDE,
 } from '../src/lib/vanos/camCommand.ts';
 import { CamTestController } from '../src/lib/vanos/camController.ts';
 import { readVanosMap, vanosMapTarget, VANOS_MAP_LAYOUT } from '../src/lib/vanos/vanosMaps.ts';
@@ -146,11 +154,14 @@ console.log('\n-- the controller');
  * last keep-alive; 'diag' — only when the diagnostic mode is ended (a polling datalog keeps the
  * session); 'never'.
  */
-function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt = null, speed = 0, load = 1, coolant = 90, map = { intake: 20, exhaust: 10 }, lambda = 1.0 } = {}) {
+// The mechanics below (ramp, arrival, the stop ladder) are driven with 20-degree moves, so the plan
+// limits are opened for them. The limits themselves are checked with the defaults, further down.
+const MECH = { windowDeg: 30, maxStepDegNoSim: 30 };
+function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt = null, speed = 0, load = 1, coolant = 90, map = { intake: 20, exhaust: 10 }, lambda = 1.0, opts = MECH, partLoad = () => false, noMap = false } = {}) {
     let t = 0;
     const timers = new Map();
     let id = 0;
-    const car = { cmd: { intake: null, exhaust: null }, pos: { ...map }, lastKa: -1e9, speed, load, lambda, coolant };
+    const car = { cmd: { intake: null, exhaust: null }, pos: { ...map }, lastKa: -1e9, speed, load, lambda, coolant, rpm: 800 };
     const sent = [];
     const link = {
         async setVanosTarget(pin, a) {
@@ -174,7 +185,7 @@ function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt
             car.pos[cam] += Math.abs(d) <= 8 ? d : Math.sign(d) * 8;
         }
         ctl.onSample({
-            rpm: 800, rawLoad: car.load, coolantTemp: car.coolant, vehicleSpeed: car.speed, exhaustTemp: 400,
+            rpm: car.rpm, rawLoad: car.load, coolantTemp: car.coolant, vehicleSpeed: car.speed, exhaustTemp: 400,
             stft1: car.lambda, stft2: car.lambda,
             evan1Ist: car.pos.intake, evanSoll: map.intake, avan1Ist: car.pos.exhaust, avanSoll: map.exhaust,
             evan1St: 0x88 | (car.cmd.intake !== null ? 4 : 0), avan1St: 0x88 | (car.cmd.exhaust !== null ? 4 : 0),
@@ -186,9 +197,10 @@ function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt
         async sleep(ms) { await null; for (let e = 0; e < ms; e += 100) tick(); },
         setInterval(fn, ms) { const k = ++id; timers.set(k, { fn, ms, due: t + ms }); return k; },
         clearInterval(k) { timers.delete(k); },
-        mapTarget: () => ({ ...map }),
+        mapTarget: () => (noMap ? null : { ...map }),
+        partLoadCompared: partLoad,
     };
-    const ctl = new CamTestController(deps, {}, false);
+    const ctl = new CamTestController(deps, opts, false);
     const run = async (ms) => { for (let e = 0; e < ms; e += 100) { tick(); await null; } };
     return { ctl, car, sent, timers, run, link, now: () => t };
 }
@@ -333,7 +345,7 @@ const inPlan = (sent, plan, map) => sent.filter(s => !s.follow).every(s => plan.
     w.car.speed = 0;
     await w.run(200);
     w.ctl.markIdleTestPassed();
-    const drive = { kind: 'drive', steps: [{ n: 1, intake: 30, exhaust: null, moveMaxRo: 20 }] };
+    const drive = { kind: 'drive', steps: [{ n: 1, intake: 30, exhaust: null, moveMaxRo: 20, at: { rpm: 2000, ro: 15 } }] };
     check('after the idle test a driving plan arms parked', w.ctl.arm(drive).ok);
     w.car.speed = 60;
     const r = await w.ctl.next(1);
@@ -348,6 +360,141 @@ const inPlan = (sent, plan, map) => sent.filter(s => !s.follow).every(s => plan.
     w.ctl.arm(idle);
     const stopNow = await w.ctl.stop('operator');
     check('stop before anything was sent: nothing to release, no timer', stopNow.phase === 'stopped' && stopNow.releasedBy === 'none' && w.timers.size === 0 && w.sent.length === 0);
+}
+
+// ── the plan limits, with the defaults (design §11.1; independent review 2026-12-21) ──────────
+console.log('\n-- the plan limits');
+{
+    const D = {};   // the defaults: 15 degrees from the map, 5 degrees a step without a simulation, 10 % a step and +15 % in all with one
+    const w = world({ opts: D });
+    await w.run(300);
+    check('an angle more than 15 degrees from the car\'s map is refused', w.ctl.arm(idle).refusal === 'outsideWindow', w.ctl.state.message);
+    check('without a simulation, a step of more than 5 degrees is refused',
+        w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 26, exhaust: null, moveMaxRo: 5 }] }).refusal === 'stepTooLarge', w.ctl.state.message);
+    check('...and 5 degrees, then 5 more, arms',
+        w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: 30, exhaust: null, moveMaxRo: 5 }] }).ok);
+    w.ctl.markIdleTestPassed();
+    const at = { rpm: 3100, ro: 30 };
+    check('a driving step that names no place is refused',
+        w.ctl.arm({ kind: 'drive', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 5 }] }).refusal === 'noPoint');
+    check('with a simulation, a step that changes the air by more than 10 % is refused',
+        w.ctl.arm({ kind: 'drive', steps: [{ n: 1, intake: 32, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 8, max: 12 } }] }).refusal === 'stepTooLarge', w.ctl.state.message);
+    check('...and a plan that ends more than +15 % above the map is refused',
+        w.ctl.arm({ kind: 'drive', steps: [
+            { n: 1, intake: 26, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 5, max: 8 } },
+            { n: 2, intake: 32, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 10, max: 16 } },
+        ] }).refusal === 'totalTooLarge', w.ctl.state.message);
+    check('...and a 12-degree move in two steps of 5 % and 9 % arms (the simulation, not the degrees, sets the size)',
+        w.ctl.arm({ kind: 'drive', steps: [
+            { n: 1, intake: 26, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 3, max: 5 } },
+            { n: 2, intake: 32, exhaust: null, moveMaxRo: 5, at, expectedPct: { min: 6, max: 9 } },
+        ] }).ok, w.ctl.state.message);
+    const full = { kind: 'drive', steps: [{ n: 1, intake: 20, exhaust: null, moveMaxRo: 5, at: { rpm: 3100, ro: 100 }, expectedPct: { min: 0, max: 0 } },
+        { n: 2, intake: 25, exhaust: null, moveMaxRo: 5, at: { rpm: 3100, ro: 100 }, expectedPct: { min: 2, max: 4 } }] };
+    check('a full-load step whose angle was not compared at part load is refused', w.ctl.arm(full).refusal === 'partLoadFirst', w.ctl.state.message);
+    const w2 = world({ opts: D, partLoad: (cam, deg, rpm) => cam === 'intake' && deg === 25 && rpm === 3100 });
+    await w2.run(300);
+    w2.ctl.markIdleTestPassed();
+    check('...and arms once it was (the map\'s own angle needs none)', w2.ctl.arm(full).ok, w2.ctl.state.message);
+    const w3 = world({ opts: D, noMap: true });
+    await w3.run(300);
+    check('with no map read, nothing is armed', w3.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 5 }] }).refusal === 'noMap');
+}
+
+console.log('\n-- letting go by itself');
+{
+    const plan = { kind: 'drive', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 20, at: { rpm: 3100, ro: 30 } }] };
+    const w = world({ opts: {} });
+    await w.run(300);
+    w.ctl.markIdleTestPassed();
+    w.ctl.arm(plan);
+    w.car.speed = 80; w.car.rpm = 3000; w.car.load = 10;
+    await w.run(200);
+    await w.ctl.next(1);
+    w.car.load = 30;
+    await w.run(500);
+    check('inside the step\'s range of engine speed the angle is held', w.ctl.state.phase === 'holding', w.ctl.state.message);
+    w.car.load = 5; w.car.rpm = 4200;
+    await w.run(500);
+    check('...and off the throttle a higher engine speed lets nothing go (the cams are moved there)', w.ctl.state.phase === 'holding', w.ctl.state.message);
+    w.car.load = 30;
+    await w.run(300);
+    await w.run(4000);
+    check('under load above the step\'s range (its point + 800 rpm) the angle is let go', w.ctl.state.stopReason === 'rpmLimit' && w.ctl.state.phase === 'stopped', w.ctl.state.message);
+}
+{
+    const w = world({ opts: {} });
+    await w.run(300);
+    w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 5 }] });
+    await w.ctl.next(1);
+    check('(holding)', w.ctl.state.phase === 'holding');
+    // The DME lets go by itself while this side still sends its keep-alive.
+    w.link.keepAlive = async () => true;
+    w.car.cmd = { intake: null, exhaust: null };
+    w.car.lastKa = -1e9;
+    await w.run(400);
+    await w.run(4000);
+    check('the DME dropping the hold while this side still holds is a stop, said as such',
+        w.ctl.state.stopReason === 'overrideLost' && /DME が指令の角度を保つのをやめていました/.test(w.ctl.state.message) && w.timers.size === 0, w.ctl.state.message);
+}
+{
+    const w = world({ release: 'never', opts: {} });
+    await w.run(300);
+    w.ctl.arm({ kind: 'idle', steps: [{ n: 1, intake: 25, exhaust: null, moveMaxRo: 5 }] });
+    await w.ctl.next(1);
+    const stopping = w.ctl.stop('operator');
+    await w.run(500);
+    w.ctl.onLinkLost();
+    const st = await stopping;
+    check('a link lost while the return is being checked ends as "not confirmed", not as "the hold did not drop"',
+        st.phase === 'stopped' && st.releasedBy === null && /確かめられていません/.test(st.message) && !/保持が外れませんでした/.test(st.message) && w.timers.size === 0, st.message);
+}
+
+console.log('\n-- what a sample counts as (camStateOf)');
+{
+    const cmd = { intake: 25, exhaust: null };
+    const none = { intake: null, exhaust: null };
+    check('held: the commanded cam\'s bit is up and its angle is at the command; the other is on the map',
+        camStateOf(R(0, 25, 20, 10, 10, OV, 0), cmd) === 'held');
+    check('not held once the bit is down, whatever the controller believes', camStateOf(R(0, 25, 20, 10, 10, 0, 0), cmd) === null);
+    check('not held while the angle is still on its way', camStateOf(R(0, 21, 20, 10, 10, OV, 0), cmd) === null);
+    check('on the map: nothing commanded, both bits down, both angles at the map\'s', camStateOf(R(0, 20.5, 20, 10, 10), none) === 'free');
+    check('not on the map while a bit is still up', camStateOf(R(0, 20, 20, 10, 10, OV), none) === null);
+    check('not on the map while an angle is still returning', camStateOf(R(0, 26, 20, 10, 10), none) === null);
+    check('a sample without the cam values counts as neither', camStateOf({ rpm: 3000 }, none) === null && camStateOf({ rpm: 3000 }, cmd) === null);
+}
+
+console.log('\n[a simulation file\'s test cell as a plan the limits allow (2026-12-21)]');
+{
+    // The numbers of the first real file (version 3, 2026-12-18), which only the PC holds
+    // (verify:vanos-study reads the file itself there): intake 70 / 85 / 100 / 70 at 3,100 rpm, full
+    // load, simulated at +7.4..+12.9 % and +11.9..+26.1 %; at 3,700 rpm 85 is −12.7..−8.0 %. And the
+    // car's intake map at 3,100 rpm (TERRA): 25° at RO 20, 15° at RO 30, 8° at RO 45, 0° at full load.
+    const { planFor, partLoadFirst } = await import('../src/lib/vanos/estimateV2.ts');
+    const cell = (rpm, steps) => ({ rpm, ro: 100, cam: 'intake', hold_ro_min: 85, hold: '', car_angles: { intake: 70, exhaust: 87 },
+        steps: [{ angle_display: 70, role: 'reference', expected: null }, ...steps.map(([a, lo, hi]) => ({ angle_display: a, role: 'test', expected: { min_pct: lo, max_pct: hi } })), { angle_display: 70, role: 'reference', expected: null }] });
+    const est = { test: { move_max_ro: 5 } };
+    const mapAt = ro => (ro >= 65 ? 0 : ro >= 45 ? 8 : ro >= 30 ? 15 : 25);
+    const p = planFor(est, cell(3100, [[85, 7.4, 12.9], [100, 11.9, 26.1]]));
+    const kws = p.steps.map(st => st.intake);
+    check('3,100 rpm: 0 → 8 → 15 → 8 → 0 °KW (a step in between, because +12.9 % at once is over the 10 % a step)', JSON.stringify(kws) === '[0,8,15,8,0]', JSON.stringify(kws));
+    check('the step in between carries a straight-line range and says so', Math.abs(p.steps[1].expectedPct.max - 6.88) < 1e-9 && /間の段/.test(p.steps[1].label) && !/間の段/.test(p.steps[2].label));
+    check('the file\'s 100 (30° from the car\'s map, up to +26.1 %) is left out and named', (p.leftOut ?? []).length === 1 && /100/.test(p.leftOut[0]), JSON.stringify(p.leftOut));
+    const q = planFor(est, cell(3700, [[85, -12.7, -8.0]]));
+    check('3,700 rpm: a fall of 12.7 % is split too', JSON.stringify(q.steps.map(st => st.intake)) === '[0,8,15,8,0]' && q.leftOut === undefined);
+    const small = planFor(est, cell(2700, [[78, 2, 4]]));
+    check('a cell inside the limits is the file\'s own steps, unchanged', JSON.stringify(small.steps.map(st => [st.intake, st.expectedPct])) === JSON.stringify([[0, { min: 0, max: 0 }], [8, { min: 2, max: 4 }], [0, { min: 0, max: 0 }]]) && small.leftOut === undefined);
+    const noSim = planFor(est, { ...cell(2400, []), cam: 'exhaust', steps: [{ angle_display: 87, role: 'reference', expected: null }, { angle_display: 98, role: 'test', expected: null }] });
+    check('a step the file did not compute is reached in moves of 5° at most', JSON.stringify(noSim.steps.map(st => st.exhaust)) === '[41,37,34,30]');
+    const none = planFor(est, cell(3100, [[100, 11.9, 26.1]]));
+    check('a cell whose every test step is left out is the reference alone', none.steps.length === 1 && none.steps[0].intake === 0 && none.leftOut.length === 1);
+    const first = partLoadFirst(p, mapAt);
+    check('the same angles at part load first: RO 30 (the lowest opening whose ±15° holds 8° and 15°), 15 → 12 → 8 → 12 → 15 °KW, no simulated range',
+        !!first && first.ro === 30 && JSON.stringify(first.steps.map(st => st.intake)) === '[15,12,8,12,15]' && first.steps.every(st => st.at.ro === 30 && st.at.rpm === 3100 && st.expectedPct === null && st.exhaust === null), JSON.stringify(first?.steps.map(st => st.intake)));
+    const far = partLoadFirst(planFor(est, cell(3100, [[85, 2, 4]])), ro => (ro >= 85 ? 0 : 40));
+    check('an angle no part-load opening holds within 15° of the map gives no part-load plan', far === null);
+    const still = partLoadFirst(planFor(est, cell(3100, [[100, 11.9, 26.1]])), mapAt);
+    check('a plan that moves nothing needs no part-load plan', still === null);
 }
 
 console.log(failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`);
