@@ -2,12 +2,17 @@
  * A simulation file (vanos-estimate/2) for the mock BIN, as the desk would send it into the session's
  * notebook, and the truth the simulated car really has.
  *
- * Four test cells, chosen so every verdict of the comparison has a case:
+ * Five test cells, chosen so every verdict of the comparison has a case:
  *
  *   A  intake,  3,100 rpm, RO 30 — the simulation is right (inside its range)
  *   B  exhaust, 2,400 rpm, RO 20 — the simulation has the direction wrong (reversed)
  *   D  intake,  2,700 rpm, RO 20 — the simulation is too small (above its range)
- *   C  intake,  3,100 rpm, RO 85 — full load, measured on a pull
+ *   E  intake,  3,100 rpm, RO 45 — part load, at the very angles cell C tests at full load (the
+ *      cam controller arms a full-load step only where the same angle was compared at part load)
+ *   C  intake,  3,100 rpm, RO 85 — full load, driven as full-throttle accelerations
+ *
+ * Every test angle is within 15 degrees of the car's own map at its point (the cam controller
+ * refuses a plan that is not; until 2026-12-21 cell C asked for +20 degrees).
  *
  * Angles in the file are DS2 display values (intake °KW = display − 70, exhaust °KW = 128 − display).
  */
@@ -39,9 +44,10 @@ function map16(image, cam) {
 /** The cells, and what the car really does there (fraction of air per °KW away from the BASE map). */
 export const CELLS = [
     { id: 'A', cam: 'intake', rpm: 3100, ro: 30, testsDeg: [6, 12], expected: [[3, 6], [6, 11]], truthK: 0.008 },
-    { id: 'B', cam: 'exhaust', rpm: 2400, ro: 20, testsDeg: [-8, -16], expected: [[2, 4], [4, 7]], truthK: 0.0025 },
+    { id: 'B', cam: 'exhaust', rpm: 2400, ro: 20, testsDeg: [-7, -14], expected: [[2, 4], [4, 7]], truthK: 0.0025 },
     { id: 'D', cam: 'intake', rpm: 2700, ro: 20, testsDeg: [8], expected: [[2, 4]], truthK: 0.009 },
-    { id: 'C', cam: 'intake', rpm: 3100, ro: 85, testsDeg: [10, 20], expected: [[3, 6], [6, 12]], truthK: 0.005 },
+    { id: 'E', cam: 'intake', rpm: 3100, ro: 45, testsDeg: [-1, 6], expected: [[-1, 0.5], [1, 3]], truthK: 0.003 },
+    { id: 'C', cam: 'intake', rpm: 3100, ro: 85, testsDeg: [7, 14], expected: [[2, 5], [5, 9]], truthK: 0.005 },
 ];
 
 // Full load is driven at RO 92 (the throttle wide open); its truth sits there.
@@ -84,7 +90,7 @@ export function buildEstimate(image, session) {
     const rpm = [2400, 2700, 3100];
     const rows = [];
     for (const setting of ['C2', 'D2']) {
-        for (const ro of [20, 30, 85.01]) {
+        for (const ro of [20, 30, 45, 85.01]) {
             const gain = rpm.map(r => {
                 const c = CELLS.find(x => x.rpm === r && Math.abs(x.ro - ro) < 0.1);
                 return c ? c.expected[0][setting === 'C2' ? 0 : 1] : null;
@@ -121,7 +127,7 @@ export function buildEstimate(image, session) {
         },
         maps, compare: null,
         results: { meaning: 'gain of inlet air at the proposal angles, %', rpm, rows },
-        test: { what: 'cam steps at four cells', move_max_ro: MOVE_MAX_RO, cells },
+        test: { what: 'cam steps at five cells', move_max_ro: MOVE_MAX_RO, cells },
         missing_runs: [], limits: ['fixture for the workflow simulation'],
     };
 }

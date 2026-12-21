@@ -17,7 +17,8 @@
  * than a wrong one.
  *
  * Settled means the integrator has turned. It does not jump to the answer: it ramps, about 4 % a
- * second (the July 2026 drives: 0.0375 /s up, 0.031 /s down, medians), because the narrowband
+ * second (the July 2026 drives: 0.0375 /s up, 0.031 /s down as medians over all loads; 0.050 and
+ * 0.041 at load), because the narrowband
  * sensor says only rich or lean. While it ramps one way the mixture is still off and the value is
  * not the answer yet; once it turns, it swings around the answer, and the samples from that turn on
  * average to it. A fixed settling time was wrong both ways: too long for a small change, too short
@@ -28,8 +29,17 @@
  * 2026-12-21). A pull is read another way (pullRange.ts, D13): each pair of samples says whether
  * the truth is above the integrator, below it, or was crossed, and the air change is the range that
  * fits all of them — a value with its range, "at least", "at most", or nothing. The owner measures
- * on the road only (no chassis dynamometer). A full-load step held at one rpm still gives a ratio
- * like a part-load one.
+ * on the road only. A full-load step whose rpm stayed within `maxRpmSpread` is read like a part-load
+ * one; any other full-load step is a pull, and its result carries `pull` so the screen says so.
+ *
+ * ## Which samples count (independent review, 2026-12-21)
+ *
+ * A sample is "at the step" or "on the map" by what the CAR says in that sample (useCamTest
+ * `camStateOf`: the DS2-override bits and the actual angles), not by what the controller believes
+ * it sent — a DME that let go while the controller still said "holding" gave a ratio of 1.000 from
+ * 77 "held" samples. And the map-side samples a step is compared with are the ones taken on the
+ * SAME three tables as the step (`table`): after a write the same point is driven again, and the
+ * old map-side samples sitting exactly there turned a true 1.050 into 1.082.
  */
 
 import { pullRange, PULL_RANGE_DEFAULTS, type PullSample } from './pullRange';
@@ -43,8 +53,11 @@ export interface StepSample {
     stft: number;
     /** Each bank's integrator, for a pull (pullRange.ts reads the banks one by one). */
     banks?: number[];
-    /** Nothing was commanded: the cams were on the map. */
+    /** The cams were on the map: nothing commanded, both override bits down, the actual angles at
+     *  the map's targets. A sample that is neither this nor "at the step" is not kept at all. */
     free: boolean;
+    /** The car's three tables when the sample was taken (change.ts tablesFingerprint). */
+    table?: string | null;
 }
 
 export interface StepWindow {
@@ -75,9 +88,17 @@ export interface StepRatio {
     missing: string | null;
     /** StepWindow.table. */
     table?: string | null;
+    /** The ratio of each bank by itself (held ÷ map side), when the samples carry both banks. The
+     *  write rule asks that both banks moved the same way (design §9). */
+    bankRatios?: number[];
+    /** Carried over a VANOS write to be compared with a simulation made on the earlier table
+     *  (earlier.ts): 'measured' when the λ integrator on both maps was there to correct for what
+     *  the write got wrong, 'assumed' when the write is taken to have matched the car's air. */
+    viaWrite?: 'measured' | 'assumed';
     /** A full-load pull (the rpm swept): the range the air change lies in, in % (null = that side is
      *  not bounded), and its direction when the range does not include zero. `ratio` is its middle
-     *  when both sides are bounded and the range is narrow enough to be a value. */
+     *  when both sides are bounded, the range is narrow enough and there were enough pulls. A pull's
+     *  value is compared with the simulation and is NOT taken into a write (pullRange.ts). */
     pull?: { loPct: number | null; hiPct: number | null; direction: PullDirection };
 }
 
@@ -194,24 +215,30 @@ function pullResult(out: StepRatio, point: Point, free: StepSample[], inWindow: 
     out.pull = { loPct, hiPct, direction: loPct !== null && loPct > 0 ? 'more' : hiPct !== null && hiPct < 0 ? 'less' : null };
     if (r.value !== null) { out.ratio = r.value; return out; }
     const rpm = Math.round(point.rpm).toLocaleString('en-US');
-    const slower = 'もっと遅く上がるギアで、もっと低い回転数から全開にすると決まる';
-    if (r.base.n === 0) out.missing = `マップの角度のままの全開の引っ張りが ${rpm} rpm を通っていない（先に、マップの角度で同じ引っ張りをする）`;
+    const slower = 'もっとゆっくり回転が上がるギアで、もっと低い回転数から全開にすると決まる';
+    const range = loPct !== null && hiPct !== null ? `空気の変化は ${signed(loPct)} 〜 ${signed(hiPct)} % の間` : '';
+    if (r.base.n === 0) out.missing = `マップの角度のままの全開の加速が ${rpm} rpm を通っていない（先に、マップの角度で同じ加速をする）`;
     else if (r.base.lo === null || r.base.hi === null) {
-        const way = r.base.lo === null && r.base.hi !== null ? '下がり続けていた（全開のテーブルが濃い）' : r.base.hi === null && r.base.lo !== null ? '上がり続けていた（全開のテーブルが薄い）' : '折り返していない';
-        out.missing = `マップの角度の引っ張りで、${rpm} rpm のあたりで λ の補正が${way}ので、比べる元が決まらない。先に全開の VE を合わせるか、${slower}`;
+        const way = r.base.lo === null && r.base.hi !== null ? '下がり続けていた（全開の燃料の表が濃い）' : r.base.hi === null && r.base.lo !== null ? '上がり続けていた（全開の燃料の表が薄い）' : '向きを変えていない';
+        out.missing = `マップの角度の加速で、${rpm} rpm のあたりで λ 積分器が${way}ので、比べる元が決まらない。先に VE モードで全開の表を合わせるか、${slower}`;
     }
-    else if (r.held.n === 0) out.missing = `この段の全開の引っ張りが ${rpm} rpm を通っていない`;
-    else if (loPct !== null && hiPct !== null) out.missing = `道の引っ張り：空気の変化は ${signed(loPct)} 〜 ${signed(hiPct)} % の間（幅が ${Math.round(PULL_RANGE_DEFAULTS.maxWidth * 100)} ポイントを超えるので、値にはしない）。同じ引っ張りを足すと狭くなる`;
-    else if (loPct !== null) out.missing = `道の引っ張り：空気の変化は ${signed(loPct)} % 以上（上は分からない。λ の補正が ${rpm} rpm を過ぎても上がり続けていた）。${slower}`;
-    else if (hiPct !== null) out.missing = `道の引っ張り：空気の変化は ${signed(hiPct)} % 以下（下は分からない。λ の補正が ${rpm} rpm を過ぎても下がり続けていた）。${slower}`;
-    else out.missing = `この段の引っ張りでは、${rpm} rpm のあたりで λ の補正から空気の変化を読み取れなかった`;
+    else if (r.held.n === 0) out.missing = `この段の全開の加速が ${rpm} rpm を通っていない`;
+    else if (r.noValue === 'fewPulls') out.missing = `全開の加速：${range}。値にするには、マップの角度で ${PULL_RANGE_DEFAULTS.minPulls} 本、この段で ${PULL_RANGE_DEFAULTS.minPulls} 本の加速が要る（いまはマップの角度 ${r.base.pulls} 本、この段 ${r.held.pulls} 本）`;
+    else if (r.noValue === 'fewBounds') out.missing = `全開の加速：${range}。${rpm} rpm のあたりで読めたサンプルが少ないので、値にはしない。同じ加速を足す`;
+    else if (r.noValue === 'banksApart') out.missing = `全開の加速：二つのバンクの読みが ${Math.round(PULL_RANGE_DEFAULTS.bankGap * 100)} ポイントより離れているので、値にはしない（${range}）`;
+    else if (loPct !== null && hiPct !== null) out.missing = `全開の加速：${range}（幅が ${Math.round(PULL_RANGE_DEFAULTS.maxWidth * 100)} ポイントを超えるので、値にはしない）。同じ加速を足すか、${slower}`;
+    else if (loPct !== null) out.missing = `全開の加速：空気の変化は ${signed(loPct)} % 以上（上は分からない。λ 積分器が ${rpm} rpm を過ぎても上がり続けていた）。${slower}`;
+    else if (hiPct !== null) out.missing = `全開の加速：空気の変化は ${signed(hiPct)} % 以下（下は分からない。λ 積分器が ${rpm} rpm を過ぎても下がり続けていた）。${slower}`;
+    else out.missing = `この段の加速では、${rpm} rpm のあたりで λ 積分器から空気の変化を読み取れなかった（読みが食い違うか、向きを変えた所が無い）`;
     return out;
 }
 
 export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: number, opts: Partial<Opts> = {}): StepRatio[] {
     const o: Opts = { ...STEP_RESULT_DEFAULTS, ...opts };
-    const free = samples.filter(s => s.free);
     return steps.map(st => {
+        // The map side of THIS step: on the same three tables as the step (an untagged step, from
+        // before samples were tagged, takes them all).
+        const free = samples.filter(s => s.free && (!st.table || !s.table || s.table === st.table));
         const end = st.leftAtMs ?? nowMs;
         const inWindow = samples.filter(s => !s.free && s.atMs >= st.arrivedAtMs && s.atMs <= end);
         const out: StepRatio = { n: st.n, intake: st.intake, exhaust: st.exhaust, rpm: null, ro: null, heldN: 0, baseN: 0, ratio: null, missing: null, ...(st.table ? { table: st.table } : {}) };
@@ -229,16 +256,16 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
             const full = !!point && point.ro >= o.fullLoadRo;
             const rpm = point ? Math.round(point.rpm).toLocaleString('en-US') : '';
             if (full) {
-                out.missing = `全開で ${rpm} rpm に、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。回転をもっと長く保つ`;
+                out.missing = `全開で ${rpm} rpm に、λ 積分器が向きを変えてからの記録が足りない（${held.length} 回。${o.minSamples} 回要る）。回転数をもっと長く保つ`;
             } else {
                 // One unbroken stretch at the point long enough for a turn means the hold was too
                 // short for the integrator; none means the engine did not stay at the point.
                 const longest = Math.max(0, ...stretches.map(x => x.n));
                 out.missing = !point || inWindow.length < o.minSamples
-                    ? `段で落ち着いたサンプルが ${held.length} 個（${o.minSamples} 個要る）`
+                    ? `この段で、カムが指令の角度にある間の記録が足りない（${inWindow.length} 回。${o.minSamples} 回要る）。段をもっと長く保つ`
                     : longest >= o.minSamples
-                        ? `${rpm} rpm、RO ${point.ro.toFixed(0)} で、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、段をもっと長く保つ`
-                        : `段で ${rpm} rpm、RO ${point.ro.toFixed(0)} に続けていたサンプルが ${longest} 個（${o.minSamples} 個要る。回転数か開度が動いた）`;
+                        ? `${rpm} rpm、RO ${point.ro.toFixed(0)} で、λ 積分器が向きを変えてからの記録が足りない（${held.length} 回。${o.minSamples} 回要る）。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、段をもっと長く保つ`
+                        : `${rpm} rpm、RO ${point.ro.toFixed(0)} に続けていた記録が足りない（${longest} 回。${o.minSamples} 回要る）。回転数か開度が動いた`;
             }
             return out;
         }
@@ -248,9 +275,13 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
         if (Math.max(...rpms) - Math.min(...rpms) > o.maxRpmSpread) { out.missing = '段の間に回転数が動いた（一つの点で測れていない）'; return out; }
         const base = atPoint(free, point!, -Infinity, o);
         out.baseN = base.length;
-        if (base.length < o.minSamples) { out.missing = `同じ回転数と開度で、マップの角度のサンプルが ${base.length} 個（${o.minSamples} 個要る）`; return out; }
+        if (base.length < o.minSamples) { out.missing = `同じ回転数と開度を、マップの角度のままで走った記録が足りない（${base.length} 回。${o.minSamples} 回要る）。この表を書いたあとの記録だけを使う`; return out; }
         const ratio = mean(held.map(s => s.stft)) / mean(base.map(s => s.stft));
         out.ratio = ratio;
+        const nBanks = Math.min(...[...held, ...base].map(s => s.banks?.length ?? 0));
+        if (nBanks >= 2) {
+            out.bankRatios = Array.from({ length: nBanks }, (_, b) => mean(held.map(s => s.banks![b])) / mean(base.map(s => s.banks![b])));
+        }
         return out;
     });
 }

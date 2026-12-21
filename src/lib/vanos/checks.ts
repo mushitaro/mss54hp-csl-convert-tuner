@@ -8,17 +8,20 @@
  *     of the test and how many passes or pulls one setting needs at the way this driver drives.
  *   - **not possible** — the estimate says the angle matters, the drives did not get there usably.
  *     Each with its reason. Nothing here is written to the car.
- *   - **proposals** — only next to what was driven: the same rpm range in the next gear up, when the
- *     pulls that reached it were too quick to hold an angle across. Never "drive faster".
+ *   - **proposals** — only next to what was driven: the same rpm range in a higher gear, when the
+ *     full-load accelerations that reached it were too quick to be read. Never "drive faster".
  *
  * Two forms, as in §3.5:
  *
  *   - **hold** (part load): stay in the cell while the angle moves a few degrees. One setting needs
  *     about 40 VE-usable samples; at this driver's VE-usable samples per pass, that is N passes.
  *   - **pull** (full load, RO ≥ 85 %): one gear across a 300 rpm band around the breakpoint, the
- *     angle fixed before the pull. One setting needs 6 samples in the band; a pull at r rpm/s gives
- *     300 / (r × sample period) of them. Pulls faster than `maxPullRpmPerS` are left out of the plan
- *     (3rd gear's ~490 rpm/s in the design): the angle cannot be put back before the band ends.
+ *     angle fixed before the acceleration. It is read from the λ integrator as a range
+ *     (pullRange.ts, D13), and the integrator moves only about 5 % a second: in 3rd (~490 rpm/s)
+ *     and 4th (~280 rpm/s) it never catches up, and the reading says "at least" at best (D9, the
+ *     July 2026 drives). So only accelerations at `maxPullRpmPerS` or slower are planned — 5th gear
+ *     from about 2,200 rpm, ~180 rpm/s — and one setting needs `pullsPerSetting` of them (the map's
+ *     angles count as a setting). A faster one is listed as not possible, with the gear to use.
  *
  * The estimate's own numbers are used as they are: the effect of a cell is the larger of the two
  * settings' (C2, D2) inlet gain, and a cell whose two settings disagree in sign is kept as a point
@@ -28,10 +31,12 @@
 import type { FillCell, VanosEstimate } from './estimate';
 import type { Baseline, BaselineCell } from './baseline';
 import { nearestIndex, type Gearing, type MapAxes, type Pull, E46_M3_SMG2 } from './drivenRegion';
+import { PULL_RANGE_DEFAULTS } from './pullRange';
 
 export interface CheckOptions {
     partLoadSamplesPerSetting: number;
-    pullSamplesPerBand: number;
+    /** Full-load accelerations one setting needs (pullRange.ts `minPulls`). */
+    pullsPerSetting: number;
     bandRpm: number;
     fullLoadRo: number;
     maxPullRpmPerS: number;
@@ -40,10 +45,10 @@ export interface CheckOptions {
 
 export const CHECK_DEFAULTS: CheckOptions = {
     partLoadSamplesPerSetting: 40,
-    pullSamplesPerBand: 6,
+    pullsPerSetting: PULL_RANGE_DEFAULTS.minPulls,
     bandRpm: 300,
     fullLoadRo: 85,
-    maxPullRpmPerS: 450,
+    maxPullRpmPerS: 220,
     gearing: E46_M3_SMG2,
 };
 
@@ -168,10 +173,9 @@ export function todaysChecks(
             const across = pulls.filter(p => crosses(p, lo, hi));
             const ok = across.filter(p => p.fullLoad!.rpmPerS > 0 && p.fullLoad!.rpmPerS <= o.maxPullRpmPerS);
             if (ok.length && period) {
-                // The slowest usable pull's gear: the most samples per band, so the fewest pulls.
+                // The slowest usable one's gear: the integrator has the most time to catch up.
                 const best = ok.reduce((a, b) => (a.fullLoad!.rpmPerS <= b.fullLoad!.rpmPerS ? a : b));
-                const perPull = o.bandRpm / (best.fullLoad!.rpmPerS * period);
-                const perSetting = Math.ceil(o.pullSamplesPerBand / perPull);
+                const perSetting = o.pullsPerSetting;
                 possible.push({
                     cell, form: 'pull', perSetting, total: perSetting * cell.settings,
                     gear: best.gear, rpmPerS: best.fullLoad!.rpmPerS,
@@ -181,11 +185,13 @@ export function todaysChecks(
             if (across.length) {
                 const slowest = across.reduce((a, b) => (a.fullLoad!.rpmPerS <= b.fullLoad!.rpmPerS ? a : b));
                 notPossible.push({ cell, reason: 'pullsTooFast', gear: slowest.gear, rpmPerS: slowest.fullLoad!.rpmPerS });
-                const next = slowest.gear + 1;
-                if (next <= o.gearing.ratios.length) {
-                    const r = o.gearing.ratios;
-                    proposals.push({ cell, gear: next, expectedRpmPerS: slowest.fullLoad!.rpmPerS * (r[next - 1] / r[slowest.gear - 1]) ** 2 });
-                }
+                // The lowest gear above it that is slow enough (the rate goes with the ratio squared);
+                // none: the highest gear there is, which is the best the road can give.
+                const r = o.gearing.ratios;
+                const rate = (g: number) => slowest.fullLoad!.rpmPerS * (r[g - 1] / r[slowest.gear - 1]) ** 2;
+                let next = slowest.gear + 1;
+                while (next < r.length && rate(next) > o.maxPullRpmPerS) next++;
+                if (next <= r.length) proposals.push({ cell, gear: next, expectedRpmPerS: rate(next) });
                 continue;
             }
             notPossible.push({ cell, reason: 'notDriven' });

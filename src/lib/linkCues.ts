@@ -26,18 +26,29 @@
  * already exists and is allowed to run. If it will not start, every call is a silent no-op: a cue
  * must never be able to throw into the poll loop.
  *
+ * ## The cam test's two cues (2026-12-21)
+ *
+ * The VANOS cam test is driven with the eyes on the road too, and the design promised that a step's
+ * arrival and a stop are told by ear; until now only the assistant's voice said so, and a stop the
+ * app made by itself was silent when no assistant was connected:
+ *
+ *     camArrived   one short high tone — the cams reached the step's angles and are held there
+ *     camStopped   three low tones — the hold ended (asked for, or the app let go by itself)
+ *
  * Louder than the drive cues were (0.05-0.10). Those played every second next to the driver's ear and
  * had to be quiet enough not to cause a lift; these play a few times in a drive and have to be heard
  * over the engine, once.
  */
 
-export type LinkCue = 'lost' | 'back' | 'gaveUp';
+export type LinkCue = 'lost' | 'back' | 'gaveUp' | 'camArrived' | 'camStopped';
 
 /** Frequencies in order, seconds per tone, and peak gain. */
 const VOICE: Record<LinkCue, { hz: readonly number[]; sec: number; gain: number }> = {
     lost: { hz: [880, 440], sec: 0.16, gain: 0.16 },
     back: { hz: [440, 880], sec: 0.16, gain: 0.16 },
     gaveUp: { hz: [220], sec: 0.7, gain: 0.18 },
+    camArrived: { hz: [1320], sec: 0.12, gain: 0.14 },
+    camStopped: { hz: [330, 330, 330], sec: 0.12, gain: 0.18 },
 };
 
 /** Gap between the tones of one cue, seconds. */

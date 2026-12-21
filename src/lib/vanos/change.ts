@@ -499,6 +499,11 @@ export interface TablesSnapshot {
     hex: string;
     /** In "one before" only: the points the write that replaced these tables asked to drive to (`ChangePlan.checkAt`). */
     checkAt?: CheckPoint[];
+    /** In "one before" only: the fingerprint of the three tables that write left in the car. When
+     *  the car's tables are no longer these, something else was written since (a VE correction). */
+    after?: string;
+    /** "Before the test" only: taken at the first VANOS write, or chosen by hand from the loaded BIN. */
+    from?: 'write' | 'marked';
 }
 
 const allSpans = () => Object.values(CHANGE_TABLES).flatMap(tableSpans);
@@ -536,6 +541,8 @@ export interface VanosRow {
     /** The air ratio for the kf_rf_soll cells this cell reaches; null until there is one. */
     ratio: number | null;
     why: string;
+    /** The three tables the row was made on (`tablesFingerprint`): on any other image the row is not a plan. */
+    table?: string;
 }
 
 /** The plan's input from the rows: each VANOS cell, and the kf_rf_soll cells it reaches at its ratio. */

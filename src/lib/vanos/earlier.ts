@@ -12,8 +12,8 @@
  * step over the integrator on today's map. The simulation's are relative to the earlier table. The
  * write moved both the VANOS angles and kf_rf_soll at that point by the air the earlier test
  * measured, so the air on today's map over the air on the earlier one is kf_rf_soll now over then at
- * the point — the same rule RESULT's footer gives for a written cell. A step's ratio times that is
- * its ratio against the earlier table.
+ * the point, times whatever the λ integrator on today's map still corrects there (`againstEarlier`).
+ * A step's ratio times that is its ratio against the earlier table.
  *
  * Which earlier table: the "before the test" and "previous" snapshots the CHANGE step keeps
  * (useVanosChange). The one whose VANOS maps, put into today's image, are the maps the simulation
@@ -49,25 +49,41 @@ export function findEarlierTable(est: VanosEstimateV2, image: Uint8Array, snaps:
     return null;
 }
 
+/** The λ integrator on the map's own angles at a point, on one table: its mean, or null when that
+ *  table was not driven there (useCamTest keeps the samples; each is tagged with its table). */
+export type MapSideAt = (table: string, rpm: number, ro: number) => number | null;
+
 /**
- * Each step's ratio against the earlier table. A step measured on it stays as it is; one measured on
- * today's table is × kf_rf_soll now ÷ then at its point; one measured on any other table (or not
- * tagged) is left out — its ratio is against a table neither side knows.
+ * Each step's ratio against the earlier table. A step measured on it stays as it is. One measured
+ * on today's table is carried over the write:
+ *
+ *     air(step) ÷ air(earlier map) = ratio × (kf_rf_soll now ÷ then) × (integrator on today's map ÷ on the earlier map)
+ *
+ * The last factor is what the write got wrong: kf_rf_soll moved by the air the earlier test
+ * measured, and if the car's air moved by something else, the integrator on today's map sits off
+ * 1 by the difference. Until 2026-12-21 that factor was left out, which assumed the write was exact
+ * (independent review). It is taken from the map-side samples on both tables when the page still
+ * has them (`viaWrite: 'measured'`); without them the step is still carried, marked `'assumed'`,
+ * and the screen says so. A step measured on any other table, or not tagged, is left out.
  */
-export function againstEarlier(steps: readonly StepRatio[], now: Uint8Array, earlier: Uint8Array): StepRatio[] {
+export function againstEarlier(steps: readonly StepRatio[], now: Uint8Array, earlier: Uint8Array, mapSide?: MapSideAt): StepRatio[] {
     const fpNow = tablesFingerprint(now), fpThen = tablesFingerprint(earlier);
     const out: StepRatio[] = [];
     for (const s of steps) {
         if (s.table === fpThen) { out.push(s); continue; }
         if (s.table !== fpNow) continue;
         if (s.ratio === null || s.rpm === null || s.ro === null) { out.push(s); continue; }
-        out.push({ ...s, ratio: s.ratio * (rfAt(now, s.rpm, s.ro) / rfAt(earlier, s.rpm, s.ro)) });
+        const a = mapSide?.(fpNow, s.rpm, s.ro) ?? null;
+        const b = mapSide?.(fpThen, s.rpm, s.ro) ?? null;
+        const loop = a !== null && b !== null ? a / b : null;
+        out.push({ ...s, ratio: s.ratio * (rfAt(now, s.rpm, s.ro) / rfAt(earlier, s.rpm, s.ro)) * (loop ?? 1), viaWrite: loop === null ? 'assumed' : 'measured' });
     }
     return out;
 }
 
-/** The steps measured on this table (or not tagged, from before steps were): what a plan on it may use. */
+/** The steps measured on this table: what a plan on it may use. A step with no table recorded is
+ *  not one of them (it could be from before a write, and its ratio would be applied twice). */
 export function onTable(steps: readonly StepRatio[], image: Uint8Array): StepRatio[] {
     const fp = tablesFingerprint(image);
-    return steps.filter(s => !s.table || s.table === fp);
+    return steps.filter(s => s.table === fp);
 }

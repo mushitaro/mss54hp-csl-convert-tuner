@@ -379,12 +379,38 @@ export default function Home() {
    * Step 2 of the VANOS work (Motion M6): the plan the VANOS manifest row carries. Planned against
    * the image the next write starts from — the car image, or the BASE in a session never written.
    */
-  const vanosChange = useVanosChange(binaryFileState.carImage ?? binaryFileState.binaryBuffer);
+  // Which car the open session is of: the first session of its chain (a READ, or an uploaded BIN).
+  // What the VANOS work keeps about a CAR is kept under it: the tables to go back to, and the idle
+  // check of the cam command. Another chain is another car until it is shown otherwise.
+  const vanosCarKey = useMemo(() => {
+    let node = activeSessionId ? sessionDb.sessions.find(x => x.id === activeSessionId) : undefined;
+    for (let hops = 0; node?.parentSessionId && hops < 500; hops++) {
+      const parent = sessionDb.sessions.find(x => x.id === node!.parentSessionId);
+      if (!parent) break;
+      node = parent;
+    }
+    return node?.id ?? null;
+  }, [activeSessionId, sessionDb.sessions]);
+  const vanosChange = useVanosChange(binaryFileState.carImage ?? binaryFileState.binaryBuffer, vanosCarKey);
+  // The cam test reads the maps the CAR holds (the car image), like the plan above: after a write
+  // the session's BASE is still the image from before it.
   const camTest = useCamTest(
     dmeLink.camLink,
-    binaryFileState.binaryBuffer,
+    binaryFileState.carImage ?? binaryFileState.binaryBuffer,
     useCallback((text: string) => { pendingMarksRef.current.push(text); }, []),
+    vanosCarKey,
   );
+  // The cam test by ear (lib/linkCues.ts): a step arrived, and the hold ended. The driver is not
+  // looking at the screen, and a stop the app makes by itself has to be heard without an assistant.
+  const camPhaseRef = useRef(camTest.state.phase);
+  useEffect(() => {
+    const prev = camPhaseRef.current;
+    const next = camTest.state.phase;
+    camPhaseRef.current = next;
+    if (next === prev) return;
+    if (next === 'holding') playLinkCue('camArrived');
+    else if ((next === 'stopped' || next === 'mapFollow') && (prev === 'stopping' || prev === 'holding' || prev === 'moving')) playLinkCue('camStopped');
+  }, [camTest.state.phase]);
   /**
    * Which run the workspace log is (`SessionLogRecord.runId`): a fresh id when a recording starts or
    * a CSV is read, the stored id when a session is opened, none when there is no log.
@@ -3810,7 +3836,10 @@ export default function Home() {
       // By ear, because the driver is driving. The notice line says the same in words; the hub does
       // not change while the run reconnects — it is still a run, and STOP is still what it offers.
       (event) => {
-        if (event.kind === 'lost') playLinkCue('lost');
+        // A link lost in the middle of a record lets go of a held cam (the DME drops the override
+        // when the keep-alive stops arriving). The controller is told at once, so it does not go on
+        // counting samples as "held" after the link comes back (independent review, 2026-12-21).
+        if (event.kind === 'lost') { camTest.onLinkLost(); playLinkCue('lost'); }
         else if (event.kind === 'resumed') playLinkCue('back');
         else if (event.kind === 'gaveUp') playLinkCue('gaveUp');
       },
@@ -4138,11 +4167,12 @@ export default function Home() {
       // test" the first time. Only when the write carried the VANOS row.
       // With them, the points the plan asked to drive to after the write and what λ read there in
       // this session (D12), so the next session can say before → after.
-      if (vanosPlan && carBefore) {
+      // Not in PRACTICE: nothing reached a car, so there is nothing to go back to.
+      if (vanosPlan && carBefore && !practice) {
         const before = vanosPlan.checkAt.length && vanosLoadRuns
           ? withBefore(vanosPlan.checkAt, checkSamples(await vanosLoadRuns(), readExcluded(activeSessionId)))
           : undefined;
-        vanosChange.recordWrite(carBefore, before);
+        vanosChange.recordWrite(carBefore, patchedBuffer, before);
       }
 
       // Post-write instruction: the DME must be power-cycled to reinitialize with the new data.
@@ -7366,6 +7396,7 @@ export default function Home() {
                   sessionId={activeSessionId}
                   loadRuns={vanosLoadRuns}
                   practice={dmeLink.mockMode}
+                  onClearVanos={dmeLink.state === 'connected' ? dmeLink.resetVanosAdaptations : null}
                 />
               )}
 

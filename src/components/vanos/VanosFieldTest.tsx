@@ -10,6 +10,7 @@ import { TEST_MATCH, type StepVerdict, type TestCell, type TestStep } from '@/li
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import VanosBaseline, { type VanosRunInput } from '@/components/VanosBaseline';
 import VanosCamTest from '@/components/VanosCamTest';
+import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
 import { expectedHz, LOG_PROFILES } from '@/lib/log-engine/logProfile';
 import { BadEstimates, LABEL, NoBinNotice, SimSourceLine, useBoxSize } from './shared';
 
@@ -134,9 +135,11 @@ interface Props {
     loadRuns: (() => Promise<VanosRunInput[]>) | null;
     /** PRACTICE is on: the samples are made up, and the screen says so. */
     practice: boolean;
+    /** Clear the VANOS adaptation and read it back; null while it cannot run. */
+    onClearVanos: (() => Promise<AdaptationSnapshot | null>) | null;
 }
 
-export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onScreen, camTest, canCommandCams, recording, sessionId, loadRuns, practice }: Props) {
+export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onScreen, camTest, canCommandCams, recording, sessionId, loadRuns, practice, onClearVanos }: Props) {
     const tx = TEXT[useDialogLang()];
     const est = tabs.sim?.estimate ?? null;
     const cells = est?.test.cells ?? [];
@@ -245,7 +248,7 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
                 {practice && <p className="text-[11px] leading-relaxed text-amber-400">{tx.practice}</p>}
                 <p className="text-[10px] text-slate-500">{tx.hz(expectedHz(LOG_PROFILES.VANOS.exchanges).toFixed(1))}</p>
                 <VanosBaseline sessionId={sessionId} loadRuns={loadRuns} estimate={tabs.fill} />
-                <VanosCamTest key={tabs.draft?.id ?? 0} cam={camTest} canCommand={canCommandCams} recording={recording} initialPlan={tabs.draft?.plan ?? null} />
+                <VanosCamTest key={tabs.draft?.id ?? 0} cam={camTest} canCommand={canCommandCams} recording={recording} initialPlan={tabs.draft?.plan ?? null} onClearVanos={onClearVanos} />
             </div>
         </div>
     );

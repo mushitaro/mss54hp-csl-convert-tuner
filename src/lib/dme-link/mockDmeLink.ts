@@ -1062,6 +1062,17 @@ export class MockDmeLink implements DmeLink {
         return this.snapshot();
     }
 
+    async clearVanosAdaptations(): Promise<AdaptationSnapshot> {
+        this.assertConnected();
+        await delay(60);
+        // Only the two VANOS rows, as the real mask does (VANOS_ADAPTATION_CLEAR).
+        for (const field of ADAPTATION_FIELDS) {
+            if (field.group === 'VANOS') this.adaptations.set(field.symbol, field.cleared);
+        }
+        await delay(ADAPT_SETTLE_MS);
+        return this.snapshot();
+    }
+
     /** Builds the 256 counter bytes a DME with this many consumed slots would hold: one 0x00 marker
      *  pair per used slot, erased 0xFF after. Run through the real decoder rather than reporting the
      *  numbers directly, so PRACTICE exercises analyzeFlashCounter instead of bypassing it. */

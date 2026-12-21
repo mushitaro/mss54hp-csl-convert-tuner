@@ -143,7 +143,8 @@ export default function VanosDifference({ tabs, estimates, hasBinary, onRead, zo
                     </div>
                 )}
                 <VanosResult results={tabs.stepsVsSim} estimate={tabs.testFill} />
-                <VanosChange change={vanosChange} cam={camTest} dryCheck={vanosDryCheck} lockReason={vanosLock} sessionId={sessionId} loadRuns={loadRuns} />
+                <VanosChange change={vanosChange} cam={camTest} dryCheck={vanosDryCheck} lockReason={vanosLock} sessionId={sessionId} loadRuns={loadRuns}
+                    sim={() => (tabs.testFill ? { fill: tabs.testFill, steps: tabs.stepsVsSim() } : null)} />
             </div>
         </div>
     );

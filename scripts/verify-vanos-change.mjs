@@ -356,15 +356,18 @@ console.log('\n[step 1 result: the λ integrator ratio at a held step]');
     const at = { n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } };
     const swing = (mid) => (i) => mid - UP / 2 + (i % 2 ? UP : 0);
     const [pull] = stepRatios(pulls((free, i) => swing(free ? 1.0 : 1.08)(i)), [at], 48000);
-    check('full load on pulls, the integrator swinging around its value in both: a value and its range, which holds 8 %',
-        pull.ratio !== null && Math.abs(pull.ratio - 1.08) < 0.012 && pull.pull?.loPct <= 8 && pull.pull?.hiPct >= 8 && pull.pull?.direction === 'more' && pull.missing === null,
+    // The range is what is claimed; a middle value is given only when the range is narrow and there
+    // were enough pulls (verify:vanos-pull drives the reading against a λ loop made independently).
+    check('full load on pulls, the integrator swinging around its value in both: a range on both sides that holds 8 %, and "more air"',
+        pull.pull?.loPct !== null && pull.pull?.hiPct !== null && pull.pull.loPct <= 8 && pull.pull.hiPct >= 8 && pull.pull.direction === 'more'
+        && (pull.ratio === null || Math.abs(pull.ratio - 1.08) < 0.012),
         `${pull.ratio?.toFixed(3)} (${pull.pull?.loPct} … ${pull.pull?.hiPct} %)`);
     const [climbing] = stepRatios(pulls((free, i) => (free ? swing(1.0)(i) : 1.02 + i * UP)), [at], 48000);
     check('...still climbing through the rpm at the step: "at least", no ratio, and what to drive',
-        climbing.ratio === null && climbing.pull?.loPct > 0 && climbing.pull?.hiPct === null && climbing.pull?.direction === 'more' && /以上/.test(climbing.missing) && /遅く上がるギア/.test(climbing.missing), climbing.missing);
+        climbing.ratio === null && climbing.pull?.loPct > 0 && climbing.pull?.hiPct === null && climbing.pull?.direction === 'more' && /以上/.test(climbing.missing) && /ゆっくり回転が上がるギア/.test(climbing.missing), climbing.missing);
     const [rich] = stepRatios(pulls((free, i) => (free ? 1.10 - i * DOWN : swing(1.0)(i))), [at], 48000);
     check('...the map-side integrator falling through the whole pull (July 2026): nothing to compare against, match the full-load VE first',
-        rich.ratio === null && /下がり続けていた/.test(rich.missing) && /全開の VE を合わせる/.test(rich.missing), rich.missing);
+        rich.ratio === null && /下がり続けていた/.test(rich.missing) && /VE モードで全開の表を合わせる/.test(rich.missing), rich.missing);
 }
 
 console.log('\n[which cells: nearest VANOS cell, and the kf_rf_soll cells it reaches]');

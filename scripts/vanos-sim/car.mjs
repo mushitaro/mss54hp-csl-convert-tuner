@@ -92,16 +92,28 @@ export class SimCar {
      * @param base   the BASE image (Uint8Array 64 KiB): what the truth is measured against
      * @param truth  truthModel(...)
      */
-    constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 425 }) {
+    /**
+     * How a sample is put together (`lanes`), as the real record does it (webSerialDmeLink's poll):
+     * one sample is a string of telegrams over about 0.35 s, so what it carries was not all read at
+     * the moment it is handed over. The λ integrators are read first (`stftLagMs` before the hand
+     * over; the sample says when, `stftAtS`), rpm and RO next, the cams and the road speed last.
+     * The ignition angles come from a block read once in eight samples; they are on the sample that
+     * read them and on no other (the record does not carry an angle forward: webSerialDmeLink).
+     * RO's own noise is what the July 2026 drives show: at idle RO is about 0.27 and moves by 0.04
+     * (it was 1.5 ± 0.25 here, which made the map's idle angles wander by degrees).
+     * Until 2026-12-21 every value here was read at the instant of the hand over (review).
+     */
+    constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 350,
+        lanes = { stftLagMs: 300, engineLagMs: 200, camLagMs: 100, ignitionEvery: 8 }, integrator = INTEGRATOR, sensorDelayMs = 300 }) {
         this.base = base.slice();
         this.baseMaps = { intake: readVanosMap(this.base, 'intake'), exhaust: readVanosMap(this.base, 'exhaust') };
         this.baseRf = readRfGrid(this.base);
         this.truth = truth;
         this.r = rng(seed);
-        this.o = { sessionTimeoutMs, camRateDegS, pollingHolds, samplePeriodMs };
+        this.o = { sessionTimeoutMs, camRateDegS, pollingHolds, samplePeriodMs, lanes, integrator, sensorDelayMs };
         this.flash(base);
         // Engine and road, set by the driver.
-        this.rpm = 800; this.ro = 1.5; this.speed = 0; this.gear = 0; this.coolant = 90;
+        this.rpm = 800; this.ro = 0.27; this.speed = 0; this.gear = 0; this.coolant = 90;
         this.cam = { intake: this.target('intake'), exhaust: this.target('exhaust') };
         this.cmd = { intake: null, exhaust: null };
         this.stft = [1, 1];
@@ -115,6 +127,25 @@ export class SimCar {
         this.sent = [];             // every VANOS telegram the car received
         this.t = 0;
         this.egt = 450;
+        this.past = [];             // what the engine was doing in the last second, for the lanes
+        this.sampleNo = 0;
+        this.ignitionHeld = null;
+        // What the DME has learned about its two VANOS units (EVAN1_ADAP / AVAN1_ADAP, degrees).
+        this.vanosAdapt = { evan1_adap: 1.4, avan1_adap: -0.9 };
+    }
+
+    /** Key OFF and ON again: the diagnostic session and any override end, the integrators start from 1. */
+    keyCycle() {
+        this.cmd = { intake: null, exhaust: null };
+        this.stft = [1, 1]; this.sawLean = [null, null]; this.delay = [];
+        this.events.push({ t: this.t, what: 'key off / on' });
+    }
+    /** The DS2 job that clears the VANOS adaptations, as a DmeLink does it: clears, then reads back. */
+    async clearVanosAdaptations() {
+        if (!this.linkUp) throw new Error('link lost');
+        this.vanosAdapt = { evan1_adap: 0, avan1_adap: 0 };
+        this.events.push({ t: this.t, what: 'VANOS adaptations cleared' });
+        return { fields: Object.entries(this.vanosAdapt).map(([name, value]) => ({ name, group: 'VANOS', value })) };
     }
 
     /** The bytes the DME now runs. */
@@ -172,6 +203,12 @@ export class SimCar {
             this.events.push({ t: this.t, what: 'override dropped (session timed out)' });
             this.cmd = { intake: null, exhaust: null };
         }
+        // The DME stops following the command by itself although the session is alive (a fault).
+        if (this.faults.dmeDropsAt !== undefined && this.t >= this.faults.dmeDropsAt && (this.cmd.intake !== null || this.cmd.exhaust !== null)) {
+            this.events.push({ t: this.t, what: 'override dropped (by the DME itself)' });
+            this.cmd = { intake: null, exhaust: null };
+            this.faults.ignoreCommand = true;
+        }
         for (const cam of ['intake', 'exhaust']) {
             if (this.faults.stuck === cam) continue;
             const want = this.cmd[cam] ?? this.target(cam);
@@ -185,19 +222,29 @@ export class SimCar {
         // λ integrators (INTEGRATOR above): the narrowband sensor says only rich or lean, 0.3 s late,
         // so the integrator never jumps to the answer; at the answer it swings around it.
         this.delay.push({ t: this.t, v: this.stftTarget(), s: [...this.stft] });
-        while (this.delay.length > 1 && this.delay[1].t <= this.t - 300) this.delay.shift();
+        while (this.delay.length > 1 && this.delay[1].t <= this.t - this.o.sensorDelayMs) this.delay.shift();
         const seen = this.delay[0];
-        const low = this.ro < INTEGRATOR.lowRo;
+        const I = this.o.integrator;
+        const low = this.ro < I.lowRo;
         for (const b of [0, 1]) {
             const want = seen.v * (b ? 1.003 : 1);
             const lean = seen.s[b] < want;   // the mixture the sensor sees now was made 0.3 s ago
             let v = this.stft[b];
-            if (this.sawLean[b] !== null && lean !== this.sawLean[b]) v += lean ? INTEGRATOR.jumpUp : -INTEGRATOR.jumpDown;
+            if (this.sawLean[b] !== null && lean !== this.sawLean[b]) v += lean ? I.jumpUp : -I.jumpDown;
             this.sawLean[b] = lean;
-            const perS = lean ? (low ? INTEGRATOR.lowUpPerS : INTEGRATOR.upPerS) : (low ? INTEGRATOR.lowDownPerS : INTEGRATOR.downPerS);
+            const perS = lean ? (low ? I.lowUpPerS : I.upPerS) : (low ? I.lowDownPerS : I.downPerS);
             v += (lean ? perS : -perS) * dtMs / 1000;
             this.stft[b] = Math.min(1.3, Math.max(0.7, v));
         }
+        this.past.push({ t: this.t, rpm: this.rpm, ro: this.ro, stft: [...this.stft], cam: { ...this.cam }, over: [this.overridden('intake'), this.overridden('exhaust')], soll: [this.target('intake'), this.target('exhaust')] });
+        while (this.past.length > 1 && this.past[1].t <= this.t - 1000) this.past.shift();
+    }
+    /** The engine as it was `lagMs` ago (the newest state at or before then). */
+    was(lagMs) {
+        const at = this.t - lagMs;
+        let hit = null;
+        for (const p of this.past) { if (p.t <= at) hit = p; else break; }
+        return hit ?? this.past[0] ?? { t: this.t, rpm: this.rpm, ro: this.ro, stft: [...this.stft], cam: { ...this.cam }, over: [this.overridden('intake'), this.overridden('exhaust')], soll: [this.target('intake'), this.target('exhaust')] };
     }
 
     /** One sample, as the live record hands it to the page. Null when nothing comes over the link. */
@@ -206,11 +253,16 @@ export class SimCar {
         const n = this.r.n;
         // A lean fault (a vacuum leak, an injector) drives both integrators to 1.22, whatever they read before.
         const leanOn = this.faults.leanFrom !== undefined && this.t >= this.faults.leanFrom;
-        const ign = 32 - this.ro * 0.18 - (this.faults.retard ?? 0);
+        const L = this.o.lanes;
+        const trim = this.was(L.stftLagMs), eng = this.was(L.engineLagMs), cams = this.was(L.camLagMs);
+        // Block 19 (the ignition angles) is read once in `ignitionEvery` samples, and is on that sample only.
+        const ign = 32 - eng.ro * 0.18 - (this.faults.retard ?? 0);
+        const withIgnition = this.sampleNo++ % L.ignitionEvery === 0;
         const s = {
             time: this.t / 1000,
-            rpm: Math.round(this.rpm + n() * 15),
-            rawLoad: Math.max(0, +(this.ro + n() * 0.25).toFixed(2)),
+            stftAtS: trim.t / 1000,
+            rpm: Math.round(eng.rpm + n() * 15),
+            rawLoad: Math.max(0, +(eng.ro + n() * (0.03 + 0.008 * eng.ro)).toFixed(2)),
             coolantTemp: this.coolant,
             vehicleSpeed: +this.speed.toFixed(1),
             gear: this.gear,
@@ -218,24 +270,24 @@ export class SimCar {
             exhaustTemp: Math.round(this.egt),
             // The readout's own noise: 0.00045 a sample in the July 2026 drives (207 runs of three
             // full-rate pairs in a row at RO 2 % or more; it was 0.003 here until 2026-12-21).
-            stft1: +((leanOn ? 1.22 : this.stft[0]) + n() * 0.0005).toFixed(4),
-            stft2: +((leanOn ? 1.22 : this.stft[1]) + n() * 0.0005).toFixed(4),
+            stft1: +((leanOn ? 1.22 : trim.stft[0]) + n() * 0.0005).toFixed(4),
+            stft2: +((leanOn ? 1.22 : trim.stft[1]) + n() * 0.0005).toFixed(4),
             ltft1: 1, ltft2: 1,
             tankVent: 0, lambdaFreeze: 0,
-            evan1Ist: +(this.cam.intake + n() * 0.3).toFixed(1),
-            evanSoll: +this.target('intake').toFixed(1),
-            avan1Ist: this.faults.exhaustMissing ? undefined : +(this.cam.exhaust + n() * 0.3).toFixed(1),
-            avanSoll: +this.target('exhaust').toFixed(1),
-            evan1St: 0x88 | (this.overridden('intake') ? 4 : 0),
-            avan1St: 0x88 | (this.overridden('exhaust') ? 4 : 0),
+            evan1Ist: +(cams.cam.intake + n() * 0.3).toFixed(1),
+            evanSoll: +cams.soll[0].toFixed(1),
+            avan1Ist: this.faults.exhaustMissing ? undefined : +(cams.cam.exhaust + n() * 0.3).toFixed(1),
+            avanSoll: +cams.soll[1].toFixed(1),
+            evan1St: 0x88 | (cams.over[0] ? 4 : 0),
+            avan1St: 0x88 | (cams.over[1] ? 4 : 0),
         };
-        for (let c = 1; c <= 6; c++) s[`ignitionAngle${c}`] = +(ign + n() * 0.3).toFixed(1);
+        if (withIgnition) for (let c = 1; c <= 6; c++) s[`ignitionAngle${c}`] = +(ign + n() * 0.3).toFixed(1);
         // The VE record's air channels (the VANOS record is the VE record with the cams on every
         // sample): ambient pressure and RF, which the DME reports as its own rf_soll × rf_korr. Part
         // load with the rf_korr gate shut, so RF is rf_soll, truncated to 0.1 %.
         s.ambientPressure = 1005;
         const pt = rfPtKorrFor({ intakeTemp: s.intakeTemp, ambientPressure: s.ambientPressure }, this.curves) ?? 1;
-        s.rf = Math.floor(bilinear(RF_RPM, RF_RO, this.rf, this.rpm, this.ro) * pt * 1000) / 10;
+        s.rf = Math.floor(bilinear(RF_RPM, RF_RO, this.rf, eng.rpm, eng.ro) * pt * 1000) / 10;
         if (s.avan1Ist === undefined) delete s.avan1Ist;
         return s;
     }

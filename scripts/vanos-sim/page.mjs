@@ -28,12 +28,12 @@ const ab = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength)
 export const sha = (u8) => createHash('sha256').update(u8).digest('hex');
 
 export class SimPage {
-    constructor({ car, base, clock }) {
+    constructor({ car, base, clock, sessionId = 'sim-session-0001' }) {
         this.car = car;
         this.clock = clock;
         this.binaryBuffer = ab(base);          // the session's BASE
         this.carImage = null;                  // what the car holds when this session wrote (setCarImage)
-        this.session = { id: 'sim-session-0001', seq: 1001, status: 'draft', process: 'VANOS' };
+        this.session = { id: sessionId, seq: 1001, status: 'draft', process: 'VANOS' };
         this.sessions = [this.session];
         this.notebook = [];                    // entries of the open session
         this.estimates = [];
@@ -43,12 +43,12 @@ export class SimPage {
         this.activeTab = 'vanostest';
 
         const onMark = (text) => { this.marks.push({ t: clock.now, text }); };
-        // page.tsx 382: useCamTest(dmeLink.camLink, binaryFileState.binaryBuffer, mark)
-        this.camHost = new HookHost((link, bin, mark) => useCamTest(link, bin, mark));
-        this.camHost.render(car.camLink, this.binaryBuffer, onMark);
-        // page.tsx 381: useVanosChange(carImage ?? binaryBuffer)
-        this.changeHost = new HookHost((src) => useVanosChange(src));
-        this.changeHost.render(this.carImage ?? this.binaryBuffer);
+        // page.tsx: useCamTest(dmeLink.camLink, carImage ?? binaryBuffer, mark, vanosCarKey)
+        this.camHost = new HookHost((link, bin, mark, key) => useCamTest(link, bin, mark, key));
+        this.camHost.render(car.camLink, this.carImage ?? this.binaryBuffer, onMark, this.carKey);
+        // page.tsx: useVanosChange(carImage ?? binaryBuffer, vanosCarKey)
+        this.changeHost = new HookHost((src, key) => useVanosChange(src, key));
+        this.changeHost.render(this.carImage ?? this.binaryBuffer, this.carKey);
         this.tabsHost = new HookHost((args) => useVanosTabs(args));
         this.renderTabs();
 
@@ -61,7 +61,29 @@ export class SimPage {
         this.handlers = bridgeHandlers(this.facade());
     }
 
+    /** page.tsx vanosCarKey: the first session of the open session's chain. What is kept about a
+     *  CAR (the tables to go back to, the idle check) is kept under it. */
+    get carKey() {
+        let node = this.session;
+        for (let hops = 0; node?.parentSessionId && hops < 500; hops++) {
+            const parent = this.sessions.find(x => x.id === node.parentSessionId);
+            if (!parent) break;
+            node = parent;
+        }
+        return node?.id ?? null;
+    }
     get cam() { return this.camHost.value; }
+    /** VanosDifference.tsx: what CHANGE is given to ask the write rule with. */
+    gateSim() { return this.tabs.testFill ? { fill: this.tabs.testFill, steps: this.tabs.stepsVsSim() } : null; }
+    /** VanosChange.tsx: the results CHANGE lists, each with what the write rule says. */
+    offers() { const all = this.cam.stepResults(); const sim = this.gateSim(); return this.change.usable(all).map(step => ({ step, gate: this.change.gateOf(step, all, sim) })); }
+    /** VanosChange.tsx: the Add button of one listed result. */
+    add(step) { return this.change.addFromStep(step, this.cam.stepResults(), this.gateSim()); }
+    /** VanosCamTest.tsx: the button that clears the VANOS adaptations. It cannot run while not
+     *  connected or while a record is running (the button is off then). */
+    async clearVanos() { if (!this.car.linkUp || this.recording) return null; return this.car.clearVanosAdaptations(); }
+    /** page.tsx link event 'lost': the controller is told, then the record ends with the failure. */
+    linkLost() { this.car.linkUp = false; this.cam.onLinkLost(); this.stopRecord('link lost'); }
     get change() { return this.changeHost.value; }
     get tabs() { return this.tabsHost.value; }
     get carSha() { return sha(new Uint8Array(this.carImage ?? this.binaryBuffer)); }
@@ -81,8 +103,8 @@ export class SimPage {
         });
     }
     async rerender() {
-        this.camHost.render(this.car.camLink, this.binaryBuffer, this.camHost.args[2]);
-        this.changeHost.render(this.carImage ?? this.binaryBuffer);
+        this.camHost.render(this.car.camLink, this.carImage ?? this.binaryBuffer, this.camHost.args[2], this.carKey);
+        this.changeHost.render(this.carImage ?? this.binaryBuffer, this.carKey);
         this.renderTabs();
         await this.clock.flush();
     }
@@ -192,7 +214,7 @@ export class SimPage {
         if (claimsTune && this.session.status === 'draft') this.session.status = 'archived';
         if (vanosPlan && carBefore) {
             const before = vanosPlan.checkAt.length ? withBefore(vanosPlan.checkAt, checkSamples(await this.loadRuns(), readExcluded(this.session.id))) : undefined;
-            this.change.recordWrite(carBefore, before);
+            this.change.recordWrite(carBefore, built.buffer, before);
         }
         await this.rerender();
         return { written: true, readbackSame: same, claimsTune, check, bytes: new Uint8Array(built.buffer), carBefore: new Uint8Array(carBefore) };
@@ -204,7 +226,7 @@ export class SimPage {
     async next() {
         const parent = this.session;
         const base = new Uint8Array(this.carImage ?? this.binaryBuffer);
-        const child = { id: `sim-session-${String(parent.seq + 1).padStart(4, '0')}`, seq: parent.seq + 1, status: 'draft', process: 'VANOS', parentSessionId: parent.id };
+        const child = { id: `${parent.id.replace(/-n\d+$/, '')}-n${parent.seq + 1}`, seq: parent.seq + 1, status: 'draft', process: 'VANOS', parentSessionId: parent.id };
         const carried = carriedEstimates(this.notebook, child.id, sha(base), Date.now(), sha(new Uint8Array(this.binaryBuffer)));
         this.sessions.push(child);
         this.session = child;

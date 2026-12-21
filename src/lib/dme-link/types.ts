@@ -336,6 +336,16 @@ export interface LiveMeasurement {
      * Undefined when there is no trim in the sample at all.
      */
     stftSource?: 'ram' | 'block19';
+    /**
+     * When the lambda trim of this sample was read, in seconds on the same clock as `time`.
+     *
+     * `time` is stamped when the whole sample is delivered. One sample in eight carries the slow
+     * lane's extra reads after the trim, so the trim of that sample is up to a few hundred
+     * milliseconds older than its `time`, and the spacing of two trims is not the spacing of two
+     * `time`s. Anything that turns two trims into a rate per second (the full-load pull reading,
+     * lib/vanos/pullRange.ts) has to use this one. Absent when no trim was read.
+     */
+    stftAtS?: number;
 }
 
 /**
@@ -827,6 +837,13 @@ export interface DmeLink {
      * settle-then-re-read lives here because the wait is a property of the DME, not of the UI.
      */
     clearTuneAdaptations(): Promise<AdaptationSnapshot>;
+    /**
+     * Clears the VANOS adaptation only (the learned offsets of the two bank-1 cams), waits for the
+     * DME to commit, and re-reads. The cam test's first idle check asks for it once: a learned
+     * offset sits between the commanded angle and the actual one. Optional: a link without it
+     * cannot offer the button, and the screen then says where the offsets stand instead.
+     */
+    clearVanosAdaptations?(): Promise<AdaptationSnapshot>;
     /** Re-reads the flash counter (2 x 256 bytes), so the header can refresh without a reconnect. */
     readFlashCounter(): Promise<FlashCounterInfo>;
     /**

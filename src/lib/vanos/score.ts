@@ -6,7 +6,7 @@
  * Not their quotient: a quotient near 1 passes a small estimate even when the car went the other
  * way, which is why 0.6's "car ÷ estimate within 0.9–1.1" was dropped.
  *
- *     e = car − estimate (points)        T = 2u, u = sd of the car's independent runs (points)
+ *     e = car − simulation (points)      T = 2u, u = sd of the car's independent runs (points)
  *
  * Applied top to bottom, the first that holds:
  *
@@ -113,6 +113,9 @@ function nearestFill(est: Pick<VanosEstimate, 'fill'>, rpm: number, ro: number) 
 
 const ANGLE_TOL = 0.75;
 
+/** A step that commanded the map's own angles: what the other steps are measured against. */
+export const REFERENCE_STEP_WORDS = 'マップと同じ角度を指令した段（比べる元。比は 1 に近いはず）';
+
 /** Group step 1's held steps by cell and angles and grade each group against the estimate. */
 export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepRatio[], opts = SCORE_DEFAULTS): ScoreRow[] {
     const rows = new Map<string, ScoreRow>();
@@ -143,7 +146,7 @@ export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepR
         // "the simulation exists only at the proposal's angles" read as a fault (verify:vanos-workflow 5.5).
         const onStock = (['intake', 'exhaust'] as const).every(cam =>
             row[cam] === null || Math.abs(row[cam]! - displayToDegKw(cam, cell.angles.stock[cam])) <= ANGLE_TOL);
-        if (onStock) { row.missing = '基準の段（マップと同じ角度。比は 1 に近いはず）'; continue; }
+        if (onStock) { row.missing = REFERENCE_STEP_WORDS; continue; }
         // The estimate exists for the PROPOSAL's angles (the steps between are not computed yet).
         // The angles a step was held at, in °KW, must be the proposal's for its numbers to apply.
         const want = { intake: displayToDegKw('intake', cell.angles.proposal.intake), exhaust: displayToDegKw('exhaust', cell.angles.proposal.exhaust) };
@@ -186,7 +189,7 @@ export function summaryLine(rows: ScoreRow[]): string {
 }
 
 export const VERDICT_WORDS: Record<Verdict, { ja: string; en: string }> = {
-    insufficient: { ja: 'サンプル不足', en: 'Too few runs' },
+    insufficient: { ja: '走行が足りない（2 回要る）', en: 'Too few runs (2 needed)' },
     undeterminable: { ja: '判定できない', en: 'Cannot tell' },
     reversed: { ja: '向きが逆', en: 'Reversed' },
     magnitude: { ja: '大きさが違う', en: 'Size differs' },

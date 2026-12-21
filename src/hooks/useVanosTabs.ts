@@ -80,8 +80,8 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     const vsSim = useCallback((steps: StepRatio[]): StepRatio[] => {
         if (!image0) return steps;
         if (!onEarlier) return onTable(steps, image0);
-        return earlierTable ? againstEarlier(steps, image0, earlierTable.image) : [];
-    }, [onEarlier, earlierTable, image0]);
+        return earlierTable ? againstEarlier(steps, image0, earlierTable.image, camTest.mapSideAt) : [];
+    }, [onEarlier, earlierTable, image0, camTest.mapSideAt]);
     const stepsVsSim = useCallback(() => vsSim(camTest.stepResults()), [vsSim, camTest]);
 
     // ---- SIMULATION MAP ---------------------------------------------------------------------

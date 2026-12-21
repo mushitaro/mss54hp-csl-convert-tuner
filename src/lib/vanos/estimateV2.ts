@@ -212,6 +212,10 @@ export function planFor(est: VanosEstimateV2, cell: TestCell): CamPlan {
             exhaust: cell.cam === 'exhaust' ? kw : null,
             moveMaxRo: est.test.move_max_ro,
             at: { rpm: cell.rpm, ro: cell.ro },
+            // What `arm` holds the plan to (10 % a step, +15 % in all). The reference step is the
+            // map's own angle: no change. A step the file did not compute has none, and is then
+            // held to 5 degrees from the step before it.
+            expectedPct: st.expected ? { min: st.expected.min_pct, max: st.expected.max_pct } : st.role === 'reference' ? { min: 0, max: 0 } : null,
             label: `${cell.rpm.toLocaleString('en-US')} rpm · ${JA[cell.cam]} ${st.angle_display}${st.role === 'reference' ? '（基準）' : ''}`,
         };
     });

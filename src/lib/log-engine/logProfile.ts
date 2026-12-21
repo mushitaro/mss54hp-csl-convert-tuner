@@ -894,6 +894,8 @@ const WRITTEN_PROFILES = {
 
 /** The name of the 26-byte VANOS telegram on the VE list — the read `vanosProfile` promotes. */
 export const VANOS_CAM_READ_NAME = 'EVAN1_IST/EVAN_SOLL/AVAN1_IST/AVAN_SOLL';
+/** The name of the read that carries the road speed on the VE list — promoted the same way. */
+export const VANOS_SPEED_READ_NAME = 'T_UMG/V';
 
 /**
  * VANOS — the cam work (Motion design 0.7, TUNER ACW's VANOS tab; operator, 2026-12-18 D0/D3).
@@ -919,20 +921,29 @@ export const VANOS_CAM_READ_NAME = 'EVAN1_IST/EVAN_SOLL/AVAN1_IST/AVAN_SOLL';
  * has no question to answer without the cams, so the trade is the other way round here — a run on
  * the fallback still reads them. The telegram itself is not new: the idle run reads it too.
  *
+ * Road speed on every sample too (review of 2026-12-21). The VE list reads it once in 32 samples,
+ * about every 11 seconds, and carries it between. Three things here read it as if it were now:
+ * a plan may be armed only while the car stands still (camController `arm`), and step 0 names the
+ * gear of every sample and of every full-load pull from speed ÷ rpm (drivenRegion.ts). On a speed
+ * 11 seconds old a 5th-gear pull from 2,200 rpm was named 5th, then 4th, then 3rd, and a plan
+ * could be armed for 11 seconds after pulling away. One more short RAM read a sample.
+ *
  * `requires: ['PATCH']` because the measurement is the VE one: the lambda trim, with the MAP
  * compensation and the long-term learner out of the way.
  */
 function vanosProfile(ve: LogProfile): LogProfile {
     const isCamRead = (x: LogExchange) => x.kind === 'ram' && x.name === VANOS_CAM_READ_NAME;
+    const isSpeedRead = (x: LogExchange) => x.kind === 'ram' && x.name === VANOS_SPEED_READ_NAME;
     const camRead = ve.exchanges.find(isCamRead);
+    const speedRead = ve.exchanges.find(isSpeedRead);
     if (!camRead) throw new Error('The VE profile no longer reads the VANOS telegram; the VANOS profile is built from it.');
+    if (!speedRead) throw new Error('The VE profile no longer reads the road speed; the VANOS profile is built from it.');
     // Every sample: the read without its lane.
-    const { every: _lane, ...everySample } = camRead;
-    void _lane;
+    const everySample = (x: LogExchange): LogExchange => { const { every: _lane, ...rest } = x; void _lane; return rest as LogExchange; };
     return {
         id: 'VANOS', label: 'VANOS',
-        exchanges: ve.exchanges.map(x => (isCamRead(x) ? everySample : x)),
-        fallback: [...(ve.fallback ?? []), everySample],
+        exchanges: ve.exchanges.map(x => (isCamRead(x) || isSpeedRead(x) ? everySample(x) : x)),
+        fallback: [...(ve.fallback ?? []).filter(x => !isSpeedRead(x)), everySample(camRead), everySample(speedRead)],
         requires: ['PATCH'],
         produces: 'The cam work: where the car can be driven, the air at each cam angle against the simulation, and the change the VANOS map and kf_rf_soll would make',
         runnable: true,

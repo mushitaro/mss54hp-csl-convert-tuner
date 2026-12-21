@@ -59,9 +59,10 @@ export interface Gearing {
 export const E46_M3_SMG2: Gearing = {
     kmhPerKrpmAtRatio1: 33.4,
     ratios: [4.23, 2.53, 1.67, 1.23, 1.0, 0.83],
-    // 8 %: speed and rpm come from different DS2 blocks, about 0.3 s apart (design §8.3), so in a
+    // 8 %: speed and rpm come from different DS2 exchanges of one sample, about 0.3 s apart, so in a
     // 3rd-gear pull at 500 rpm/s a sample reads 6 % off its own gear. Neighbouring gears are 20 % or
-    // more apart, so 8 % still cannot take a sample into the wrong one.
+    // more apart, so 8 % still cannot take a sample into the wrong one. That holds only for a speed
+    // read WITH the sample: a speed carried over from an earlier read is not judged (`staleSpeed`).
     tolerance: 0.08,
 };
 
@@ -79,6 +80,13 @@ export interface RegionOptions {
     minHoldS: number;
     /** A pull is full load when its mean RO is at or above this. */
     fullLoadRo: number;
+    /** A pull goes on through a sample whose rpm is this much under the one before (readout jitter
+     *  and a bump in the road; one such sample used to cut a pull in two). */
+    pullDipRpm: number;
+    /** The full-load part of a pull is listed from this many samples and this much rise: two
+     *  samples give a rate nothing can be planned on. */
+    minFullLoadSamples: number;
+    minFullLoadRpm: number;
 }
 
 export const REGION_DEFAULTS: RegionOptions = {
@@ -89,6 +97,9 @@ export const REGION_DEFAULTS: RegionOptions = {
     holdRoBand: 5,
     minHoldS: 3,
     fullLoadRo: 85,
+    pullDipRpm: 30,
+    minFullLoadSamples: 3,
+    minFullLoadRpm: 150,
 };
 
 export interface CellVisit {
@@ -119,7 +130,8 @@ export interface Pull extends Stretch {
     /**
      * The longest run of samples inside the pull at full load (RO ≥ fullLoadRo), with its own rate:
      * a pull usually starts below full load (the tip-in), and that part's rate is not the rate the
-     * full-load test has to live with (design §3.5, §8.3). Null when no two samples were at full load.
+     * full-load test has to live with (design §3.5, §8.3). Null when the full-load part is shorter
+     * than `minFullLoadSamples` samples or `minFullLoadRpm`.
      */
     fullLoad: Stretch | null;
 }
@@ -206,15 +218,40 @@ function intervals(s: readonly RegionSample[], maxGapS: number): number[] {
     });
 }
 
-/** Whether sample i continues from sample i-1 (no gap). */
+/** Whether sample i continues from sample i-1 (no gap). Two samples with the same time stamp (a
+ *  log written to whole tenths of a second) are continuous; they used to end a stay and a pull. */
 const continues = (s: readonly RegionSample[], i: number, maxGapS: number) =>
-    i > 0 && s[i].t - s[i - 1].t > 0 && s[i].t - s[i - 1].t <= maxGapS;
+    i > 0 && s[i].t - s[i - 1].t >= 0 && s[i].t - s[i - 1].t <= maxGapS;
+
+/**
+ * Which samples carry a road speed that was not read with them.
+ *
+ * A log profile that reads the speed once in many samples writes the last value into the samples
+ * between (the VE profile: once in 32, eleven seconds). A gear judged from such a speed is wrong as
+ * soon as the rpm has moved: a 3rd-gear pull read as 2nd, then as no gear at all, and the pull cut
+ * to pieces (independent review, 2026-12-21, reproduced on the July 2026 drives' timing). The VANOS
+ * profile reads the speed with every sample; this is for every other log. A sample is stale when
+ * its speed is the same number as in the samples before it while the rpm has moved further than
+ * the gear tolerance since that number first appeared. On a steady cruise the rpm has not moved,
+ * so nothing is lost there.
+ */
+export function staleSpeed(s: readonly RegionSample[], tolerance: number): boolean[] {
+    const out: boolean[] = [];
+    let first = 0;
+    for (let i = 0; i < s.length; i++) {
+        if (i === 0 || s[i].speed !== s[i - 1].speed) first = i;
+        const r0 = s[first].rpm;
+        out.push(r0 > 0 && Math.abs(s[i].rpm / r0 - 1) > tolerance);
+    }
+    return out;
+}
 
 export function drivenRegion(samples: readonly RegionSample[], axes: MapAxes, options: Partial<RegionOptions> = {}): DrivenRegion {
     const o: RegionOptions = { ...REGION_DEFAULTS, ...options };
     const s = samples.filter(x => Number.isFinite(x.t)).slice().sort((a, b) => a.t - b.t);
     const dt = intervals(s, o.maxGapS);
-    const gear = s.map(x => gearOf(x.rpm, x.speed, o));
+    const stale = staleSpeed(s, o.gearing.tolerance);
+    const gear = s.map((x, i) => (stale[i] ? null : gearOf(x.rpm, x.speed, o)));
 
     // ── cells ──
     const cells = new Map<string, CellVisit>();
@@ -249,7 +286,7 @@ export function drivenRegion(samples: readonly RegionSample[], axes: MapAxes, op
         u.rpmMax = Math.max(u.rpmMax, s[i].rpm);
     }
 
-    // ── pulls: one gear, continuous, rpm never falling ──
+    // ── pulls: one gear, continuous, rpm not falling by more than `pullDipRpm` from one sample to the next ──
     const pulls: Pull[] = [];
     let a = 0;
     const closePull = (from: number, to: number) => {
@@ -267,11 +304,11 @@ export function drivenRegion(samples: readonly RegionSample[], axes: MapAxes, op
             gear: gear[from]!,
             ...stretch(seg),
             meanRo: seg.reduce((acc, x) => acc + x.ro, 0) / seg.length,
-            fullLoad: best.length >= 2 ? stretch(best) : null,
+            fullLoad: best.length >= o.minFullLoadSamples && best[best.length - 1].rpm - best[0].rpm >= o.minFullLoadRpm ? stretch(best) : null,
         });
     };
     for (let i = 1; i <= s.length; i++) {
-        const ok = i < s.length && gear[i] !== null && gear[i] === gear[a] && continues(s, i, o.maxGapS) && s[i].rpm >= s[i - 1].rpm;
+        const ok = i < s.length && gear[i] !== null && gear[i] === gear[a] && continues(s, i, o.maxGapS) && s[i].rpm >= s[i - 1].rpm - o.pullDipRpm;
         if (!ok) {
             if (gear[a] !== null) closePull(a, i - 1);
             a = i;
@@ -295,6 +332,9 @@ export function drivenRegion(samples: readonly RegionSample[], axes: MapAxes, op
         });
     };
     for (let i = 1; i <= s.length; i++) {
+        // A hold starts on a sample that is moving: starting it on one that is not (pulling away
+        // from a stop) used to drop the whole hold that followed.
+        if (h < s.length && s[h].speed < o.minSpeedKmh) { h = i; continue; }
         const ok = i < s.length && continues(s, i, o.maxGapS) && Math.abs(s[i].ro - s[h].ro) <= o.holdRoBand && s[i].speed >= o.minSpeedKmh;
         if (!ok) {
             if (h < s.length && s[h].speed >= o.minSpeedKmh) closeHold(h, i - 1);

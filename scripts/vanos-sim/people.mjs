@@ -11,7 +11,7 @@ import { speedIn } from './car.mjs';
 export function driver(car, clock) {
     const set = (rpm, ro, gear) => { car.rpm = rpm; car.ro = ro; car.gear = gear; car.speed = speedIn(gear, rpm); };
     const d = {
-        async park(sec, rpm = 800) { set(rpm, 1.5, 0); car.speed = 0; await clock.advance(sec * 1000); },
+        async park(sec, rpm = 800) { set(rpm, 0.27, 0); car.speed = 0; await clock.advance(sec * 1000); },
         async hold(rpm, ro, gear, sec) { set(rpm, ro, gear); await clock.advance(sec * 1000); },
         /** A smooth change of rpm and opening over `sec`. */
         async ramp(to, gear, sec) {

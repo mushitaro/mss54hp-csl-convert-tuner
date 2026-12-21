@@ -7,7 +7,8 @@
  *
  *   coverage   step 0: the runs counted in three tiers, why samples are not model-usable, the checks
  *              this driving can give, the ones it cannot, and the proposals (baseline.ts, checks.ts)
- *   summary    step 3: the one line and the grade per cell (score.ts), from step 1's held steps
+ *   summary    step 3: the one line and the grade per cell (score.ts), from step 1's held steps,
+ *              with the rule for what may be written (writeGate.ts)
  *   runs       the runs, and leaving one out / putting it back by the driver's words — a mark, never
  *              a deletion, and only with `confirmed: true` after it was read back (excluded.ts)
  *   next       step n of the plan a PERSON armed on the screen, when the driver says "next" — no
@@ -64,8 +65,10 @@ export interface VanosBridge {
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
-/** Confirmed back on the map: stopped by a rung that was seen to work, or with nothing commanded. */
-const backOnTheMap = (st: CamState) => st.phase === 'stopped' && st.releasedBy !== null;
+/** Confirmed back on the map: stopped by a rung that was seen to work, or with nothing commanded
+ *  (a plan not started, or no plan at all: the cams were never taken off the map). */
+const backOnTheMap = (st: CamState) => (st.phase === 'stopped' && st.releasedBy !== null)
+    || ((st.phase === 'idle' || st.phase === 'armed') && st.command === null && st.sent.intake === null && st.sent.exhaust === null);
 
 async function baselineOf(v: VanosBridge) {
     if (!v.loadRuns) throw new Error('No session is open. Its runs are what step 0 counts.');
@@ -84,7 +87,7 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
     const cam = v.cam();
     const st = cam?.state();
     return {
-        estimate: v.simulation(),
+        simulation: v.simulation(),
         camTest: st ? {
             phase: st.phase,
             plan: st.plan ? { kind: st.plan.kind, steps: st.plan.steps.length } : null,
@@ -121,7 +124,7 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
     const max = Math.max(1, Math.min(60, opts.maxRows ?? 12));
     const today = est ? todaysChecks(est, baseline, AXES) : null;
     const cell = (c: { rpm: number; ro: number; c2: number | null; d2: number | null; measureOnly: boolean }) =>
-        ({ rpm: c.rpm, ro: c.ro, estimatePct: { C2: c.c2, D2: c.d2 }, ...(c.measureOnly ? { measureOnly: true } : {}) });
+        ({ rpm: c.rpm, ro: c.ro, simulationPct: { C2: c.c2, D2: c.d2 }, ...(c.measureOnly ? { measureOnly: true } : {}) });
     const w = v.checkAfterWrite?.() ?? null;
     const readings = w ? readCheckPoints(w.points, runs.filter(r => r.excluded === undefined).flatMap(r => r.samples)) : null;   // as checkSamples
     return {
@@ -160,17 +163,18 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     const pulls = cam.stepResults().filter(s => s.pull);
     return {
         line: summaryLine(rows),
-        rule: 'e = car − simulation (points); T = 2 × the spread of the car\'s runs, at least 1 point. First that holds: too few runs, cannot tell (T > half the simulation), reversed, size differs (|e| > T), matched. A car between C2 and D2 is "between the two models (inside the range)", as FIELD TEST says.',
-        banks: 'not compared: a held step\'s ratio is the mean of both lambda integrators; a pull is read bank by bank and keeps what holds for both',
+        rule: 'e = the car\'s change in air minus the simulation\'s, in points. The margin t is twice the spread of the car\'s runs at the same place, and never under 1 point. The first that holds: too few runs (fewer than 2); cannot tell (twice the spread, before the 1-point floor, is more than half the simulation\'s change); reversed; size differs (|e| > t); matched. A car between C2 and D2 is "between the two models (inside the range)", as FIELD TEST says.',
+        banks: 'A held step\'s ratio is the mean of both lambda integrators, and each bank\'s own ratio is kept with it. A result may go into a write only when both banks moved the same way in every run (the CHANGE panel says which results may). A full-load acceleration is read bank by bank and keeps what holds for both.',
+        write: 'A result goes into a write only on the screen, by a person, and only when: the same angles were compared at the same place in 2 runs or more and the runs agree; both banks moved the same way; and, where there is a simulation, the car matched it, was larger in the same direction, or lies between the two models. A value read from a full-load acceleration is not written.',
         cells: rows.map(r => ({
             rpm: r.rpm, ro: r.ro, intakeDegKw: r.intake, exhaustDegKw: r.exhaust,
             carPct: r.runs.length ? r1(r.runs.reduce((a, b) => a + b, 0) / r.runs.length) : null,
             runs: r.runs.length,
             ...(r.split ? { split: 'C2 and D2 disagree on the direction: measure, do not write' } : {}),
             ...(r.between ? { between: BETWEEN_WORDS } : {}),
-            ...(r.missing ? { noEstimate: r.missing } : {}),
+            ...(r.missing ? { noSimulation: r.missing } : {}),
             grades: r.models.map(m => ({
-                model: m.name, estimatePct: m.estimatePct,
+                model: m.name, simulationPct: m.estimatePct,
                 verdict: m.grade.verdict, words: VERDICT_WORDS[m.grade.verdict],
                 e: m.grade.e === null ? null : r1(m.grade.e), t: m.grade.t === null ? null : r1(m.grade.t),
             })),
@@ -184,7 +188,7 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
                 ...(s.pull!.direction ? { words: PULL_WORDS[s.pull!.direction] } : {}),
             })),
         } : {}),
-        fullLoad: 'A full-load step driven as pulls on the road is read as a range (pullRange.ts): each pair of lambda-integrator samples says the truth is above, below or was crossed. Say the range, not only the middle: "plus 5, somewhere between 3.5 and 6.5". With one side only, say "at least" or "at most" and that a slower gear from a lower rpm closes it; such a step is not written. The owner measures on the road only; do not suggest a chassis dynamometer.',
+        fullLoad: 'A full-load step driven as accelerations on the road is read as a range: each pair of lambda-integrator samples says the needed correction is above the integrator, below it, or was crossed. Say the range, not only the middle: "plus 5, somewhere between 3.5 and 6.5". With one side only, say "at least" or "at most", and that a higher gear from a lower rpm (5th from about 2,200 rpm), driven twice on the map\'s angles and twice at the step, closes it. A value read this way is compared with the simulation and is not written. Measuring happens on the road only.',
     };
 }
 
