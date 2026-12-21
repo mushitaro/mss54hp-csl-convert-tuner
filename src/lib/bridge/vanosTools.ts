@@ -157,10 +157,11 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     if (!cam) throw new Error('This build has no cam test.');
     const rows = scoreSteps(v.gradeCells(), cam.stepResults());
     const unmeasured = cam.stepResults().filter(s => s.ratio === null);
+    const pulls = cam.stepResults().filter(s => s.pull);
     return {
         line: summaryLine(rows),
         rule: 'e = car − simulation (points); T = 2 × the spread of the car\'s runs, at least 1 point. First that holds: too few runs, cannot tell (T > half the simulation), reversed, size differs (|e| > T), matched. A car between C2 and D2 is "between the two models (inside the range)", as FIELD TEST says.',
-        banks: 'not compared: a step\'s ratio is the mean of both lambda integrators',
+        banks: 'not compared: a held step\'s ratio is the mean of both lambda integrators; a pull is read bank by bank and keeps what holds for both',
         cells: rows.map(r => ({
             rpm: r.rpm, ro: r.ro, intakeDegKw: r.intake, exhaustDegKw: r.exhaust,
             carPct: r.runs.length ? r1(r.runs.reduce((a, b) => a + b, 0) / r.runs.length) : null,
@@ -174,8 +175,16 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
                 e: m.grade.e === null ? null : r1(m.grade.e), t: m.grade.t === null ? null : r1(m.grade.t),
             })),
         })),
-        ...(unmeasured.length ? { stepsWithoutRatio: unmeasured.map(s => ({ step: s.n, why: s.missing, ...(s.pull ? { pullDirectionOnly: { pct: s.pull.pct, words: PULL_WORDS[s.pull.direction ?? 'unknown'] } } : {}) })) } : {}),
-        fullLoad: 'On the road a full-load pull gives the direction only (the integrator lags the rpm and reads 1-3 points low); a pull gives no size, so it cannot write a full-load cell (owner, 2026-12-21). The owner does not use a chassis dynamometer; do not suggest one.',
+        ...(unmeasured.length ? { stepsWithoutRatio: unmeasured.map(s => ({ step: s.n, why: s.missing })) } : {}),
+        ...(pulls.length ? {
+            fullLoadPulls: pulls.map(s => ({
+                step: s.n, rpm: s.rpm,
+                valuePct: s.ratio === null ? null : r1((s.ratio - 1) * 100),
+                atLeastPct: s.pull!.loPct, atMostPct: s.pull!.hiPct,
+                ...(s.pull!.direction ? { words: PULL_WORDS[s.pull!.direction] } : {}),
+            })),
+        } : {}),
+        fullLoad: 'A full-load step driven as pulls on the road is read as a range (pullRange.ts): each pair of lambda-integrator samples says the truth is above, below or was crossed. Say the range, not only the middle: "plus 5, somewhere between 3.5 and 6.5". With one side only, say "at least" or "at most" and that a slower gear from a lower rpm closes it; such a step is not written. The owner measures on the road only; do not suggest a chassis dynamometer.',
     };
 }
 

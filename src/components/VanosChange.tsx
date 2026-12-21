@@ -188,7 +188,7 @@ export default function VanosChange({ change, cam, dryCheck, lockReason, session
                         <span>{t.intake} <span className="font-mono">{r.intake ?? '—'}</span> / {t.exhaust} <span className="font-mono">{r.exhaust ?? '—'}</span></span>
                         <span className="font-mono">{r.rpm === null ? '—' : Math.round(r.rpm)} rpm, RO {r.ro === null ? '—' : r.ro.toFixed(1)}</span>
                         <span className={r.ratio === null ? 'text-amber-400' : 'font-mono text-emerald-300'}>
-                            {r.ratio === null ? r.missing : `${t.ratio} ${r.ratio.toFixed(3)} (n ${r.heldN}/${r.baseN})`}
+                            {r.ratio === null ? r.missing : `${t.ratio} ${r.ratio.toFixed(3)}${r.pull && r.pull.loPct !== null && r.pull.hiPct !== null ? ` (${r.pull.loPct.toFixed(1)} … ${r.pull.hiPct.toFixed(1)} %)` : ''} (n ${r.heldN}/${r.baseN})`}
                         </span>
                         <button type="button" disabled={r.rpm === null || !!change.restore}
                             className={`${LABEL} flex items-center gap-1 text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}

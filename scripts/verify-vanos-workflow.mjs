@@ -255,7 +255,7 @@ async function runPullCell(c, { gear = 4, from = 2600, to = 3700, rate = 280 } =
     await dr.ramp({ rpm: 900, ro: 2 }, 1, 4); await dr.park(3);
     return { plan, armed, said, stop, after };
 }
-/** Full load with the rpm held at the cell (a simulation-only check: the owner uses no chassis dynamometer, D13 reopened 2026-12-21), the cams moved at low load between holds. */
+/** Full load with the rpm held at the cell (a simulation-only check of the held-step path: the owner measures on the road, by pulls), the cams moved at low load between holds. */
 async function runHeldCell(c, { gear = 4, holdS = 15 } = {}) {
     const i = camWin(c);
     page.tabs.takePlan(i); await page.rerender();
@@ -293,10 +293,10 @@ ran.A2 = await added(() => runCell(CELLS[0]));
 check('3.A2', 'セル A をもう一度（採点にはランが二つ要る）', ran.A2.said.every(s => s.out.sent === true) && backConfirmed(ran.A2), `段 ${ran.A2.said.map(s => s.step).join('→')}、${howStopped(ran.A2)}`);
 if (ran.A2.after?.stopReason && ran.A2.after.stopReason !== 'operator') note('3.A2', `安全の止めが働いた：${ran.A2.after.message}`);
 ran.C = await added(() => runPullCell(CELLS.find(x => x.id === 'C')));
-// What the screen says when a pull gives no ratio is what the driver does next: a slower gear, from
+// What the screen says when a pull gives no value is what the driver does next: a slower gear, from
 // lower down (5th from 2,200 rpm: about 86 → 137 km/h, a closed course).
 ran.C5 = await added(() => runPullCell(CELLS.find(x => x.id === 'C'), { gear: 5, from: 2200, to: 3500, rate: 180 }));
-// Full load with the rpm held at 3,100: simulation only, to keep the held-step path checked while D13 is reopened.
+// Full load with the rpm held at 3,100: simulation only, to keep the held-step path checked.
 ran.C7 = await added(() => runHeldCell(CELLS.find(x => x.id === 'C')));
 if (process.env.SIM_DEBUG) {
     const host = page.camHost.slots[0].v;
@@ -482,7 +482,13 @@ const rows = all.map(h => {
 });
 const partSteps = [ran.A, ran.B, ran.D, ran.A2].reduce((n, r) => n + r.plan.steps.length, 0);
 const measured = rows.filter(r => r.h.ratio !== null && r.c && r.c.ro < 85);
-check('5.1', '部分負荷の全段で比が出る（A を二回、B、D）', measured.length === partSteps, `比が出た段 ${measured.length} / ${partSteps}`);
+// A run the cam test ended on its own (a safety stop) may leave its last step without a ratio: the
+// stop came before the integrator turned. With the DME's real loop (car.mjs INTEGRATOR) the broad car's
+// cell A does that at +12°: the air rises about 15 % and the integrator passes the 1.15 lean stop.
+const cutShort = [['A', ran.A], ['B', ran.B], ['D', ran.D], ['A（二回目）', ran.A2]].filter(([, r]) => r.after?.stopReason && r.after.stopReason !== 'operator');
+check('5.1', '部分負荷の全段で比が出る（A を二回、B、D）。安全の止めで途中で終わったランの最後の段は、比が出なくてよい',
+    measured.length <= partSteps && measured.length >= partSteps - cutShort.length,
+    `比が出た段 ${measured.length} / ${partSteps}${cutShort.length ? `。安全の止めで終わったラン：${cutShort.map(([id, r]) => `${id}（${r.after.message}）`).join('、')}` : ''}`);
 const errs = measured.map(r => (r.h.ratio - 1) * 100 - r.truth);
 check('5.2', '出た比が車の本当の値に合う（±1.5 ポイント以内）', errs.length > 0 && Math.max(...errs.map(Math.abs)) <= 1.5,
     measured.map((r) => `${r.c.id} ${r.h[r.c.cam]}°：${r1((r.h.ratio - 1) * 100)}（本当 ${r1(r.truth)}）`).join('、'));
@@ -490,14 +496,22 @@ check('5.2', '出た比が車の本当の値に合う（±1.5 ポイント以内
 const n4 = (ran.C.results ?? []).length, n5 = (ran.C5.results ?? []).length, n7 = (ran.C7.results ?? []).length;
 const end5 = rows.length - n7;
 const pull4 = rows.slice(end5 - n5 - n4, end5 - n5), pull5 = rows.slice(end5 - n5, end5), heldWot = rows.slice(end5);
-const pullText = (rs) => rs.map(r => `段 ${r.h.n}：${r.h.ratio !== null ? `${r1((r.h.ratio - 1) * 100)} %（本当 ${r1(r.truth)}）` : `比なし「${r.h.missing}」${r.h.pull ? `（本当 ${r1(r.truth)}）` : ''}`}`).join('／') || '段なし';
-// D13 (owner, 2026-12-21): a pull gives the direction only, never a ratio; a direction it names must
-// be the truth's (one it cannot tell is fine); a pull gives no size.
-const dirOk = (r) => r.h.ratio === null && (!r.h.pull || r.h.pull.direction === null || (r.truth !== null && Math.sign(r.truth) === (r.h.pull.direction === 'more' ? 1 : -1)));
-check('5.3', '4 速の引っ張り（セル C）：比は出さない。向きを言うなら車の本当の向きと同じ。言えないなら理由と、どう引けば向きが見えるかを言う',
-    pull4.length > 0 && pull4.every(r => dirOk(r) && (r.h.pull || /ギア/.test(r.h.missing ?? ''))), pullText(pull4));
-check('5.3b', '5 速・2,200 rpm からの引っ張り：比は出さず、向きだけを言う（言う向きは車の本当の向きと同じ）。大きさは道の引っ張りでは測らないと言う',
-    pull5.length > 0 && pull5.every(r => dirOk(r) && /道の引っ張りでは測らない/.test(r.h.missing ?? '')), pullText(pull5));
+// D13 (2026-12-21): a pull is read as a range (src/lib/vanos/pullRange.ts). What it says must be true
+// of the car: a value's range holds the truth, "at least" is not above it, "at most" not below it.
+const pc = (v) => `${v > 0 ? '+' : ''}${r1(v)}`;
+const pullSays = (h) => !h.pull ? (h.ratio !== null ? `${pc((h.ratio - 1) * 100)} %` : `読めない「${h.missing}」`)
+    : h.ratio !== null ? `${pc((h.ratio - 1) * 100)} %（${pc(h.pull.loPct)} 〜 ${pc(h.pull.hiPct)}）`
+        : h.pull.loPct !== null && h.pull.hiPct !== null ? `${pc(h.pull.loPct)} 〜 ${pc(h.pull.hiPct)} %（幅が広く、値にしない）`
+            : h.pull.loPct !== null ? `${pc(h.pull.loPct)} % 以上` : h.pull.hiPct !== null ? `${pc(h.pull.hiPct)} % 以下` : `読めない「${h.missing}」`;
+const pullText = (rs) => rs.map(r => `段 ${r.h.n}：${pullSays(r.h)}、本当 ${r.truth === null ? '—' : pc(r.truth)}`).join('／') || '段なし';
+const pullTrue = (r) => r.truth !== null && (!r.h.pull
+    || ((r.h.pull.loPct === null || r.h.pull.loPct <= r.truth + 0.05) && (r.h.pull.hiPct === null || r.h.pull.hiPct >= r.truth - 0.05)));
+const pullValue = (r) => r.h.ratio !== null;
+check('5.3', '4 速の引っ張り（セル C、全開）：言う範囲に車の本当の値が入っている（値を言えない段は、以上・以下か、読めない理由を言う）',
+    pull4.length > 0 && pull4.every(r => pullTrue(r) && (r.h.pull || r.h.missing)), pullText(pull4));
+const twoSided = (r) => !!r.h.pull && r.h.pull.loPct !== null && r.h.pull.hiPct !== null;
+check('5.3b', '5 速・2,200 rpm からの引っ張り：全段で上と下の両方が決まり、言う範囲に車の本当の値が入っている（幅が 5 ポイント以内の段は値になる）',
+    pull5.length > 0 && pull5.every(r => pullTrue(r) && twoSided(r)) && pull5.some(pullValue), `${pullText(pull5)}。値になった段 ${pull5.filter(pullValue).length} / ${pull5.length}`);
 check('5.3c', '回転を保った全開（3,100 rpm。模擬だけの確かめ）：全段で比が出て、車の本当の値に合う（±1 ポイント）',
     heldWot.length > 0 && heldWot.every(r => r.h.ratio !== null && r.truth !== null && Math.abs((r.h.ratio - 1) * 100 - r.truth) <= 1), pullText(heldWot));
 const sim = page.tabs.sim.estimate;
@@ -551,19 +565,27 @@ section('6 変更の計画、書き込み前の照合、書き込みと読み返
 if (process.env.SIM_DEBUG) console.log(JSON.stringify(page.marks.filter(m => /stop/.test(m.text)).slice(-4)));
 if (process.env.SIM_DEBUG) console.log(JSON.stringify(voice.log.filter(l => /next|stop/.test(l.tool)).slice(-8).map(l => [Math.round(l.t / 100) / 10, l.tool, l.args, l.out?.said ?? l.out?.refused])));
 const near35 = (p) => Math.abs(p.rpm - 3500) <= 100 && Math.abs(p.ro - 30) < 2.5;   // where 7.4 found λ off before D12
-// D13: a pull's step (direction only) cannot go into a write; only a held step's ratio can.
+// D13: a pull's step that gave a value goes into a write like a held one; a step with one side only does not.
 {
-    const pullStep = pull5.find(r => r.h.pull)?.h ?? null;
+    const pullStep = pull5.find(r => r.h.ratio !== null && r.h.intake !== null && r.h.ratio > 1.03)?.h ?? null;
     if (pullStep) { page.change.addFromStep(pullStep); await page.rerender(); }
     const pr = page.change.plan;
-    check('6.0', '道の引っ張りの段（向きだけ）を計画に入れても、比が無いので書けないと言う。回転を保った全開の段なら入る',
-        !!pullStep && !!pr && pr.refused.some(r => /比が無い/.test(r.why)) && !page.change.armable,
-        pr ? pr.refused.map(r => `${r.what}：${r.why}`).join('、') : '計画なし');
+    check('6.0', '道の引っ張りで値が出た段は計画に入り、全負荷の行の VANOS と kf_rf_soll を名指す',
+        !!pullStep && !!pr && pr.refused.length === 0 && pr.cells.some(c => c.table === 'KF_EVAN1_SOLL') && pr.cells.some(c => c.table === 'kf_rf_soll'),
+        pr ? `${pr.cells.length} セル（段 ${pullStep?.n}、比 ${pullStep?.ratio?.toFixed(3)}）${pr.refused.map(r => `、断り ${r.what}：${r.why}`).join('')}` : '計画なし');
     for (const r of [...page.change.rows]) page.change.removeRow(r.id);
+    const open = [...pull4, ...pull5].find(r => r.h.ratio === null)?.h ?? null;
+    if (open) {
+        page.change.addFromStep(open); await page.rerender();
+        const op = page.change.plan;
+        check('6.0a', '…値が出なかった引っ張りの段（以上・以下だけ、または読めない）を入れても、比が無いので書けないと言う',
+            !!op && op.refused.some(r => /比が無い/.test(r.why)) && !page.change.armable, op ? op.refused.map(r => `${r.what}：${r.why}`).join('、') : '計画なし');
+        for (const r of [...page.change.rows]) page.change.removeRow(r.id);
+    }
     const heldStep = heldWot.find(r => r.h.ratio !== null && r.h.intake !== null && r.h.ratio > 1.03)?.h ?? null;
     if (heldStep) { page.change.addFromStep(heldStep); await page.rerender(); }
     const dp = page.change.plan;
-    check('6.0b', '…回転を保った全開の段は計画に入り、全負荷の行の VANOS と kf_rf_soll を名指す',
+    check('6.0b', '…回転を保った全開の段（模擬だけの確かめ）も計画に入り、全負荷の行の VANOS と kf_rf_soll を名指す',
         !!heldStep && !!dp && dp.refused.length === 0 && dp.cells.some(c => c.table === 'KF_EVAN1_SOLL') && dp.cells.some(c => c.table === 'kf_rf_soll'),
         dp ? `${dp.cells.length} セル（段 ${heldStep?.n}、比 ${heldStep?.ratio?.toFixed(3)}）` : '計画なし');
     for (const r of [...page.change.rows]) page.change.removeRow(r.id);

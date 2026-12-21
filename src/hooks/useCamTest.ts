@@ -131,7 +131,7 @@ class CamTestHost {
         this.latest = s;
         const stft = [s.stft1, s.stft2].filter((v): v is number => typeof v === 'number');
         if (stft.length && typeof s.rpm === 'number' && typeof s.rawLoad === 'number') {
-            this.stepSamples.push({ atMs: performance.now(), rpm: s.rpm, ro: s.rawLoad, stft: stft.reduce((a, b) => a + b, 0) / stft.length, free });
+            this.stepSamples.push({ atMs: performance.now(), rpm: s.rpm, ro: s.rawLoad, stft: stft.reduce((a, b) => a + b, 0) / stft.length, banks: stft, free });
             if (this.stepSamples.length > 6000) {
                 const cut = this.stepSamples[this.stepSamples.length - 6000].atMs;
                 const leaving = this.stepWindows.filter(w => w.leftAtMs !== null && w.arrivedAtMs < cut);

@@ -23,13 +23,16 @@
  * average to it. A fixed settling time was wrong both ways: too long for a small change, too short
  * for a 10 % one (a quarter of the change was still missing after 1.5 s).
  *
- * Full load on the road is a pull, and the rpm runs ahead of the integrator: even in 5th from 2,200
- * rpm the ratio came out 1–3 points low (verify:vanos-workflow 5.3b). So a pull gives the direction
- * only — more air, less, or too small to tell — and no ratio (owner, 2026-12-21, after `rf` turned
- * out to be the table's own figure, not a measurement). The owner does not use a chassis
- * dynamometer, so how to measure the size on the road is being worked out (D13, reopened
- * 2026-12-21); a full-load step held at one rpm still gives a ratio like a part-load one.
+ * Full load on the road is a pull: the rpm sweeps through the point and the integrator is still on
+ * its way there, so a mean of its samples reads 1–3 points low (verify:vanos-workflow 5.3b before
+ * 2026-12-21). A pull is read another way (pullRange.ts, D13): each pair of samples says whether
+ * the truth is above the integrator, below it, or was crossed, and the air change is the range that
+ * fits all of them — a value with its range, "at least", "at most", or nothing. The owner measures
+ * on the road only (no chassis dynamometer). A full-load step held at one rpm still gives a ratio
+ * like a part-load one.
  */
+
+import { pullRange, PULL_RANGE_DEFAULTS, type PullSample } from './pullRange';
 
 export interface StepSample {
     atMs: number;
@@ -38,6 +41,8 @@ export interface StepSample {
     ro: number;
     /** Mean of the two banks' λ integrators (1.000 = no correction). */
     stft: number;
+    /** Each bank's integrator, for a pull (pullRange.ts reads the banks one by one). */
+    banks?: number[];
     /** Nothing was commanded: the cams were on the map. */
     free: boolean;
 }
@@ -70,11 +75,13 @@ export interface StepRatio {
     missing: string | null;
     /** StepWindow.table. */
     table?: string | null;
-    /** A full-load pull (the rpm swept): what the integrator said, for its direction only. */
-    pull?: { pct: number; direction: PullDirection };
+    /** A full-load pull (the rpm swept): the range the air change lies in, in % (null = that side is
+     *  not bounded), and its direction when the range does not include zero. `ratio` is its middle
+     *  when both sides are bounded and the range is narrow enough to be a value. */
+    pull?: { loPct: number | null; hiPct: number | null; direction: PullDirection };
 }
 
-/** Which way the air went on a pull: more, less, or too small to tell (`STEP_RESULT_DEFAULTS.pullTellPct`). */
+/** Which way the air went on a pull: more, less, or not told (the range includes zero). */
 export type PullDirection = 'more' | 'less' | null;
 export const PULL_WORDS: Record<'more' | 'less' | 'unknown', { ja: string; en: string }> = {
     more: { ja: '空気が増えた', en: 'more air' },
@@ -101,9 +108,6 @@ export const STEP_RESULT_DEFAULTS = {
     fullLoadRo: 85,
     /** A gap longer than this between samples ends a stretch at the point. */
     gapMs: 1000,
-    /** On a pull, a change smaller than this (in %) is not called a direction: the pull reads 1–3
-     *  points low, so a smaller one may be either way. */
-    pullTellPct: 3,
 };
 
 type Opts = typeof STEP_RESULT_DEFAULTS;
@@ -174,6 +178,36 @@ function isPull(inWindow: StepSample[], o: Opts): boolean {
     return rpms.length > 0 && Math.max(...rpms) - Math.min(...rpms) > o.maxRpmSpread;
 }
 
+const pct1 = (ratio: number) => Math.round((ratio - 1) * 1000) / 10;
+const signed = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+
+/** A full-load step driven as pulls: the range of the air change at the point (pullRange.ts). */
+function pullResult(out: StepRatio, point: Point, free: StepSample[], inWindow: StepSample[], o: Opts): StepRatio {
+    const toPull = (list: StepSample[]): PullSample[] => list.map(s => ({ atMs: s.atMs, rpm: s.rpm, ro: s.ro, banks: s.banks ?? [s.stft] }));
+    const r = pullRange(toPull(free), toPull(inWindow), point.rpm, { fullLoadRo: o.fullLoadRo, gapMs: o.gapMs });
+    const near = inWindow.filter(s => s.ro >= o.fullLoadRo && Math.abs(s.rpm - point.rpm) <= o.rpmBand);
+    out.rpm = point.rpm;
+    out.ro = near.length ? mean(near.map(s => s.ro)) : point.ro;
+    out.heldN = r.held.n;
+    out.baseN = r.base.n;
+    const loPct = r.lo === null ? null : pct1(r.lo), hiPct = r.hi === null ? null : pct1(r.hi);
+    out.pull = { loPct, hiPct, direction: loPct !== null && loPct > 0 ? 'more' : hiPct !== null && hiPct < 0 ? 'less' : null };
+    if (r.value !== null) { out.ratio = r.value; return out; }
+    const rpm = Math.round(point.rpm).toLocaleString('en-US');
+    const slower = 'もっと遅く上がるギアで、もっと低い回転数から全開にすると決まる';
+    if (r.base.n === 0) out.missing = `マップの角度のままの全開の引っ張りが ${rpm} rpm を通っていない（先に、マップの角度で同じ引っ張りをする）`;
+    else if (r.base.lo === null || r.base.hi === null) {
+        const way = r.base.lo === null && r.base.hi !== null ? '下がり続けていた（全開のテーブルが濃い）' : r.base.hi === null && r.base.lo !== null ? '上がり続けていた（全開のテーブルが薄い）' : '折り返していない';
+        out.missing = `マップの角度の引っ張りで、${rpm} rpm のあたりで λ の補正が${way}ので、比べる元が決まらない。先に全開の VE を合わせるか、${slower}`;
+    }
+    else if (r.held.n === 0) out.missing = `この段の全開の引っ張りが ${rpm} rpm を通っていない`;
+    else if (loPct !== null && hiPct !== null) out.missing = `道の引っ張り：空気の変化は ${signed(loPct)} 〜 ${signed(hiPct)} % の間（幅が ${Math.round(PULL_RANGE_DEFAULTS.maxWidth * 100)} ポイントを超えるので、値にはしない）。同じ引っ張りを足すと狭くなる`;
+    else if (loPct !== null) out.missing = `道の引っ張り：空気の変化は ${signed(loPct)} % 以上（上は分からない。λ の補正が ${rpm} rpm を過ぎても上がり続けていた）。${slower}`;
+    else if (hiPct !== null) out.missing = `道の引っ張り：空気の変化は ${signed(hiPct)} % 以下（下は分からない。λ の補正が ${rpm} rpm を過ぎても下がり続けていた）。${slower}`;
+    else out.missing = `この段の引っ張りでは、${rpm} rpm のあたりで λ の補正から空気の変化を読み取れなかった`;
+    return out;
+}
+
 export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: number, opts: Partial<Opts> = {}): StepRatio[] {
     const o: Opts = { ...STEP_RESULT_DEFAULTS, ...opts };
     const free = samples.filter(s => s.free);
@@ -189,19 +223,13 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
         }
         const stretches: Stretch[] = [];
         const held = point ? atPoint(inWindow, point, st.arrivedAtMs, o, stretches) : [];
+        if (point && point.ro >= o.fullLoadRo && isPull(inWindow, o)) return pullResult(out, point, free, inWindow, o);
         out.heldN = held.length;
         if (held.length < o.minSamples) {
             const full = !!point && point.ro >= o.fullLoadRo;
             const rpm = point ? Math.round(point.rpm).toLocaleString('en-US') : '';
             if (full) {
-                // How long each pull was at full load before it reached the band: the integrator, at
-                // ~4 % a second, has to turn before then.
-                const lead = stretches.filter(x => x.bandMs !== null).map(x => (x.bandMs! - x.startMs) / 1000);
-                const leadText = lead.length ? `全開から ${rpm} rpm まで ${median(lead).toFixed(1)} 秒` : `${rpm} rpm ±${o.rpmBand} に届いた引っ張りが無い`;
-                out.missing = isPull(inWindow, o)
-                    ? `引っ張り ${stretches.length} 回で、λ 積分器が向きを変えてから ${rpm} rpm ±${o.rpmBand} にいたサンプルが ${held.length} 個（${o.minSamples} 個要る）。`
-                        + `${leadText}。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、向きを見るなら、もっと遅く上がるギアで、もっと低い回転数から全開にする。大きさは道の引っ張りでは測らない`
-                    : `全開で ${rpm} rpm に、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。回転をもっと長く保つ`;
+                out.missing = `全開で ${rpm} rpm に、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。回転をもっと長く保つ`;
             } else {
                 // One unbroken stretch at the point long enough for a turn means the hold was too
                 // short for the integrator; none means the engine did not stay at the point.
@@ -222,14 +250,6 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
         out.baseN = base.length;
         if (base.length < o.minSamples) { out.missing = `同じ回転数と開度で、マップの角度のサンプルが ${base.length} 個（${o.minSamples} 個要る）`; return out; }
         const ratio = mean(held.map(s => s.stft)) / mean(base.map(s => s.stft));
-        if (isPull(inWindow, o)) {
-            const pct = Math.round((ratio - 1) * 1000) / 10;
-            const direction: PullDirection = pct >= o.pullTellPct ? 'more' : pct <= -o.pullTellPct ? 'less' : null;
-            out.pull = { pct, direction };
-            out.missing = `道の引っ張りでは向きだけ：${PULL_WORDS[direction ?? 'unknown'].ja}（λ 積分器で ${pct > 0 ? '+' : ''}${pct.toFixed(1)} %。`
-                + `引っ張りでは積分器が追いつかず 1〜3 ポイント低く出るので、大きさには使わない）。大きさは道の引っ張りでは測らない`;
-            return out;
-        }
         out.ratio = ratio;
         return out;
     });

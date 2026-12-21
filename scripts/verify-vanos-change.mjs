@@ -337,21 +337,34 @@ console.log('\n[step 1 result: the λ integrator ratio at a held step]');
     const ramping = R.filter(x => x.free || x.atMs < 6000);
     const [rn] = stepRatios(ramping, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 6000 }], 6000);
     check('...still ramping when the step ends: no ratio', rn.ratio === null, rn.missing);
-    // Full load (D13): the same integrator, held at 3,100 rpm, gives the ratio; on a pull
-    // (the rpm sweeping through 3,100) it gives the direction only.
+    // Full load (D13): the same integrator, held at 3,100 rpm, gives the ratio.
     const full = (sweep) => R.map(x => ({ ...x, ro: 95, rpm: sweep ? 2600 + ((x.atMs % 4250) / 4250) * 1000 : 3100 }));
     const [held] = stepRatios(full(false), [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4250, leftAtMs: 16000, at: { rpm: 3100, ro: 95 } }], 16000);
     check('full load held at one rpm: a ratio, as at part load', held.ratio !== null && Math.abs(held.ratio - 1.05) < 0.006 && !held.pull, String(held.ratio));
-    const P = [];
-    for (let k = 0; k < 8; k++) for (let i = 0; i < 12; i++) {
-        const t = k * 6000 + i * 425;
-        P.push({ atMs: t, rpm: 2700 + i * 70, ro: 95, stft: k < 4 ? 1.0 : 1.08, free: k < 4 });
-    }
-    const [pull] = stepRatios(P, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } }], 48000);
-    check('full load on a pull: no ratio, the direction and why', pull.ratio === null && pull.pull?.direction === 'more' && /向きだけ/.test(pull.missing) && /道の引っ張りでは測らない/.test(pull.missing), pull.missing);
-    const small = P.map(x => (x.free ? x : { ...x, stft: 1.02 }));
-    const [tiny] = stepRatios(small, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } }], 48000);
-    check('...a change under 3 % on a pull is not called a direction', tiny.ratio === null && tiny.pull?.direction === null, tiny.missing);
+    // A pull (D13, pullRange.ts): the integrator moves as the DME moves it — 0.0498 a second up while
+    // the sensor says lean, 0.0405 down while it says rich. Swinging around a value (up at the full
+    // rate, then back) it brackets that value; running one way through the rpm it bounds one side only.
+    const UP = 0.0498 * 0.425, DOWN = 0.0405 * 0.425;
+    const pulls = (shape) => {
+        const out = [];
+        for (let k = 0; k < 8; k++) for (let i = 0; i < 12; i++) {
+            const free = k < 4, v = shape(free, i);
+            out.push({ atMs: k * 6000 + i * 425, rpm: 2700 + i * 70, ro: 95, stft: v, banks: [v, v], free });
+        }
+        return out;
+    };
+    const at = { n: 1, intake: 30, exhaust: null, arrivedAtMs: 24000, leftAtMs: 48000, at: { rpm: 3100, ro: 95 } };
+    const swing = (mid) => (i) => mid - UP / 2 + (i % 2 ? UP : 0);
+    const [pull] = stepRatios(pulls((free, i) => swing(free ? 1.0 : 1.08)(i)), [at], 48000);
+    check('full load on pulls, the integrator swinging around its value in both: a value and its range, which holds 8 %',
+        pull.ratio !== null && Math.abs(pull.ratio - 1.08) < 0.012 && pull.pull?.loPct <= 8 && pull.pull?.hiPct >= 8 && pull.pull?.direction === 'more' && pull.missing === null,
+        `${pull.ratio?.toFixed(3)} (${pull.pull?.loPct} … ${pull.pull?.hiPct} %)`);
+    const [climbing] = stepRatios(pulls((free, i) => (free ? swing(1.0)(i) : 1.02 + i * UP)), [at], 48000);
+    check('...still climbing through the rpm at the step: "at least", no ratio, and what to drive',
+        climbing.ratio === null && climbing.pull?.loPct > 0 && climbing.pull?.hiPct === null && climbing.pull?.direction === 'more' && /以上/.test(climbing.missing) && /遅く上がるギア/.test(climbing.missing), climbing.missing);
+    const [rich] = stepRatios(pulls((free, i) => (free ? 1.10 - i * DOWN : swing(1.0)(i))), [at], 48000);
+    check('...the map-side integrator falling through the whole pull (July 2026): nothing to compare against, match the full-load VE first',
+        rich.ratio === null && /下がり続けていた/.test(rich.missing) && /全開の VE を合わせる/.test(rich.missing), rich.missing);
 }
 
 console.log('\n[which cells: nearest VANOS cell, and the kf_rf_soll cells it reaches]');

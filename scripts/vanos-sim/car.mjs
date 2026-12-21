@@ -53,8 +53,16 @@ function bilinear(xs, ys, grid, x, y) {
  * the maps' breakpoints) or 'broad' (rpm 700, RO 15: about one breakpoint). Nobody has measured it on
  * the car yet, so the workflow is run with both (SIM_TRUTH).
  */
-/** The λ integrator's ramp, per second (July 2026 drives, medians of 1,196 rising and 1,881 falling samples: 0.0375 and 0.031). */
-export const INTEGRATOR = { upPerS: 0.0375, downPerS: 0.031 };
+/**
+ * The λ loop as the DME runs it (src/lib/ve-calculator/rampState.ts: `KF_LA_KI_POS` / `KI_NEG` /
+ * `KP_POS` / `KP_NEG` of the 0401 binary) and as the July 2026 drives show it. At RO 2 % or more
+ * the integrator climbs 0.0498 a second while the sensor says lean and falls 0.0405 while it says
+ * rich (medians; the binary says 0.05 and 0.0406); below RO 2 % it is slower, 0.033 and 0.028.
+ * When the sensor switches it jumps once: +0.020 at lean, −0.0098 at rich. Until 2026-12-21 the car
+ * here ramped at 0.0375 / 0.031 with no jump: the medians over all loads, which the low loads
+ * dominate.
+ */
+export const INTEGRATOR = { upPerS: 0.0498, downPerS: 0.0405, lowRo: 2, lowUpPerS: 0.033, lowDownPerS: 0.028, jumpUp: 0.020, jumpDown: 0.0098 };
 
 export const TRUTH_WIDTHS = { narrow: { rpm: 250, ro: 7 }, broad: { rpm: 700, ro: 15 } };
 export function truthModel(anchors, width = 'narrow') {
@@ -97,6 +105,7 @@ export class SimCar {
         this.cam = { intake: this.target('intake'), exhaust: this.target('exhaust') };
         this.cmd = { intake: null, exhaust: null };
         this.stft = [1, 1];
+        this.sawLean = [null, null];
         this.delay = [];
         this.lastTraffic = -1e9;
         this.linkUp = true;
@@ -173,18 +182,21 @@ export class SimCar {
         // Exhaust temperature follows the load with a lag of a few seconds.
         const egtSteady = 400 + 2.4 * this.ro + 0.06 * this.rpm + (this.faults.egtAdd ?? 0);
         this.egt += (egtSteady - this.egt) * (1 - Math.exp(-dtMs / 4000));
-        // λ integrators, as the July 2026 drives show them (CSL_Simulator telemetry, 4 drives): a ramp
-        // of about 0.04 per second richer-to-leaner and 0.033 back, never a jump to the answer. The
-        // narrowband sensor only says rich or lean, 0.3 s late, so at the answer the integrator
-        // swings around it instead of sitting on it.
+        // λ integrators (INTEGRATOR above): the narrowband sensor says only rich or lean, 0.3 s late,
+        // so the integrator never jumps to the answer; at the answer it swings around it.
         this.delay.push({ t: this.t, v: this.stftTarget(), s: [...this.stft] });
         while (this.delay.length > 1 && this.delay[1].t <= this.t - 300) this.delay.shift();
         const seen = this.delay[0];
+        const low = this.ro < INTEGRATOR.lowRo;
         for (const b of [0, 1]) {
             const want = seen.v * (b ? 1.003 : 1);
             const lean = seen.s[b] < want;   // the mixture the sensor sees now was made 0.3 s ago
-            const rate = (lean ? INTEGRATOR.upPerS : INTEGRATOR.downPerS) * dtMs / 1000;
-            this.stft[b] = Math.min(1.3, Math.max(0.7, this.stft[b] + (lean ? rate : -rate)));
+            let v = this.stft[b];
+            if (this.sawLean[b] !== null && lean !== this.sawLean[b]) v += lean ? INTEGRATOR.jumpUp : -INTEGRATOR.jumpDown;
+            this.sawLean[b] = lean;
+            const perS = lean ? (low ? INTEGRATOR.lowUpPerS : INTEGRATOR.upPerS) : (low ? INTEGRATOR.lowDownPerS : INTEGRATOR.downPerS);
+            v += (lean ? perS : -perS) * dtMs / 1000;
+            this.stft[b] = Math.min(1.3, Math.max(0.7, v));
         }
     }
 
@@ -204,8 +216,10 @@ export class SimCar {
             gear: this.gear,
             intakeTemp: 32,
             exhaustTemp: Math.round(this.egt),
-            stft1: +((leanOn ? 1.22 : this.stft[0]) + n() * 0.003).toFixed(4),
-            stft2: +((leanOn ? 1.22 : this.stft[1]) + n() * 0.003).toFixed(4),
+            // The readout's own noise: 0.00045 a sample in the July 2026 drives (207 runs of three
+            // full-rate pairs in a row at RO 2 % or more; it was 0.003 here until 2026-12-21).
+            stft1: +((leanOn ? 1.22 : this.stft[0]) + n() * 0.0005).toFixed(4),
+            stft2: +((leanOn ? 1.22 : this.stft[1]) + n() * 0.0005).toFixed(4),
             ltft1: 1, ltft2: 1,
             tankVent: 0, lambdaFreeze: 0,
             evan1Ist: +(this.cam.intake + n() * 0.3).toFixed(1),
