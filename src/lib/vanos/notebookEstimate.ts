@@ -93,13 +93,22 @@ export function forCarImage(list: readonly SessionEstimate[], carSha256: string 
     return carSha256 ? list.filter(e => e.base === carSha256) : [];
 }
 
+/** The estimates NEXT carried from an earlier table of this car (computed before a write), newest first. */
+export function fromEarlierTable(list: readonly SessionEstimate[], carSha256: string | null): SessionEstimate[] {
+    return carSha256 ? list.filter(e => e.base !== carSha256 && !!e.carriedFrom) : [];
+}
+
 /**
  * NEXT carries a finished session's estimates into the child whose BASE is the parent's car image,
- * as the child's own entries pointing back (`carriedFrom`), as it carries the plan. Only those
- * computed on the child's BASE: an estimate on other bytes describes another car.
+ * as the child's own entries pointing back (`carriedFrom`), as it carries the plan. Those computed on
+ * the child's BASE, and — after a write, when the child's BASE is not the parent's — those computed
+ * on the parent's BASE: the simulation of the table before the write, which the child compares
+ * against (lib/vanos/earlier.ts; the owner's decision D11, 2026-12-21). An estimate on any other
+ * bytes describes another car and stays behind.
  */
-export function carriedEstimates(parent: readonly NotebookEntry[], childId: string, childBaseSha256: string, now: number): NotebookEntry[] {
-    return parent.filter(isEstimate).filter(e => e.body.base === childBaseSha256).map((e, i) => ({
+export function carriedEstimates(parent: readonly NotebookEntry[], childId: string, childBaseSha256: string, now: number, parentBaseSha256?: string | null): NotebookEntry[] {
+    const on = new Set([childBaseSha256, ...(parentBaseSha256 ? [parentBaseSha256] : [])]);
+    return parent.filter(isEstimate).filter(e => on.has(e.body.base)).map((e, i) => ({
         id: crypto.randomUUID(), sessionId: childId, at: now + i, by: e.by,
         body: { ...e.body, attach: 'this' as const, carriedFrom: e.id },
     }));

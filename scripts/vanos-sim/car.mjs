@@ -53,6 +53,9 @@ function bilinear(xs, ys, grid, x, y) {
  * the maps' breakpoints) or 'broad' (rpm 700, RO 15: about one breakpoint). Nobody has measured it on
  * the car yet, so the workflow is run with both (SIM_TRUTH).
  */
+/** The λ integrator's ramp, per second (July 2026 drives, medians of 1,196 rising and 1,881 falling samples: 0.0375 and 0.031). */
+export const INTEGRATOR = { upPerS: 0.0375, downPerS: 0.031 };
+
 export const TRUTH_WIDTHS = { narrow: { rpm: 250, ro: 7 }, broad: { rpm: 700, ro: 15 } };
 export function truthModel(anchors, width = 'narrow') {
     const s = TRUTH_WIDTHS[width];
@@ -81,7 +84,7 @@ export class SimCar {
      * @param base   the BASE image (Uint8Array 64 KiB): what the truth is measured against
      * @param truth  truthModel(...)
      */
-    constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 250 }) {
+    constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 425 }) {
         this.base = base.slice();
         this.baseMaps = { intake: readVanosMap(this.base, 'intake'), exhaust: readVanosMap(this.base, 'exhaust') };
         this.baseRf = readRfGrid(this.base);
@@ -170,13 +173,19 @@ export class SimCar {
         // Exhaust temperature follows the load with a lag of a few seconds.
         const egtSteady = 400 + 2.4 * this.ro + 0.06 * this.rpm + (this.faults.egtAdd ?? 0);
         this.egt += (egtSteady - this.egt) * (1 - Math.exp(-dtMs / 4000));
-        // λ integrators: transport delay 0.3 s, then first order, τ 0.6 s.
-        this.delay.push({ t: this.t, v: this.stftTarget() });
+        // λ integrators, as the July 2026 drives show them (CSL_Simulator telemetry, 4 drives): a ramp
+        // of about 0.04 per second richer-to-leaner and 0.033 back, never a jump to the answer. The
+        // narrowband sensor only says rich or lean, 0.3 s late, so at the answer the integrator
+        // swings around it instead of sitting on it.
+        this.delay.push({ t: this.t, v: this.stftTarget(), s: [...this.stft] });
         while (this.delay.length > 1 && this.delay[1].t <= this.t - 300) this.delay.shift();
-        const tgt = this.delay[0].v;
-        const a = 1 - Math.exp(-dtMs / 600);
-        this.stft[0] += (tgt - this.stft[0]) * a;
-        this.stft[1] += (tgt * 1.003 - this.stft[1]) * a;
+        const seen = this.delay[0];
+        for (const b of [0, 1]) {
+            const want = seen.v * (b ? 1.003 : 1);
+            const lean = seen.s[b] < want;   // the mixture the sensor sees now was made 0.3 s ago
+            const rate = (lean ? INTEGRATOR.upPerS : INTEGRATOR.downPerS) * dtMs / 1000;
+            this.stft[b] = Math.min(1.3, Math.max(0.7, this.stft[b] + (lean ? rate : -rate)));
+        }
     }
 
     /** One sample, as the live record hands it to the page. Null when nothing comes over the link. */

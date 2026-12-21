@@ -18,9 +18,10 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import type { StepRatio } from '@/lib/vanos/stepResult';
+import { onTable } from '@/lib/vanos/earlier';
 import {
-    axesFor, nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, withTables,
-    type AxisInput, type ChangePlan, type TablesSnapshot, type VanosAxes, type VanosRow,
+    axesFor, nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, tablesFingerprint, withTables,
+    type AxisInput, type ChangePlan, type CheckPoint, type TablesSnapshot, type VanosAxes, type VanosRow,
 } from '@/lib/vanos/change';
 import type { CamName } from '@/lib/vanos/vanosMaps';
 
@@ -90,6 +91,8 @@ export function useVanosChange(source: ArrayBuffer | null) {
     const addFromStep = useCallback((step: StepRatio) => {
         if (!source || step.rpm === null || step.ro === null) return;
         const img = new Uint8Array(source);
+        // A ratio is against the table it was measured on; on another one it would be applied twice.
+        if (step.table && step.table !== tablesFingerprint(img)) return;
         const add: VanosRow[] = [];
         for (const cam of ['intake', 'exhaust'] as const) {
             const deg = cam === 'intake' ? step.intake : step.exhaust;
@@ -130,16 +133,18 @@ export function useVanosChange(source: ArrayBuffer | null) {
     const cancelRestore = useCallback(() => { setArmedState(false); setRestore(null); }, []);
 
     /** Call after a write that carried the VANOS row, with the image the car held before it. */
-    const recordWrite = useCallback((carBefore: ArrayBuffer) => {
+    const recordWrite = useCallback((carBefore: ArrayBuffer, checkBefore?: CheckPoint[]) => {
         const snap = snapshotTables(new Uint8Array(carBefore), new Date().toISOString());
         if (!beforeTest) { setBeforeTest(snap); save(BEFORE_KEY, snap); }
-        const next = [...history, snap].slice(-HISTORY_MAX);
+        // The points this write asks to drive to go with "one before" (D12); a restore names none.
+        const checkAt = !restore && plan?.checkAt.length ? (checkBefore ?? plan.checkAt) : undefined;
+        const next = [...history, { ...snap, ...(checkAt ? { checkAt } : {}) }].slice(-HISTORY_MAX);
         setHistory(next);
         save(HISTORY_KEY, next);
         setArmedState(false);
         setRestore(null);
         setRows([]);
-    }, [beforeTest, history]);
+    }, [beforeTest, history, plan, restore]);
 
     /** Set "before the test" to the tables of the BIN loaded now, explicitly. */
     const markBeforeTest = useCallback(() => {
@@ -149,12 +154,27 @@ export function useVanosChange(source: ArrayBuffer | null) {
         save(BEFORE_KEY, snap);
     }, [source]);
 
+    /**
+     * The points the last VANOS write asked to drive to (D12), while the car still holds what it wrote:
+     * the latest "one before" names them, and the tables now are not that entry's. Null otherwise.
+     */
+    const checkAfterWrite = useMemo(() => {
+        const last = history[history.length - 1];
+        if (!source || !last?.checkAt?.length) return null;
+        if (tablesFingerprint(new Uint8Array(source)) === last.fingerprint) return null;
+        return { at: last.at, points: last.checkAt };
+    }, [source, history]);
+
+    /** The steps measured on the table a plan is made on now: the ones CHANGE offers. */
+    const usable = useCallback((steps: StepRatio[]) => (source ? onTable(steps, new Uint8Array(source)) : steps), [source]);
+
     return {
+        usable,
         offered, onOffered: !!offered && onOffered, offerAxes, setOfferedAxesOn, axesOf,
         rows, addFromStep, updateRow, removeRow,
         plan, armable, armed: isArmed, setArmed,
         restore: restore?.target ?? null, planRestore, cancelRestore,
-        beforeTest, history, recordWrite, markBeforeTest,
+        beforeTest, history, recordWrite, markBeforeTest, checkAfterWrite,
     };
 }
 

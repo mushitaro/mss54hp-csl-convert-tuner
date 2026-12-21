@@ -5,7 +5,10 @@ import { ListPlus, RotateCcw } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import type { CamTest } from '@/hooks/useCamTest';
 import type { VanosChange as Change } from '@/hooks/useVanosChange';
-import type { CheckProblem, CheckResult } from '@/lib/vanos/change';
+import type { CheckPoint, CheckProblem, CheckResult } from '@/lib/vanos/change';
+import { checkLine, checkSamples, readCheckPoints, type CheckReading } from '@/lib/vanos/checkAt';
+import type { VanosRunInput } from '@/lib/vanos/baseline';
+import { readExcluded } from '@/lib/vanos/excluded';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 
 /**
@@ -51,6 +54,9 @@ const TEXT = {
         restoring: (w: string) => `The plan is now: go back to "${w}". Same build, same check.`,
         stock: '"CSL 0401 reference" is RESTORE VE on the hub; it does not hold the VANOS maps.',
         after: 'After the write: read back, then reset the adaptations (the DME learned on the old maps).',
+        checkPlan: 'Drive to these points and hold each, before the write and again after it. They are half-way to the next breakpoint: the cam moves part of the way, and the fuel follows a straight line, which the air need not follow. The cell was measured; these points were not. Driven before the write, the λ there is kept with the write, and the next session shows before → after:',
+        checkAfter: (at: string) => `Points the write of ${at} asked to drive to:`,
+        share: (p: number) => `the cam moves ${p} % of the cell's change`,
     },
     ja: {
         title: 'CHANGE',
@@ -80,6 +86,9 @@ const TEXT = {
         restoring: (w: string) => `いまの案は「${w}」へ戻すことです。同じ組み立てと同じ照合を通ります。`,
         stock: '「CSL 0401 の基準」はハブの RESTORE VE です。VANOS マップは含みません。',
         after: '書いたあと：読み返して比べ、学習値をリセットします（DME は前のマップで学習しています）。',
+        checkPlan: '次の点へ走って保ってください。書く前に一度、書いたあとにもう一度です。隣の点との中間で、カムは変化の一部だけ動き、燃料は直線で埋めた値になります。車の空気がその直線どおりとは限りません。セルそのものは測りましたが、これらの点はまだ測っていません。書く前に走っておくと、そこの λ を書き込みと一緒に残し、次のセッションで「書く前 → 書いたあと」を並べます：',
+        checkAfter: (at: string) => `${at} の書き込みで確かめる点：`,
+        share: (p: number) => `カムがセルの変化の ${p} % だけ動く所`,
     },
 } as const;
 
@@ -111,9 +120,12 @@ interface Props {
     dryCheck: () => CheckResult | null;
     /** Why the row cannot be armed, when something else holds it (a CALIBRATION edit on a VANOS map). */
     lockReason: string | null;
+    /** The open session and its runs: what λ read at the points the last write asked to drive to (D12). */
+    sessionId: string | null;
+    loadRuns: (() => Promise<VanosRunInput[]>) | null;
 }
 
-export default function VanosChange({ change, cam, dryCheck, lockReason }: Props) {
+export default function VanosChange({ change, cam, dryCheck, lockReason, sessionId, loadRuns }: Props) {
     const lang = useDialogLang();
     const ja = lang === 'ja';
     const t = TEXT[ja ? 'ja' : 'en'];
@@ -122,12 +134,35 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
     const [check, setCheck] = useState<CheckResult | null>(null);
     // The page hands new closures every render (it renders on every sample while logging), so the
     // poll reads the latest ones through a ref instead of restarting its timer each time.
-    const poll = useRef({ results: cam.stepResults, dryCheck });
-    useEffect(() => { poll.current = { results: cam.stepResults, dryCheck }; });
+    // Only steps measured on the table the plan is made on: a ratio from before a write is against
+    // the old table, and would be applied twice.
+    const poll = useRef({ results: () => change.usable(cam.stepResults()), dryCheck });
+    useEffect(() => { poll.current = { results: () => change.usable(cam.stepResults()), dryCheck }; });
     useEffect(() => {
         const id = setInterval(() => { setResults(poll.current.results()); setCheck(poll.current.dryCheck()); }, 1000);
         return () => clearInterval(id);
     }, []);
+    // After a write: λ at the points it named, from the session's runs, read again every few seconds
+    // while the drive goes on (the same reading tuner_vanos_coverage gives the assistant).
+    const after = change.checkAfterWrite;
+    const [readings, setReadings] = useState<CheckReading[] | null>(null);
+    useEffect(() => {
+        if (!after) return;
+        let live = true;
+        const read = async () => {
+            // The runs left out on BASELINE stay out here too, as they do for the assistant.
+            const samples = checkSamples(loadRuns ? await loadRuns() : [], readExcluded(sessionId));
+            if (live) setReadings(readCheckPoints(after.points, samples));
+        };
+        void read();
+        const id = setInterval(() => void read(), 5000);
+        return () => { live = false; clearInterval(id); };
+    }, [after, loadRuns, sessionId]);
+    const pointAt = (p: CheckPoint) => {
+        const at = `${p.rpm.toLocaleString('en-US')} rpm・RO ${p.ro} %`;
+        const share = t.share(Math.round(p.share * 100));
+        return ja ? `${at}（${share}）` : `${at} (${share})`;
+    };
 
     // On the axes the plan is on, which are the simulation's when it uses them.
     const cellLabel = (c: 'intake' | 'exhaust', row: number, col: number) => {
@@ -207,6 +242,12 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
                         {t.shift} {plan.axisShift.map(s => `${s.table} ${s.rpm.toLocaleString('en-US')} rpm ${ja ? '最大' : 'up to'} ${s.maxDeg}°`).join('、')}
                     </p>
                 )}
+                {plan && plan.checkAt.length > 0 && (
+                    <div className="text-[11px] text-slate-300">
+                        {t.checkPlan}
+                        <ul className="ml-4 list-disc font-mono">{plan.checkAt.map((p, i) => <li key={i}>{pointAt(p)}</li>)}</ul>
+                    </div>
+                )}
                 {plan && plan.refused.length > 0 && (
                     <div className="text-[11px] text-amber-400">
                         {t.refused}
@@ -228,6 +269,15 @@ export default function VanosChange({ change, cam, dryCheck, lockReason }: Props
                     ))}
                 <p className="text-[11px] text-slate-500">{t.after}</p>
             </div>
+
+            {after && (
+                <div className="space-y-1 border-t border-slate-800 pt-2 text-[11px] text-slate-300">
+                    {t.checkAfter(after.at.slice(0, 16).replace('T', ' '))}
+                    <ul className="ml-4 list-disc font-mono">
+                        {(readings?.length === after.points.length ? readings : after.points.map(p => ({ ...p, n: 0, lambda: null }))).map((r, i) => <li key={i}>{checkLine(r, ja)}</li>)}
+                    </ul>
+                </div>
+            )}
 
             <div className="space-y-1 border-t border-slate-800 pt-2">
                 <div className={`${LABEL} text-slate-500`}>{t.restoreTitle}</div>

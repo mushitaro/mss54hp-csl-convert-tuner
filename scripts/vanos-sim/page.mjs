@@ -14,6 +14,8 @@ import { bridgeHandlers } from '../../src/lib/bridge/tools.ts';
 import { buildImageReport } from '../../src/lib/binary-engine/buildImage.ts';
 import { readLogicPatches } from '../../src/lib/binary-engine/patcher.ts';
 import { checkBuild } from '../../src/lib/vanos/change.ts';
+import { checkSamples, withBefore } from '../../src/lib/vanos/checkAt.ts';
+import { readExcluded } from '../../src/lib/vanos/excluded.ts';
 import { writeClaimsTune } from '../../src/hooks/useBinaryFile.ts';
 import { processLogData } from '../../src/lib/log-engine/filter.ts';
 import { DEFAULT_FILTER_CONFIG } from '../../src/lib/log-engine/filterDefaults.ts';
@@ -64,10 +66,18 @@ export class SimPage {
     get tabs() { return this.tabsHost.value; }
     get carSha() { return sha(new Uint8Array(this.carImage ?? this.binaryBuffer)); }
 
+    /** page.tsx vanosEarlierTables: "before the test" and "previous", one array while they stay. */
+    get earlierTables() {
+        const c = this.change;
+        if (!this._et || this._et.b !== c.beforeTest || this._et.h !== c.history) {
+            this._et = { b: c.beforeTest, h: c.history, list: [...(c.beforeTest ? [c.beforeTest] : []), ...c.history] };
+        }
+        return this._et.list;
+    }
     renderTabs() {
         this.tabsHost.render({
             binary: this.carImage ?? this.binaryBuffer, estimates: this.estimates, carSha256: this.carSha, camTest: this.cam,
-            active: ['vanosmap', 'vanostest', 'vanosdiff'].includes(this.activeTab),
+            active: ['vanosmap', 'vanostest', 'vanosdiff'].includes(this.activeTab), earlierTables: this.earlierTables,
         });
     }
     async rerender() {
@@ -127,9 +137,10 @@ export class SimPage {
                 gradeCells: () => page.tabs.testFill,
                 sessionId: () => page.session.id,
                 loadRuns: () => page.loadRuns(),
+                checkAfterWrite: () => page.change.checkAfterWrite,
                 cam: () => ({
                     state: () => page.cam.controller.state,
-                    stepResults: () => page.cam.stepResults(),
+                    stepResults: () => page.tabs.stepsVsSim(),
                     next: (n) => page.cam.controller.next(n),
                     stop: () => page.cam.controller.stop('operator'),
                 }),
@@ -179,18 +190,22 @@ export class SimPage {
         const same = Buffer.compare(Buffer.from(back), Buffer.from(new Uint8Array(built.buffer))) === 0;
         this.carImage = built.buffer;
         if (claimsTune && this.session.status === 'draft') this.session.status = 'archived';
-        if (vanosPlan && carBefore) this.change.recordWrite(carBefore);
+        if (vanosPlan && carBefore) {
+            const before = vanosPlan.checkAt.length ? withBefore(vanosPlan.checkAt, checkSamples(await this.loadRuns(), readExcluded(this.session.id))) : undefined;
+            this.change.recordWrite(carBefore, before);
+        }
         await this.rerender();
         return { written: true, readbackSame: same, claimsTune, check, bytes: new Uint8Array(built.buffer), carBefore: new Uint8Array(carBefore) };
     }
 
     /** NEXT: a child session whose BASE is the bytes now in the car; the parent's estimates on that
-     *  image are carried (notebookEstimate.carriedEstimates), none other. */
+     *  image, and on the parent's BASE (the table before a write, D11), are carried
+     *  (notebookEstimate.carriedEstimates), none other. */
     async next() {
         const parent = this.session;
         const base = new Uint8Array(this.carImage ?? this.binaryBuffer);
         const child = { id: `sim-session-${String(parent.seq + 1).padStart(4, '0')}`, seq: parent.seq + 1, status: 'draft', process: 'VANOS', parentSessionId: parent.id };
-        const carried = carriedEstimates(this.notebook, child.id, sha(base), Date.now());
+        const carried = carriedEstimates(this.notebook, child.id, sha(base), Date.now(), sha(new Uint8Array(this.binaryBuffer)));
         this.sessions.push(child);
         this.session = child;
         this.binaryBuffer = ab(base);

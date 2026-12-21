@@ -2,9 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useDialogLang } from '@/hooks/useDialogLang';
-import type { CamTest } from '@/hooks/useCamTest';
+import type { StepRatio } from '@/lib/vanos/stepResult';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
-import { scoreSteps, summaryLine, VERDICT_WORDS, type ScoreRow } from '@/lib/vanos/score';
+import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS, type ScoreRow } from '@/lib/vanos/score';
 
 /**
  * RESULT — step 3 and the model's grade (Motion design §3.7 and §9; review answer 05).
@@ -37,13 +37,15 @@ const TEXT = {
 
 const fmt = (v: number | null, d = 1) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(d)}`);
 
-export default function VanosResult({ cam, estimate }: { cam: CamTest; estimate: Pick<VanosEstimate, 'fill'> | null }) {
+/** `results`: the cam test's step results as the simulation is compared with them (useVanosTabs
+ *  stepsVsSim — against the table before a write, when the simulation was computed on it). */
+export default function VanosResult({ results, estimate }: { results: () => StepRatio[]; estimate: Pick<VanosEstimate, 'fill'> | null }) {
     const lang = useDialogLang();
     const ja = lang === 'ja';
     const t = TEXT[ja ? 'ja' : 'en'];
     const [rows, setRows] = useState<ScoreRow[]>([]);
-    const poll = useRef({ results: cam.stepResults, estimate });
-    useEffect(() => { poll.current = { results: cam.stepResults, estimate }; });
+    const poll = useRef({ results, estimate });
+    useEffect(() => { poll.current = { results, estimate }; });
     useEffect(() => {
         const id = setInterval(() => setRows(scoreSteps(poll.current.estimate, poll.current.results())), 1000);
         return () => clearInterval(id);
@@ -73,6 +75,7 @@ export default function VanosResult({ cam, estimate }: { cam: CamTest; estimate:
                                 <td className="font-mono">{r.models[0]?.grade.u === null || !r.models.length ? '—' : r.models[0].grade.u!.toFixed(1)}</td>
                                 <td className="font-mono">{r.models.length ? r.models.map(m => `${m.name} ${fmt(m.estimatePct, 2)}`).join('  ') : <span className="text-slate-500">{r.missing}</span>}</td>
                                 <td>{r.split ? <span className="text-amber-400">{t.split}</span>
+                                    : r.between ? BETWEEN_WORDS[ja ? 'ja' : 'en']
                                     : r.models.map(m => `${m.name} ${VERDICT_WORDS[m.grade.verdict][ja ? 'ja' : 'en']}`).join(' / ')}</td>
                             </tr>
                         ))}

@@ -122,7 +122,7 @@ export default function VanosSimMap({ tabs, estimates, hasBinary, onRead, zoom }
                     {cam && view !== 'base' && tabs.tables?.[layer].baseOnly.removed.map(r => <span key={`r${r}`} className="ml-2 font-mono text-slate-500 line-through">{rpm(r)} rpm</span>)}
                 </div>
                 <div className="flex flex-wrap items-baseline gap-x-2 text-[10px]">
-                    <SimSourceLine sim={sim} matches={matches} elsewhere={tabs.elsewhere} />
+                    <SimSourceLine sim={sim} matches={matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} />
                     {cam && view !== 'base' && g.added.map(r => <span key={`sa${r}`} className="hidden font-mono text-sky-300 [@media(max-height:560px)]:inline">+{rpm(r)}</span>)}
                     {cam && view !== 'base' && tabs.tables?.[layer].baseOnly.removed.map(r => <span key={`sr${r}`} className="hidden font-mono text-slate-500 line-through [@media(max-height:560px)]:inline">{rpm(r)}</span>)}
                 </div>

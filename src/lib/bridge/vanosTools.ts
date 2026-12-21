@@ -24,8 +24,10 @@ import { buildBaseline, tierRun, MODEL_GATE_UNCHECKED, type BaselineRun, type Va
 import { todaysChecks } from '@/lib/vanos/checks';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { markExcluded, readExcluded } from '@/lib/vanos/excluded';
-import { scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
+import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
 import type { StepRatio } from '@/lib/vanos/stepResult';
+import type { CheckPoint } from '@/lib/vanos/change';
+import { checkLine, readCheckPoints } from '@/lib/vanos/checkAt';
 import type { CamState, Outcome } from '@/lib/vanos/camController';
 
 const AXES: MapAxes = { rpm: APP_CONFIG.MSS54HP.AXIS_RPM, ro: APP_CONFIG.MSS54HP.AXIS_LOAD };
@@ -49,6 +51,8 @@ export interface VanosBridge {
     sessionId(): string | null;
     /** The session's stored runs; null when no session is open. */
     loadRuns: (() => Promise<VanosRunInput[]>) | null;
+    /** The points the last VANOS write asked to drive to (useVanosChange `checkAfterWrite`, D12). */
+    checkAfterWrite?(): { at: string; points: CheckPoint[] } | null;
     /** Step 1's controller as the page holds it; null when the build has no cam command. */
     cam(): {
         state(): CamState;
@@ -92,16 +96,34 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
             ...(st.releasedBy ? { releasedBy: st.releasedBy, releasedAfterS: st.releasedAfterMs === null ? null : r1(st.releasedAfterMs / 1000) } : {}),
         } : null,
         result: cam ? summaryLine(scoreSteps(v.gradeCells(), cam.stepResults())) : null,
+        ...afterWriteOf(v),
     };
 }
 
+/** Where the drive after the last write should go (D12); what λ read there is in tuner_vanos_coverage. */
+function afterWriteOf(v: VanosBridge): Record<string, unknown> {
+    const w = v.checkAfterWrite?.() ?? null;
+    if (!w) return {};
+    return {
+        checkAfterWrite: {
+            writtenAt: w.at,
+            why: CHECK_WHY,
+            points: w.points.map(p => ({ rpm: p.rpm, ro: p.ro, share: p.share, ...(p.before !== undefined ? { lambdaBefore: p.before } : {}) })),
+        },
+    };
+}
+
+const CHECK_WHY = 'Points half-way from each VANOS cell the last write changed to its neighbouring breakpoints: the cam moves part of the way there and the fuel is a straight line between breakpoints, which the air need not follow. The cell was measured; these were not. Drive to each and hold it; tuner_vanos_coverage then gives the lambda integrator there, against its value before the write when that session drove it. Say what it read and by how much it moved; do not say it is fixed.';
+
 export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } = {}): Promise<Record<string, unknown>> {
-    const { baseline } = await baselineOf(v);
+    const { runs, baseline } = await baselineOf(v);
     const est = v.checkCells();
     const max = Math.max(1, Math.min(60, opts.maxRows ?? 12));
     const today = est ? todaysChecks(est, baseline, AXES) : null;
     const cell = (c: { rpm: number; ro: number; c2: number | null; d2: number | null; measureOnly: boolean }) =>
         ({ rpm: c.rpm, ro: c.ro, estimatePct: { C2: c.c2, D2: c.d2 }, ...(c.measureOnly ? { measureOnly: true } : {}) });
+    const w = v.checkAfterWrite?.() ?? null;
+    const readings = w ? readCheckPoints(w.points, runs.filter(r => r.excluded === undefined).flatMap(r => r.samples)) : null;   // as checkSamples
     return {
         summary: `${baseline.included.length} run(s) in: ${baseline.passed} samples passed, ${baseline.veUsable} VE-usable, ${baseline.model} model-usable.`,
         runsIn: baseline.included,
@@ -120,6 +142,13 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
             proposals: today.proposals.slice(0, max).map(p => ({ ...cell(p.cell), gear: p.gear, expectedRpmPerS: p.expectedRpmPerS })),
             wanted: today.wanted,
         } : { checks: 'No simulation file is loaded on the VANOS tab, so there is nothing to check against yet.' }),
+        ...(w && readings ? {
+            checkAfterWrite: {
+                writtenAt: w.at,
+                why: CHECK_WHY,
+                points: readings.map(r => ({ rpm: r.rpm, ro: r.ro, share: r.share, samples: r.n, lambda: r.lambda, ...(r.before !== undefined ? { lambdaBefore: r.before } : {}), words: { ja: checkLine(r, true), en: checkLine(r, false) } })),
+            },
+        } : {}),
     };
 }
 
@@ -130,13 +159,14 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     const unmeasured = cam.stepResults().filter(s => s.ratio === null);
     return {
         line: summaryLine(rows),
-        rule: 'e = car − simulation (points); T = 2 × the spread of the car\'s runs. First that holds: too few runs, cannot tell (T > half the simulation), reversed, size differs (|e| > T), matched.',
+        rule: 'e = car − simulation (points); T = 2 × the spread of the car\'s runs, at least 1 point. First that holds: too few runs, cannot tell (T > half the simulation), reversed, size differs (|e| > T), matched. A car between C2 and D2 is "between the two models (inside the range)", as FIELD TEST says.',
         banks: 'not compared: a step\'s ratio is the mean of both lambda integrators',
         cells: rows.map(r => ({
             rpm: r.rpm, ro: r.ro, intakeDegKw: r.intake, exhaustDegKw: r.exhaust,
             carPct: r.runs.length ? r1(r.runs.reduce((a, b) => a + b, 0) / r.runs.length) : null,
             runs: r.runs.length,
             ...(r.split ? { split: 'C2 and D2 disagree on the direction: measure, do not write' } : {}),
+            ...(r.between ? { between: BETWEEN_WORDS } : {}),
             ...(r.missing ? { noEstimate: r.missing } : {}),
             grades: r.models.map(m => ({
                 model: m.name, estimatePct: m.estimatePct,

@@ -211,7 +211,7 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
                         </button>
                     )}
                 </div>
-                <div className="text-[10px] [@media(max-height:560px)]:hidden"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} /></div>
+                <div className="text-[10px] [@media(max-height:560px)]:hidden"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} /></div>
             </div>
             <BadEstimates list={estimates} />
 
@@ -236,7 +236,7 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
                     <p className="text-[11px] leading-relaxed text-slate-500">{tx.note}</p>
                     {/* On a short screen the procedure gets the top of the pane; where the simulation
                         came from is said here, under it. */}
-                    <div className="hidden text-[10px] [@media(max-height:560px)]:block"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} /></div>
+                    <div className="hidden text-[10px] [@media(max-height:560px)]:block"><SimSourceLine sim={tabs.sim} matches={tabs.matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} /></div>
                     {tabs.draft && <p className="text-[11px] text-emerald-400">{tx.planned(rpmS(tabs.draft.rpm))}</p>}
                 </div>
             )}

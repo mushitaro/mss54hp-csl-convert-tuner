@@ -15,6 +15,13 @@
  * RO ± 2 %, or, at full load, RO 85 % or more on a pull — once the integrator has settled there. A
  * step with too few of either, or one where the rpm wandered while it was held, gets no ratio rather
  * than a wrong one.
+ *
+ * Settled means the integrator has turned. It does not jump to the answer: it ramps, about 4 % a
+ * second (the July 2026 drives: 0.0375 /s up, 0.031 /s down, medians), because the narrowband
+ * sensor says only rich or lean. While it ramps one way the mixture is still off and the value is
+ * not the answer yet; once it turns, it swings around the answer, and the samples from that turn on
+ * average to it. A fixed settling time was wrong both ways: too long for a small change, too short
+ * for a 10 % one (a quarter of the change was still missing after 1.5 s).
  */
 
 export interface StepSample {
@@ -37,6 +44,9 @@ export interface StepWindow {
     leftAtMs: number | null;
     /** The operating point the plan measures the step at (CamStep.at), when it says. */
     at?: { rpm: number; ro: number } | null;
+    /** The car's three tables when the step was measured (change.ts tablesFingerprint): a ratio is
+     *  against the map and kf_rf_soll of that table, and means nothing against another one. */
+    table?: string | null;
 }
 
 export interface StepRatio {
@@ -51,13 +61,20 @@ export interface StepRatio {
     ratio: number | null;
     /** Why there is no ratio, in the screen's words. Null when there is one. */
     missing: string | null;
+    /** StepWindow.table. */
+    table?: string | null;
 }
 
 export const STEP_RESULT_DEFAULTS = {
-    /** The integrator needs a moment after the cam arrives, and after the engine reaches the point.
-     *  At full load the point is crossed on a pull, so the moment counts from the throttle opening —
-     *  and the pull has to stay in the rpm band after it (see `atPoint`). */
-    settleMs: 1500,
+    /** The least time after the cam arrives, and after the engine reaches the point, before a turn
+     *  of the integrator counts (the sensor sees the mixture 0.3 s late). At full load the point is
+     *  crossed on a pull, so it counts from the throttle opening (see `atPoint`). */
+    settleMs: 500,
+    /** The integrator has turned once it has come back this far from its furthest value (the
+     *  readout moves ~0.016 a sample at 2.35 Hz; less than this is a wobble, not a turn). */
+    turn: 0.008,
+    /** How fast the integrator ramps, per second, for the screen's words. */
+    integratorPerS: 0.035,
     minSamples: 5,
     rpmBand: 150,
     roBand: 2,
@@ -77,29 +94,57 @@ const median = (a: number[]) => { const b = [...a].sort((x, y) => x - y); return
 
 /**
  * The samples of `list` (one cam state, in time order) that stand for `point`: at its load (within
- * the RO band, or at full load for a full-load point), within the rpm band, and settled — at least
- * `settle` since the stretch at that load began, and since `from`. Before 2026-12-21 a step took
- * every sample from its arrival to its end, so the lift to RO ≤ moveMaxRo the cams are moved at,
- * and the way back up to the cell, were averaged into the step: the ratios came out about a fifth
- * short and the change was planned on the wrong RO row (workflow simulation, verify:vanos-workflow
- * 5.1, 5.2 and 6.7). A pull, which crosses the point in under a second, had no ratio at all (5.3).
+ * the RO band, or at full load for a full-load point), within the rpm band, and settled — from the
+ * integrator's first turn after the stretch at that load began (and `settleMs` after it, and after
+ * `from`). Before 2026-12-21 a step took every sample from its arrival to its end, so the lift to
+ * RO ≤ moveMaxRo the cams are moved at, and the way back up to the cell, were averaged into the step:
+ * the ratios came out about a fifth short and the change was planned on the wrong RO row (workflow
+ * simulation, verify:vanos-workflow 5.1, 5.2 and 6.7).
+ *
+ * `stretches` gets, for each stretch at the load, when it began, when it first reached the rpm band
+ * and whether the integrator had turned by the time it left — what the screen says when a pull gives
+ * no ratio.
  */
-function atPoint(list: StepSample[], point: Point, from: number, o: Opts): StepSample[] {
+interface Stretch { startMs: number; bandMs: number | null; turnedInBand: boolean; n: number }
+function atPoint(list: StepSample[], point: Point, from: number, o: Opts, stretches?: Stretch[]): StepSample[] {
     const full = point.ro >= o.fullLoadRo;
     const inRpm = (x: StepSample) => Math.abs(x.rpm - point.rpm) <= o.rpmBand;
     // The stretch the integrator settles over: at the point (part load), or at full load (a pull,
     // whose rpm sweeps by nature — the settling counts from the throttle opening).
     const there = (x: StepSample) => (full ? x.ro >= o.fullLoadRo : Math.abs(x.ro - point.ro) <= o.roBand && inRpm(x));
     const out: StepSample[] = [];
-    let start: number | null = null;
+    type Cur = Stretch & { seen: StepSample[]; turned: boolean };
+    let cur: Cur | null = null;
     let prev: number | null = null;
+    const close = () => { if (cur && stretches) stretches.push({ startMs: cur.startMs, bandMs: cur.bandMs, turnedInBand: cur.turnedInBand, n: cur.n }); cur = null; };
+    const take = (c: Cur, xs: StepSample[]) => { for (const x of xs) if (inRpm(x)) { out.push(x); c.turnedInBand = true; } };
     for (const x of list) {
-        if (!there(x) || (prev !== null && x.atMs - prev > o.gapMs)) start = null;
+        if (!there(x) || (prev !== null && x.atMs - prev > o.gapMs)) close();
         prev = x.atMs;
         if (!there(x)) continue;
-        if (start === null) start = x.atMs;
-        if (x.atMs - Math.max(start, from) >= o.settleMs && inRpm(x)) out.push(x);
+        if (!cur) cur = { startMs: x.atMs, bandMs: null, turnedInBand: false, n: 0, seen: [], turned: false };
+        cur.n++;
+        if (cur.bandMs === null && inRpm(x)) cur.bandMs = x.atMs;
+        if (x.atMs - Math.max(cur.startMs, from) < o.settleMs) continue;
+        if (cur.turned) { take(cur, [x]); continue; }
+        // Follow the ramp until it turns: a come-back of `turn` from its furthest value (counted from
+        // that value), or no movement at all over four samples (a ramp moves ~0.06 in that time:
+        // the integrator is already at the answer, counted from the first of them).
+        const seen = cur.seen; seen.push(x);
+        const v = seen.map(y => y.stft);
+        const hi = Math.max(...v), lo = Math.min(...v);
+        let from_: number | null = null;
+        if (hi - lo >= o.turn) {
+            const iHi = v.indexOf(hi), iLo = v.indexOf(lo);
+            const up = iHi > iLo;   // the ramp's way so far: towards its furthest value
+            const far = up ? iHi : iLo;
+            if (Math.abs(v[v.length - 1] - v[far]) >= o.turn) from_ = far;
+        }
+        const tail = v.slice(-4);
+        if (from_ === null && tail.length === 4 && Math.max(...tail) - Math.min(...tail) < o.turn) from_ = v.length - 4;
+        if (from_ !== null) { cur.turned = true; take(cur, seen.slice(from_)); }
     }
+    close();
     return out;
 }
 
@@ -109,22 +154,36 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
     return steps.map(st => {
         const end = st.leftAtMs ?? nowMs;
         const inWindow = samples.filter(s => !s.free && s.atMs >= st.arrivedAtMs && s.atMs <= end);
-        const out: StepRatio = { n: st.n, intake: st.intake, exhaust: st.exhaust, rpm: null, ro: null, heldN: 0, baseN: 0, ratio: null, missing: null };
+        const out: StepRatio = { n: st.n, intake: st.intake, exhaust: st.exhaust, rpm: null, ro: null, heldN: 0, baseN: 0, ratio: null, missing: null, ...(st.table ? { table: st.table } : {}) };
         // The point: the plan's, or (a plan made by hand) where the step was mostly held.
         let point: Point | null = st.at ?? null;
         if (!point) {
             const late = inWindow.filter(s => s.atMs >= st.arrivedAtMs + o.settleMs);
             if (late.length) point = { rpm: median(late.map(s => s.rpm)), ro: median(late.map(s => s.ro)) };
         }
-        const held = point ? atPoint(inWindow, point, st.arrivedAtMs, o) : [];
+        const stretches: Stretch[] = [];
+        const held = point ? atPoint(inWindow, point, st.arrivedAtMs, o, stretches) : [];
         out.heldN = held.length;
         if (held.length < o.minSamples) {
             const full = !!point && point.ro >= o.fullLoadRo;
-            out.missing = full
-                ? `引っ張りでは、λ 積分器が落ち着く前に ${Math.round(point!.rpm)} rpm を過ぎる（落ち着いたサンプル ${held.length} 個、${o.minSamples} 個要る）`
-                : point && inWindow.length >= o.minSamples
-                    ? `段で ${Math.round(point.rpm)} rpm、RO ${point.ro.toFixed(0)} に落ち着いたサンプルが ${held.length} 個（${o.minSamples} 個要る。回転数か開度が動いた）`
-                    : `段で落ち着いたサンプルが ${held.length} 個（${o.minSamples} 個要る）`;
+            const rpm = point ? Math.round(point.rpm).toLocaleString('en-US') : '';
+            if (full) {
+                // How long each pull was at full load before it reached the band: the integrator, at
+                // ~4 % a second, has to turn before then.
+                const lead = stretches.filter(x => x.bandMs !== null).map(x => (x.bandMs! - x.startMs) / 1000);
+                const leadText = lead.length ? `全開から ${rpm} rpm まで ${median(lead).toFixed(1)} 秒` : `${rpm} rpm ±${o.rpmBand} に届いた引っ張りが無い`;
+                out.missing = `引っ張り ${stretches.length} 回で、λ 積分器が向きを変えてから ${rpm} rpm ±${o.rpmBand} にいたサンプルが ${held.length} 個（${o.minSamples} 個要る）。`
+                    + `${leadText}。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、もっと遅く上がるギアで、もっと低い回転数から全開にする`;
+            } else {
+                // One unbroken stretch at the point long enough for a turn means the hold was too
+                // short for the integrator; none means the engine did not stay at the point.
+                const longest = Math.max(0, ...stretches.map(x => x.n));
+                out.missing = !point || inWindow.length < o.minSamples
+                    ? `段で落ち着いたサンプルが ${held.length} 個（${o.minSamples} 個要る）`
+                    : longest >= o.minSamples
+                        ? `${rpm} rpm、RO ${point.ro.toFixed(0)} で、λ 積分器が向きを変えてからのサンプルが ${held.length} 個（${o.minSamples} 個要る）。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、段をもっと長く保つ`
+                        : `段で ${rpm} rpm、RO ${point.ro.toFixed(0)} に続けていたサンプルが ${longest} 個（${o.minSamples} 個要る。回転数か開度が動いた）`;
+            }
             return out;
         }
         const rpms = held.map(s => s.rpm);

@@ -44,6 +44,8 @@ import { proposalAxes } from '@/lib/vanos/estimateV2';
 import { useCamTest } from '@/hooks/useCamTest';
 import { useVanosChange } from '@/hooks/useVanosChange';
 import { CHANGE_TABLES, VANOS_PARAM_IDS, checkBuild, type CheckResult } from '@/lib/vanos/change';
+import { checkSamples, withBefore } from '@/lib/vanos/checkAt';
+import { readExcluded } from '@/lib/vanos/excluded';
 import type { VanosRunInput } from '@/components/VanosBaseline';
 import { EMPTY_PLAN, activeSteps, marksOf, planMark, planProblems, stepMark, summariseWatch, watchExchanges, watchKey, windowOf, type ObservePlan } from '@/lib/log-engine/observe';
 import { WriteManifest, ManifestCorner, type ManifestGroup } from '@/components/WriteManifest';
@@ -1465,7 +1467,11 @@ export default function Home() {
   // held here so the grid in MAP and the surface in GRAPH never disagree about what is chosen. BASE is
   // the car image — the bytes the simulation was computed on and CHANGE writes over.
   const vanosTabOn = activeTab === 'vanosmap' || activeTab === 'vanostest' || activeTab === 'vanosdiff';
-  const vanosTabs = useVanosTabs({ binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn });
+  const vanosEarlierTables = useMemo(
+    () => [...(vanosChange.beforeTest ? [vanosChange.beforeTest] : []), ...vanosChange.history],
+    [vanosChange.beforeTest, vanosChange.history],
+  );
+  const vanosTabs = useVanosTabs({ binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn, earlierTables: vanosEarlierTables });
   const coworkSteps = coworkPlan?.body.kind === 'plan' ? coworkPlan.body.steps : null;
   const coworkCounts = useMemo(() => stepCounts(notebook.entries, workspaceRun), [notebook.entries, workspaceRun]);
   const dialogLang = useDialogLang();
@@ -3071,9 +3077,11 @@ export default function Home() {
    * as the child's own entries pointing back. An estimate the desk sent to a FINISHED session asks
    * for exactly this (`attach: 'next'`): it is for the next session on those bytes.
    */
-  const carryNotebookEstimates = async (parentId: string, childId: string, childBase: ArrayBuffer) => {
+  const carryNotebookEstimates = async (parentId: string, childId: string, childBase: ArrayBuffer, parentBaseSha256?: string | null) => {
     try {
-      const carried = carriedEstimates(await sessionEntries(parentId), childId, await sha256Of(childBase), Date.now());
+      // And the parent's BASE: after a VANOS write, the simulation of the table before it (D11,
+      // lib/vanos/earlier.ts), which the child compares against.
+      const carried = carriedEstimates(await sessionEntries(parentId), childId, await sha256Of(childBase), Date.now(), parentBaseSha256);
       if (carried.length) await sessionDb.writeNotebook(childId, carried);
     } catch { /* best effort, like the plan */ }
   };
@@ -3129,7 +3137,7 @@ export default function Home() {
     // The plan the parent was working to goes with it: the next drive is usually this child, and a
     // plan the desk wrote into the parent between drives is meant for it.
     void carryNotebookPlan(parent.id, created.id);
-    void carryNotebookEstimates(parent.id, created.id, start.base);
+    void carryNotebookEstimates(parent.id, created.id, start.base, parent.baseSha256?.toLowerCase() ?? null);
     // The same landing CONTINUE makes, and for the same reason: a new session is the start of a
     // job, and the first thing it needs is the hub — connect, write the patch, start a run. The map
     // is one tap away and is where you go once there is something to look at.
@@ -4128,7 +4136,14 @@ export default function Home() {
       binaryFileState.setCarImage(patchedBuffer);
       // The three tables as the car held them before this write: "one before", and "before the
       // test" the first time. Only when the write carried the VANOS row.
-      if (vanosPlan && carBefore) vanosChange.recordWrite(carBefore);
+      // With them, the points the plan asked to drive to after the write and what λ read there in
+      // this session (D12), so the next session can say before → after.
+      if (vanosPlan && carBefore) {
+        const before = vanosPlan.checkAt.length && vanosLoadRuns
+          ? withBefore(vanosPlan.checkAt, checkSamples(await vanosLoadRuns(), readExcluded(activeSessionId)))
+          : undefined;
+        vanosChange.recordWrite(carBefore, before);
+      }
 
       // Post-write instruction: the DME must be power-cycled to reinitialize with the new data.
       alert(claimsTune ? dialogText().writeDone(verification) : dialogText().patchWriteDone(verification));
@@ -4877,9 +4892,12 @@ export default function Home() {
       gradeCells: () => vanosTabs.testFill,
       sessionId: () => activeSessionId,
       loadRuns: vanosLoadRuns,
+      checkAfterWrite: () => vanosChange.checkAfterWrite,
       cam: () => ({
         state: () => camTest.controller.state,
-        stepResults: () => camTest.stepResults(),
+        // As the simulation is compared with them: against the table before a write when the
+        // simulation was computed on it (D11), so RESULT and the assistant grade the same numbers.
+        stepResults: () => vanosTabs.stepsVsSim(),
         next: (n: number) => camTest.controller.next(n),
         stop: () => camTest.controller.stop('operator'),
       }),
@@ -7362,6 +7380,8 @@ export default function Home() {
                   vanosChange={vanosChange}
                   vanosDryCheck={vanosDryCheck}
                   vanosLock={vanosLock}
+                  sessionId={activeSessionId}
+                  loadRuns={vanosLoadRuns}
                 />
               )}
 

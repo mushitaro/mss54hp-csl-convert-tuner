@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LiveMeasurement } from '@/lib/dme-link/types';
 import { CamTestController, type CamLink, type CamState, type GateSample } from '@/lib/vanos/camController';
 import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
+import { tablesFingerprint } from '@/lib/vanos/change';
 import { stepRatios, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
 
 const IGNITION_KEYS = ['ignitionAngle1', 'ignitionAngle2', 'ignitionAngle3', 'ignitionAngle4', 'ignitionAngle5', 'ignitionAngle6'] as const;
@@ -50,6 +51,7 @@ type VanosMaps = { intake: VanosMap; exhaust: VanosMap } | null;
  */
 class CamTestHost {
     private maps: VanosMaps = null;
+    private table: string | null = null;
     private mark: ((text: string) => void) | undefined;
     /** cell → [sum, n] of mean ignition while nothing was commanded. */
     readonly ignition = new Map<string, [number, number]>();
@@ -105,6 +107,8 @@ class CamTestHost {
     }
 
     setMaps(maps: VanosMaps) { this.maps = maps; }
+    /** The three tables of the image the maps come from: each step is tagged with them. */
+    setTable(fp: string | null) { this.table = fp; }
     setMark(mark: ((text: string) => void) | undefined) { this.mark = mark; }
 
     subscribe(f: (s: CamState) => void, moved: () => void, returned: (r: IdleReturn) => void): () => void {
@@ -156,6 +160,7 @@ class CamTestHost {
             this.stepWindows.push({
                 n: next.step, intake: next.sent.intake, exhaust: next.sent.exhaust, arrivedAtMs: t, leftAtMs: null,
                 at: next.plan?.steps[next.step - 1]?.at ?? null,
+                table: this.table,
             });
         }
     }
@@ -195,6 +200,8 @@ export function useCamTest(camLink: CamLink, binary: ArrayBuffer | null, onMark?
         return intake && exhaust ? { intake, exhaust } : null;
     }, [binary]);
     useEffect(() => { host.setMaps(maps); }, [host, maps]);
+    const table = useMemo(() => (binary ? tablesFingerprint(new Uint8Array(binary)) : null), [binary]);
+    useEffect(() => { host.setTable(table); }, [host, table]);
     useEffect(() => { host.setMark(onMark); }, [host, onMark]);
 
     const [state, setState] = useState<CamState>(() => ctl.state);

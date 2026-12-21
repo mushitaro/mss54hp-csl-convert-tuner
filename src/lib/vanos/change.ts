@@ -115,9 +115,24 @@ export interface ChangePlan {
      * zero. kf_rf_soll is not changed for it: say it, do not hide it.
      */
     axisShift: { table: ChangeTable; rpm: number; maxDeg: number }[];
+    /**
+     * Where to drive after the write (D12, decided by the owner 2026-12-21): half-way from each
+     * VANOS cell the plan changes to each neighbouring breakpoint. There the DME moves the cam by
+     * half the change, and kf_rf_soll gives the fuel of a straight line between its own breakpoints:
+     * both assume the air follows the cam evenly between breakpoints, which the car need not do. The
+     * cell itself was measured; these points were not. The workflow simulation found λ 3–5 % off at
+     * 3,500 rpm, between 3,100 and 4,000 (verify:vanos-workflow 7.4).
+     */
+    checkAt: CheckPoint[];
     /** Inputs refused, with why; a plan with any is not offered for writing. */
     refused: { what: string; why: string }[];
 }
+
+/**
+ * A point to drive to after the write: rpm and opening, and the share of the cell's cam change the
+ * DME gives there. `before`: the λ integrator there in the session that wrote, when it had driven it.
+ */
+export interface CheckPoint { rpm: number; ro: number; share: number; before?: number }
 
 const s8 = (v: number) => (v > 127 ? v - 256 : v);
 const u16 = (b: Uint8Array, a: number) => (b[a] << 8) | b[a + 1];
@@ -216,6 +231,7 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
 
     const axes: PlannedAxis[] = [];
     const axisShift: ChangePlan['axisShift'] = [];
+    const checkAt: CheckPoint[] = [];
     for (const cam of ['intake', 'exhaust'] as const) {
         const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
         const baseRaw = readTableRaw(base, g);
@@ -264,6 +280,7 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
             const deg = Math.round(c.degKw);
             if (!Number.isFinite(c.degKw) || !isStorable(cam, deg)) { refused.push({ what, why: `${c.degKw}°KW is outside what the map can hold (${cam === 'intake' ? '0..60' : '0..45'})` }); continue; }
             const i = c.row * g.cols + c.col;
+            if (raw[i] !== deg) checkAt.push(...halfWay(base, g, a, c.row, c.col));
             raw[i] = deg;
             whyAt.set(i, c.why);
         }
@@ -300,8 +317,21 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
         rfSeed: seedCells.length ? { base: grid, cells: seedCells } : null,
         axes,
         axisShift,
+        checkAt: checkAt
+            .filter((p, i) => checkAt.findIndex(q => Math.abs(q.rpm - p.rpm) < 1 && Math.abs(q.ro - p.ro) < 0.1) === i)
+            .sort((a, b) => a.ro - b.ro || a.rpm - b.rpm),
         refused,
     };
+}
+
+/** The points half-way from a VANOS cell to each neighbouring breakpoint, on the axes the plan writes. */
+function halfWay(base: Uint8Array, g: TableGeom, a: AxisInput | undefined, row: number, col: number): CheckPoint[] {
+    const rpm = a?.x ?? readAxisRaw(base, g.x, g.cols);
+    const ro = (a?.y ?? readAxisRaw(base, g.y, g.rows)).map(v => (v * 100) / 32768);
+    const out: CheckPoint[] = [];
+    for (const n of [col - 1, col + 1]) if (n >= 0 && n < rpm.length) out.push({ rpm: Math.round((rpm[col] + rpm[n]) / 2), ro: Math.round(ro[row] * 10) / 10, share: 0.5 });
+    for (const n of [row - 1, row + 1]) if (n >= 0 && n < ro.length) out.push({ rpm: rpm[col], ro: Math.round(((ro[row] + ro[n]) / 2) * 10) / 10, share: 0.5 });
+    return out;
 }
 
 export type CheckProblem =
@@ -392,7 +422,7 @@ export function restorePlan(current: Uint8Array, target: Uint8Array, why: string
         const b = target.slice(t.x, t.x + t.axisBytes);
         if (a.some((v, i) => v !== b[i])) refused.push({ what: `${t.name} breakpoints`, why: 'the target image has other kf_rf_soll breakpoints; this path rebuilds only the VANOS maps\' axes' });
     }
-    return { ...plan, rfSeed: seed.length ? { base: grid, cells: seed } : null, refused: [...plan.refused, ...refused] };
+    return { ...plan, rfSeed: seed.length ? { base: grid, cells: seed } : null, checkAt: [], refused: [...plan.refused, ...refused] };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -467,6 +497,8 @@ export interface TablesSnapshot {
     fingerprint: string;
     /** Every byte of the three tables' breakpoints and values, in CHANGE_TABLES order, as hex. */
     hex: string;
+    /** In "one before" only: the points the write that replaced these tables asked to drive to (`ChangePlan.checkAt`). */
+    checkAt?: CheckPoint[];
 }
 
 const allSpans = () => Object.values(CHANGE_TABLES).flatMap(tableSpans);

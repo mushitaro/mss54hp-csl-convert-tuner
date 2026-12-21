@@ -18,13 +18,18 @@
  *
  * "2u" and "half" are the design's first values, to be set again once the spread of repeated
  * stock-angle runs is measured (§9). They are options here so that moving them is one argument.
+ *
+ * T is never under 1 point (`tFloor`, the owner's decision D10, 2026-12-21): two runs that came out
+ * nearly equal gave T ≈ 0 and "size differs" for a car 0.1 point off. And a car between C2 and D2 is
+ * what FIELD TEST calls "inside": the row says so (`between`) instead of "size differs" twice
+ * (verify:vanos-workflow 5.5).
  */
 import { displayToDegKw, type VanosEstimate } from './estimate';
 import type { StepRatio } from './stepResult';
 
 export type Verdict = 'insufficient' | 'undeterminable' | 'reversed' | 'magnitude' | 'matched';
 
-export const SCORE_DEFAULTS = { tFactor: 2, halfOfEstimate: 0.5, minRuns: 2 };
+export const SCORE_DEFAULTS = { tFactor: 2, tFloor: 1, halfOfEstimate: 0.5, minRuns: 2 };
 
 export interface Grade {
     verdict: Verdict;
@@ -46,9 +51,12 @@ export function grade(estimatePct: number, runsPct: number[], opts = SCORE_DEFAU
     if (runsPct.length < opts.minRuns) return { verdict: 'insufficient', carPct, u: null, t: null, e };
     const m = carPct!;
     const u = Math.sqrt(runsPct.reduce((s, v) => s + (v - m) ** 2, 0) / (runsPct.length - 1));
-    const t = opts.tFactor * u;
+    // "Cannot tell" asks whether the runs' own spread swamps the effect, so it uses 2u as measured;
+    // the floor is the least margin a difference is judged with.
+    const spread = opts.tFactor * u;
+    const t = Math.max(spread, opts.tFloor ?? 0);
     const base = { carPct, u, t, e };
-    if (t > opts.halfOfEstimate * Math.abs(estimatePct)) return { verdict: 'undeterminable', ...base };
+    if (spread > opts.halfOfEstimate * Math.abs(estimatePct)) return { verdict: 'undeterminable', ...base };
     if (Math.sign(m) !== 0 && Math.sign(m) === -Math.sign(estimatePct) && Math.abs(m) > t) return { verdict: 'reversed', ...base };
     if (Math.abs(e!) > t) return { verdict: 'magnitude', ...base };
     return { verdict: 'matched', ...base };
@@ -79,6 +87,9 @@ export interface ScoreRow {
     models: { name: string; estimatePct: number; grade: Grade }[];
     /** The two settings disagree on the direction: measure it, never write from either. */
     split: boolean;
+    /** The car lies between the two settings (each says "size differs" by itself): the range FIELD
+     *  TEST calls "inside". */
+    between: boolean;
     missing: string | null;
 }
 
@@ -113,7 +124,7 @@ export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepR
         const key = `${rpm}:${ro}:${s.intake}:${s.exhaust}`;
         let row = rows.get(key);
         if (!row) {
-            row = { rpm, ro, intake: s.intake, exhaust: s.exhaust, runs: [], samples: 0, models: [], split: false, missing: null };
+            row = { rpm, ro, intake: s.intake, exhaust: s.exhaust, runs: [], samples: 0, models: [], split: false, between: false, missing: null };
             rows.set(key, row);
         }
         row.runs.push((s.ratio - 1) * 100);
@@ -148,14 +159,20 @@ export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepR
         }
         const signs = new Set(row.models.map(m => Math.sign(m.estimatePct)).filter(x => x !== 0));
         row.split = signs.size > 1;
+        const ests = row.models.map(m => m.estimatePct);
+        const car = row.models[0]?.grade.carPct ?? null;
+        row.between = !row.split && row.models.length >= 2 && car !== null
+            && row.models.every(m => m.grade.verdict === 'magnitude')
+            && car >= Math.min(...ests) && car <= Math.max(...ests);
     }
     return [...rows.values()].sort((a, b) => a.rpm - b.rpm || a.ro - b.ro);
 }
 
-/** The one-line summary (§9): what moved, where, by how much against the estimate. Japanese. */
+/** The one-line summary (§9): what moved, where, by how much against the estimate. Japanese, in
+ *  the screen's words (the design's step numbers are not the owner's). */
 export function summaryLine(rows: ScoreRow[]): string {
     const done = rows.filter(r => r.runs.length > 0);
-    if (!done.length) return '手順 1 の結果はまだありません。';
+    if (!done.length) return 'カム角の試験の結果はまだありません。';
     const rpms = done.map(r => r.rpm);
     const car = done.map(r => mean(r.runs));
     const est = done.flatMap(r => r.models.map(m => m.estimatePct));
@@ -165,7 +182,7 @@ export function summaryLine(rows: ScoreRow[]): string {
         return Math.abs(hi - lo) < 0.05 ? `${f(lo)} %` : `${f(lo)}〜${f(hi)} %`;
     };
     const span = Math.min(...rpms) === Math.max(...rpms) ? `${rpms[0]} 回転` : `${Math.min(...rpms)}〜${Math.max(...rpms)} 回転`;
-    return `手順 1：${span}で、空気は ${range(car)} 変わりました。` + (est.length ? `シミュレーションは ${range(est)} でした。` : '比べられるシミュレーションはありません。');
+    return `カム角の試験：${span}で、空気は ${range(car)} 変わりました。` + (est.length ? `シミュレーションは ${range(est)} でした。` : '比べられるシミュレーションはありません。');
 }
 
 export const VERDICT_WORDS: Record<Verdict, { ja: string; en: string }> = {
@@ -175,3 +192,6 @@ export const VERDICT_WORDS: Record<Verdict, { ja: string; en: string }> = {
     magnitude: { ja: '大きさが違う', en: 'Size differs' },
     matched: { ja: '合った', en: 'Matched' },
 };
+
+/** A row whose car lies between C2 and D2 (`ScoreRow.between`). */
+export const BETWEEN_WORDS = { ja: '二つのモデルの間（範囲の中）', en: 'Between the two models (inside the range)' };

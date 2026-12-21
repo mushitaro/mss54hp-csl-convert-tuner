@@ -66,7 +66,7 @@ inVanos = true;
 console.log('\n[status]');
 const st = await h.tuner_status({});
 check('status keeps the tab\'s own fields and adds vanos', st.app === 'TUNER' && st.vanos?.camTest?.phase === 'armed' && st.vanos.camTest.plan.steps === 2);
-check('...with the one-line result', typeof st.vanos.result === 'string' && /手順 1/.test(st.vanos.result), st.vanos.result);
+check('...with the one-line result', typeof st.vanos.result === 'string' && /カム角の試験/.test(st.vanos.result) && !/手順/.test(st.vanos.result), st.vanos.result);
 
 console.log('\n[coverage]');
 const cov = await h.tuner_vanos_coverage({});
