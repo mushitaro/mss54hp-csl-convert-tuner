@@ -294,7 +294,7 @@ check('3.A2', 'セル A をもう一度（採点にはランが二つ要る）',
 if (ran.A2.after?.stopReason && ran.A2.after.stopReason !== 'operator') note('3.A2', `安全の止めが働いた：${ran.A2.after.message}`);
 ran.C = await added(() => runPullCell(CELLS.find(x => x.id === 'C')));
 // What the screen says when a pull gives no value is what the driver does next: a slower gear, from
-// lower down (5th from 2,200 rpm: about 86 → 137 km/h, a closed course).
+// lower down (5th from 2,200 to 3,500 rpm: about 72 → 115 km/h with the 1.00 gear and the 3.62 final drive).
 ran.C5 = await added(() => runPullCell(CELLS.find(x => x.id === 'C'), { gear: 5, from: 2200, to: 3500, rate: 180 }));
 // Full load with the rpm held at 3,100: simulation only, to keep the held-step path checked.
 ran.C7 = await added(() => runHeldCell(CELLS.find(x => x.id === 'C')));
