@@ -127,6 +127,12 @@ export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepR
             Math.abs((row[cam] ?? displayToDegKw(cam, c.angles.stock[cam])) - displayToDegKw(cam, c.angles.proposal[cam])) <= ANGLE_TOL);
         const cell = here.find(heldAt) ?? here[0];
         if (!cell) { row.missing = 'このセルのシミュレーションが無い'; continue; }
+        // The plan's reference step: the map's own angles, commanded. Its ratio says only that
+        // commanding them changed nothing; there is no simulation of it to grade against, and
+        // "the simulation exists only at the proposal's angles" read as a fault (verify:vanos-workflow 5.5).
+        const onStock = (['intake', 'exhaust'] as const).every(cam =>
+            row[cam] === null || Math.abs(row[cam]! - displayToDegKw(cam, cell.angles.stock[cam])) <= ANGLE_TOL);
+        if (onStock) { row.missing = '基準の段（マップと同じ角度。比は 1 に近いはず）'; continue; }
         // The estimate exists for the PROPOSAL's angles (the steps between are not computed yet).
         // The angles a step was held at, in °KW, must be the proposal's for its numbers to apply.
         const want = { intake: displayToDegKw('intake', cell.angles.proposal.intake), exhaust: displayToDegKw('exhaust', cell.angles.proposal.exhaust) };

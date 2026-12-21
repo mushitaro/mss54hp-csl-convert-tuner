@@ -295,7 +295,7 @@ console.log('\n[step 1 result: the λ integrator ratio at a held step]');
     check('no map-side samples at that point: no ratio, and it says why', none.ratio === null && /マップの角度/.test(none.missing));
     const wander = S.map(s => (s.free ? s : { ...s, rpm: 2600 + (s.atMs % 1000) }));
     const [w] = stepRatios(wander, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 4000, leftAtMs: 9000 }], 9000);
-    check('rpm wandered while held: no ratio', w.ratio === null && /回転数が動いた/.test(w.missing));
+    check('rpm wandered while held: no ratio, and it says so', w.ratio === null && /回転数/.test(w.missing), w.missing);
     const [short] = stepRatios(S, [{ n: 1, intake: 30, exhaust: null, arrivedAtMs: 8500, leftAtMs: 9000 }], 9000);
     check('too short a hold: no ratio', short.ratio === null && short.heldN < 5);
 }

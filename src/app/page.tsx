@@ -35,7 +35,6 @@ import { idleReachIfLlsTakes } from '@/lib/lls/composeLlsTv';
 import { summariseSession, type LlsSample } from '@/lib/lls/fromLog';
 import LlsPanel from '@/components/LlsPanel';
 import ObservePanel from '@/components/ObservePanel';
-import { loadedV1 } from '@/components/vanos/shared';
 import VanosSimMap, { VanosSimMapGraph } from '@/components/vanos/VanosSimMap';
 import VanosFieldTest, { VanosFieldTestGraph } from '@/components/vanos/VanosFieldTest';
 import VanosDifference, { VanosDifferenceGraph } from '@/components/vanos/VanosDifference';
@@ -4868,7 +4867,14 @@ export default function Home() {
     // open session is in the VANOS mode of a build that has it. The same estimate, runs and cam
     // controller the VANOS tab shows; arming a plan and writing stay on the screen.
     vanos: () => (featureEnabled('vanos', featurePreview) && logProcess === 'VANOS' ? {
-      estimate: () => loadedV1(vanosEstimates, vanosCarSha)?.estimate ?? null,
+      // The simulation as the VANOS tabs read it — version 1's cells, else version 2's — so the
+      // assistant and the screen list the same checks and the same grades (verify:vanos-workflow).
+      simulation: () => {
+        const id = vanosTabs.v1?.estimate.identity ?? vanosTabs.sim?.estimate.identity;
+        return id ? { version: id.version, made: id.made } : null;
+      },
+      checkCells: () => vanosTabs.fill,
+      gradeCells: () => vanosTabs.testFill,
       sessionId: () => activeSessionId,
       loadRuns: vanosLoadRuns,
       cam: () => ({

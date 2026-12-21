@@ -30,9 +30,22 @@ import type { CamState, Outcome } from '@/lib/vanos/camController';
 
 const AXES: MapAxes = { rpm: APP_CONFIG.MSS54HP.AXIS_RPM, ro: APP_CONFIG.MSS54HP.AXIS_LOAD };
 
-/** What the page hands the bridge while the open session is in the VANOS mode. */
+/**
+ * What the page hands the bridge while the open session is in the VANOS mode.
+ *
+ * The simulation is handed over as the VANOS tabs read it (useVanosTabs `fill` and `testFill`), not
+ * as a file: version 1's cells when one is loaded, else version 2's read as them. Until 2026-12-21
+ * this was `loadedV1(...)` alone, so with the version 2 file every simulation now is, the assistant
+ * said "no simulation file is loaded" while the screen listed today's checks and graded the steps
+ * (workflow simulation, verify:vanos-workflow 1.6 and 5.6).
+ */
 export interface VanosBridge {
-    estimate(): VanosEstimate | null;
+    /** Which simulation the tabs read; null when none is loaded on this car image. */
+    simulation(): { version: number; made: string } | null;
+    /** The cells BASELINE's check list reads (useVanosTabs `fill`). */
+    checkCells(): Pick<VanosEstimate, 'fill'> | null;
+    /** The cells RESULT grades the held steps against (useVanosTabs `testFill`). */
+    gradeCells(): Pick<VanosEstimate, 'fill'> | null;
     sessionId(): string | null;
     /** The session's stored runs; null when no session is open. */
     loadRuns: (() => Promise<VanosRunInput[]>) | null;
@@ -46,6 +59,9 @@ export interface VanosBridge {
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Confirmed back on the map: stopped by a rung that was seen to work, or with nothing commanded. */
+const backOnTheMap = (st: CamState) => st.phase === 'stopped' && st.releasedBy !== null;
 
 async function baselineOf(v: VanosBridge) {
     if (!v.loadRuns) throw new Error('No session is open. Its runs are what step 0 counts.');
@@ -63,9 +79,8 @@ async function baselineOf(v: VanosBridge) {
 export function vanosStatus(v: VanosBridge): Record<string, unknown> {
     const cam = v.cam();
     const st = cam?.state();
-    const est = v.estimate();
     return {
-        estimate: est ? { version: est.identity.version, made: est.identity.made } : null,
+        estimate: v.simulation(),
         camTest: st ? {
             phase: st.phase,
             plan: st.plan ? { kind: st.plan.kind, steps: st.plan.steps.length } : null,
@@ -73,15 +88,16 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
             sentDegKw: st.sent,
             message: st.message,
             ...(st.stopReason ? { stoppedBecause: st.stopReason } : {}),
+            ...(st.phase === 'stopped' ? { backOnTheMap: backOnTheMap(st) } : {}),
             ...(st.releasedBy ? { releasedBy: st.releasedBy, releasedAfterS: st.releasedAfterMs === null ? null : r1(st.releasedAfterMs / 1000) } : {}),
         } : null,
-        result: cam ? summaryLine(scoreSteps(est, cam.stepResults())) : null,
+        result: cam ? summaryLine(scoreSteps(v.gradeCells(), cam.stepResults())) : null,
     };
 }
 
 export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } = {}): Promise<Record<string, unknown>> {
     const { baseline } = await baselineOf(v);
-    const est = v.estimate();
+    const est = v.checkCells();
     const max = Math.max(1, Math.min(60, opts.maxRows ?? 12));
     const today = est ? todaysChecks(est, baseline, AXES) : null;
     const cell = (c: { rpm: number; ro: number; c2: number | null; d2: number | null; measureOnly: boolean }) =>
@@ -110,7 +126,7 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
 export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     const cam = v.cam();
     if (!cam) throw new Error('This build has no cam test.');
-    const rows = scoreSteps(v.estimate(), cam.stepResults());
+    const rows = scoreSteps(v.gradeCells(), cam.stepResults());
     const unmeasured = cam.stepResults().filter(s => s.ratio === null);
     return {
         line: summaryLine(rows),
@@ -176,9 +192,11 @@ export async function vanosStop(v: VanosBridge): Promise<Record<string, unknown>
     const st = await cam.stop();
     return {
         phase: st.phase,
-        // "Stopped" and "back on the map" are two things: only `stopped` means the DME's target
-        // matched the map twice in a row (design §11.1).
-        backOnTheMap: st.phase === 'stopped',
+        // "Stopped" and "back on the map" are two things (design §11.1): back only when a rung was
+        // seen to work (the bits down and the cams at the map's target twice in a row), or when
+        // nothing had been commanded. A stop after a lost link or an ended record is `stopped` with
+        // no rung: not confirmed, and not said to be (verify:vanos-workflow 2.8).
+        backOnTheMap: backOnTheMap(st),
         said: st.message,
         ...(st.releasedBy ? { releasedBy: st.releasedBy } : {}),
     };

@@ -58,11 +58,16 @@ class CamTestHost {
     latest: LiveMeasurement | null = null;
     private listeners = new Set<(s: CamState) => void>();
     private idleMovedListeners = new Set<() => void>();
+    private idleReturnListeners = new Set<(r: IdleReturn) => void>();
     readonly controller: CamTestController;
-    /** What step 1 measured (lib/vanos/stepResult): the samples with their λ integrators, and when
-     *  each step was held. Cleared when a new plan is armed. ~25 min at four samples a second. */
+    /** What step 1 measured (lib/vanos/stepResult): the samples with their λ integrators (~25 min
+     *  at four samples a second), and when each step was held. Kept across plans: RESULT grades a
+     *  cell on two runs or more, and FIELD TEST compares every cell, so arming the next cell's plan
+     *  must not take the last one's steps away (it did until 2026-12-21: verify:vanos-workflow 5.0).
+     *  A finished step whose samples are about to leave the buffer is computed once and kept. */
     private stepSamples: StepSample[] = [];
     private stepWindows: StepWindow[] = [];
+    private stepsDone: StepRatio[] = [];
 
     constructor(link: CamLink) {
         let prev: CamState | null = null;
@@ -88,6 +93,11 @@ class CamTestHost {
                 if (this.mark && prev) this.markTransition(prev, next, this.mark);
                 if (prev) this.trackSteps(prev, next);
                 if (next.plan?.kind === 'idle' && next.phase === 'holding') this.idleMovedListeners.forEach(f => f());
+                if (next.plan?.kind === 'idle' && next.phase === 'stopped' && prev?.phase !== 'stopped'
+                    && (next.releasedBy === 'keepAliveStopped' || next.releasedBy === 'diagnosticEnded')) {
+                    const r: IdleReturn = { releasedBy: next.releasedBy, releasedAfterMs: next.releasedAfterMs };
+                    this.idleReturnListeners.forEach(f => f(r));
+                }
                 prev = next;
                 this.listeners.forEach(f => f(next));
             },
@@ -97,10 +107,11 @@ class CamTestHost {
     setMaps(maps: VanosMaps) { this.maps = maps; }
     setMark(mark: ((text: string) => void) | undefined) { this.mark = mark; }
 
-    subscribe(f: (s: CamState) => void, moved: () => void): () => void {
+    subscribe(f: (s: CamState) => void, moved: () => void, returned: (r: IdleReturn) => void): () => void {
         this.listeners.add(f);
         this.idleMovedListeners.add(moved);
-        return () => { this.listeners.delete(f); this.idleMovedListeners.delete(moved); };
+        this.idleReturnListeners.add(returned);
+        return () => { this.listeners.delete(f); this.idleMovedListeners.delete(moved); this.idleReturnListeners.delete(returned); };
     }
 
     sample(s: LiveMeasurement) {
@@ -117,25 +128,35 @@ class CamTestHost {
         const stft = [s.stft1, s.stft2].filter((v): v is number => typeof v === 'number');
         if (stft.length && typeof s.rpm === 'number' && typeof s.rawLoad === 'number') {
             this.stepSamples.push({ atMs: performance.now(), rpm: s.rpm, ro: s.rawLoad, stft: stft.reduce((a, b) => a + b, 0) / stft.length, free });
-            if (this.stepSamples.length > 6000) this.stepSamples.splice(0, this.stepSamples.length - 6000);
+            if (this.stepSamples.length > 6000) {
+                const cut = this.stepSamples[this.stepSamples.length - 6000].atMs;
+                const leaving = this.stepWindows.filter(w => w.leftAtMs !== null && w.arrivedAtMs < cut);
+                if (leaving.length) {
+                    this.stepsDone.push(...stepRatios(this.stepSamples, leaving, performance.now()));
+                    this.stepWindows = this.stepWindows.filter(w => !leaving.includes(w));
+                }
+                this.stepSamples.splice(0, this.stepSamples.length - 6000);
+            }
         }
     }
 
     /** Step 1's result so far, computed on demand (the screen polls it). */
     results(): StepRatio[] {
-        return stepRatios(this.stepSamples, this.stepWindows, performance.now());
+        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now())];
     }
 
     private trackSteps(prev: CamState, next: CamState) {
         const t = performance.now();
-        if (next.phase === 'armed' && prev.phase !== 'armed') { this.stepWindows = []; return; }
         const open = this.stepWindows[this.stepWindows.length - 1];
         // Left: a new command went out, or the stop began.
         if (open && open.leftAtMs === null && (next.command !== prev.command || next.phase === 'stopping' || next.phase === 'stopped')) {
             open.leftAtMs = t;
         }
         if (next.phase === 'holding' && prev.phase !== 'holding') {
-            this.stepWindows.push({ n: next.step, intake: next.sent.intake, exhaust: next.sent.exhaust, arrivedAtMs: t, leftAtMs: null });
+            this.stepWindows.push({
+                n: next.step, intake: next.sent.intake, exhaust: next.sent.exhaust, arrivedAtMs: t, leftAtMs: null,
+                at: next.plan?.steps[next.step - 1]?.at ?? null,
+            });
         }
     }
 
@@ -152,6 +173,14 @@ class CamTestHost {
         }
     }
 }
+
+/**
+ * ② and ③ of the idle test: the last stop of an idle plan that was confirmed back on the map, and
+ * by which rung. Kept apart from the controller's state because ④ (pulling the cable) is a stop too,
+ * one that cannot confirm anything: read off the state, it wiped ② and ③ and the record could not be
+ * saved without doing ① – ③ again (workflow simulation, verify:vanos-workflow 2.9).
+ */
+export interface IdleReturn { releasedBy: 'keepAliveStopped' | 'diagnosticEnded'; releasedAfterMs: number | null }
 
 const passed = (rec: IdleTestRecord) => rec.moved && !!rec.releasedBy && rec.releasedBy !== 'none' && rec.unplugReleases;
 
@@ -171,7 +200,8 @@ export function useCamTest(camLink: CamLink, binary: ArrayBuffer | null, onMark?
     const [state, setState] = useState<CamState>(() => ctl.state);
     /** ① of the idle test: an idle plan's step arrived at least once since this page opened. */
     const [idleMoved, setIdleMoved] = useState(false);
-    useEffect(() => host.subscribe(setState, () => setIdleMoved(true)), [host]);
+    const [idleReturn, setIdleReturn] = useState<IdleReturn | null>(null);
+    useEffect(() => host.subscribe(setState, () => setIdleMoved(true), setIdleReturn), [host]);
 
     const [idleTest, setIdleTest] = useState<IdleTestRecord | null>(() => {
         try {
@@ -200,7 +230,7 @@ export function useCamTest(camLink: CamLink, binary: ArrayBuffer | null, onMark?
     const latest = useCallback(() => host.latest, [host]);
     const stepResults = useCallback(() => host.results(), [host]);
 
-    return { controller: ctl, state, latest, stepResults, maps, idleMoved, idleTest, saveIdleTest, onSample, onRecordEnd };
+    return { controller: ctl, state, latest, stepResults, maps, idleMoved, idleReturn, idleTest, saveIdleTest, onSample, onRecordEnd };
 }
 
 export type CamTest = ReturnType<typeof useCamTest>;

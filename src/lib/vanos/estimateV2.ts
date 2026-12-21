@@ -211,6 +211,7 @@ export function planFor(est: VanosEstimateV2, cell: TestCell): CamPlan {
             intake: cell.cam === 'intake' ? kw : null,
             exhaust: cell.cam === 'exhaust' ? kw : null,
             moveMaxRo: est.test.move_max_ro,
+            at: { rpm: cell.rpm, ro: cell.ro },
             label: `${cell.rpm.toLocaleString('en-US')} rpm · ${JA[cell.cam]} ${st.angle_display}${st.role === 'reference' ? '（基準）' : ''}`,
         };
     });
@@ -221,6 +222,7 @@ export type StepVerdict = 'inside' | 'above' | 'below' | 'reversed' | 'noExpecta
 
 export interface StepComparison {
     rpm: number;
+    ro: number;
     cam: Cam;
     angle_display: number;
     expected: Expected | null;
@@ -230,12 +232,16 @@ export interface StepComparison {
     verdict: StepVerdict;
 }
 
-/** How near a held step has to be to a test cell to count for it. */
-export const TEST_MATCH = { rpm: 150, angleDeg: 0.75 };
+/** How near a held step has to be to a test cell to count for it. RO: a fifth of the cell's (at
+ *  least 2 points, as RESULT's nearestFill), or full load for a full-load cell. */
+export const TEST_MATCH = { rpm: 150, angleDeg: 0.75, fullLoadRo: 85 };
+const roMatches = (cellRo: number, ro: number | null) => ro !== null
+    && (cellRo >= TEST_MATCH.fullLoadRo ? ro >= TEST_MATCH.fullLoadRo : Math.abs(ro - cellRo) <= Math.max(2, cellRo * 0.2));
 
 /**
  * The test steps against what step 1 held: a held step counts for a test step when its rpm is within
- * ±150 of the cell, the cell's cam is at the step's angle and the other cam is on the map. The
+ * ±150 of the cell, its RO is the cell's, the cell's cam is at the step's angle and the other cam is
+ * on the map. The
  * reference steps get no verdict — they are what the others are measured against.
  */
 export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): StepComparison[] {
@@ -246,8 +252,10 @@ export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): S
             if (st.role !== 'test') continue;
             const kw = displayToDegKw(cell.cam, st.angle_display);
             const runs = held
+                // The cell's RO too: a part-load cell and a full-load cell at the same rpm, cam and
+                // angle are two tests (verify:vanos-workflow 5.4).
                 .filter(h => h.ratio !== null && h.rpm !== null && h[other] === null && h[cell.cam] !== null
-                    && Math.abs(h.rpm - cell.rpm) <= TEST_MATCH.rpm && Math.abs(h[cell.cam]! - kw) <= TEST_MATCH.angleDeg)
+                    && Math.abs(h.rpm - cell.rpm) <= TEST_MATCH.rpm && roMatches(cell.ro, h.ro) && Math.abs(h[cell.cam]! - kw) <= TEST_MATCH.angleDeg)
                 .map(h => (h.ratio! - 1) * 100);
             const meanPct = runs.length ? runs.reduce((a, b) => a + b, 0) / runs.length : null;
             let verdict: StepVerdict;
@@ -260,7 +268,7 @@ export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): S
                 else if (meanPct < st.expected.min_pct) verdict = 'below';
                 else verdict = 'inside';
             }
-            out.push({ rpm: cell.rpm, cam: cell.cam, angle_display: st.angle_display, expected: st.expected, runs, meanPct, verdict });
+            out.push({ rpm: cell.rpm, ro: cell.ro, cam: cell.cam, angle_display: st.angle_display, expected: st.expected, runs, meanPct, verdict });
         }
     }
     return out;

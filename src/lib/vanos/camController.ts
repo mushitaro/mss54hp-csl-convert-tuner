@@ -65,6 +65,12 @@ export interface CamStep {
     moveMaxRo: number;
     /** What the step is for, in the screen's words. */
     label?: string;
+    /**
+     * The operating point the step is measured at — the test cell — when the plan comes from the
+     * simulation. Step 1's ratio then takes only the samples there (stepResult.ts): the cams are
+     * moved at RO ≤ moveMaxRo and the cell is usually above it, so the time between is not the step.
+     */
+    at?: { rpm: number; ro: number };
 }
 
 export interface CamPlan {
@@ -378,6 +384,11 @@ export class CamTestController {
      */
     async stop(reason: StopReason = 'operator', detail?: string): Promise<CamState> {
         if (this.s.phase === 'stopping') return this.state;
+        // Already stopped: keep the account of THAT stop. A second stop (the voice after a lost link,
+        // the button after an automatic stop) used to find nothing commanded and replace it with
+        // "nothing was commanded, the cams are on the map" — said of a stop that had not confirmed
+        // anything (workflow simulation, verify:vanos-workflow 2.8).
+        if (this.s.phase === 'stopped') return this.state;
         this.epoch++;
         this.stopKeepAlive();
         this.stopFollow();

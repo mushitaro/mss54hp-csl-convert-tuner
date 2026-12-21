@@ -151,7 +151,9 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
     };
 
     const rung = (r: IdleTestRecord['releasedBy']) => (r === 'keepAliveStopped' ? t.rungKa : r === 'diagnosticEnded' ? t.rungDiag : t.rungNone);
-    const idleReady = moved && st.plan?.kind === 'idle' && st.phase === 'stopped' && (st.releasedBy === 'keepAliveStopped' || st.releasedBy === 'diagnosticEnded') && unplug;
+    // ② ③ from the last confirmed return of an idle plan, not from the last stop: ④ is a stop too.
+    const ret = cam.idleReturn;
+    const idleReady = moved && !!ret && unplug;
 
     return (
         <section className="space-y-3 rounded bg-slate-900 p-3">
@@ -244,16 +246,16 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan }
                         <>
                             <p className="text-[11px] text-slate-500">{t.idleWhy}</p>
                             <div className="text-[11px] text-slate-300">{moved ? '✓' : '○'} {t.i1}</div>
-                            <div className="text-[11px] text-slate-300">{st.releasedAfterMs !== null && st.plan?.kind === 'idle' ? '✓' : '○'} {t.i2}：<span className="font-mono">{st.releasedAfterMs !== null && st.plan?.kind === 'idle' ? (st.releasedAfterMs / 1000).toFixed(1) : '—'}</span></div>
-                            <div className="text-[11px] text-slate-300">{st.plan?.kind === 'idle' && st.releasedBy && st.releasedBy !== 'none' ? '✓' : '○'} {t.i3}：{rung(st.plan?.kind === 'idle' ? st.releasedBy : null)}</div>
+                            <div className="text-[11px] text-slate-300">{ret?.releasedAfterMs != null ? '✓' : '○'} {t.i2}：<span className="font-mono">{ret?.releasedAfterMs != null ? (ret.releasedAfterMs / 1000).toFixed(1) : '—'}</span></div>
+                            <div className="text-[11px] text-slate-300">{ret ? '✓' : '○'} {t.i3}：{rung(ret?.releasedBy ?? null)}</div>
                             <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
                                 <input type="checkbox" checked={unplug} onChange={e => setUnplug(e.target.checked)} />{t.i4}
                             </label>
                             <button type="button" disabled={!idleReady}
                                 className={`${LABEL} text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}
                                 onClick={() => cam.saveIdleTest({
-                                    at: new Date().toISOString(), moved, returnSeconds: st.releasedAfterMs === null ? null : st.releasedAfterMs / 1000,
-                                    releasedBy: st.releasedBy, unplugReleases: unplug,
+                                    at: new Date().toISOString(), moved, returnSeconds: ret?.releasedAfterMs == null ? null : ret.releasedAfterMs / 1000,
+                                    releasedBy: ret?.releasedBy ?? null, unplugReleases: unplug,
                                 })}>{t.save}</button>
                         </>
                     )}

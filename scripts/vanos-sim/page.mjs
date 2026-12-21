@@ -1,0 +1,215 @@
+/**
+ * The TUNER page, as far as the VANOS work goes: the page's own hooks (useCamTest, useVanosChange,
+ * useVanosTabs) run in hook hosts, wired the way `src/app/page.tsx` wires them, around one simulated
+ * car. What page.tsx does in its own body (the live loop, the record, the run loader, the bridge
+ * facade, the write handler) is mirrored here line for line from page.tsx and says where from.
+ */
+import { createHash } from 'node:crypto';
+import { HookHost } from './react-shim.mjs';
+import { useCamTest } from '../../src/hooks/useCamTest.ts';
+import { useVanosChange } from '../../src/hooks/useVanosChange.ts';
+import { useVanosTabs } from '../../src/hooks/useVanosTabs.ts';
+import { sessionEstimates, carriedEstimates } from '../../src/lib/vanos/notebookEstimate.ts';
+import { bridgeHandlers } from '../../src/lib/bridge/tools.ts';
+import { buildImageReport } from '../../src/lib/binary-engine/buildImage.ts';
+import { readLogicPatches } from '../../src/lib/binary-engine/patcher.ts';
+import { checkBuild } from '../../src/lib/vanos/change.ts';
+import { writeClaimsTune } from '../../src/hooks/useBinaryFile.ts';
+import { processLogData } from '../../src/lib/log-engine/filter.ts';
+import { DEFAULT_FILTER_CONFIG } from '../../src/lib/log-engine/filterDefaults.ts';
+import { BinaryParser } from '../../src/lib/binary-engine/parser.ts';
+import { readEgtTables } from '../../src/lib/ve-calculator/egtTables.ts';
+import { readRfPtKorrCurves } from '../../src/lib/ve-calculator/chargeTemp.ts';
+import { VECalculator } from '../../src/lib/ve-calculator/calculator.ts';
+
+const ab = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+export const sha = (u8) => createHash('sha256').update(u8).digest('hex');
+
+export class SimPage {
+    constructor({ car, base, clock }) {
+        this.car = car;
+        this.clock = clock;
+        this.binaryBuffer = ab(base);          // the session's BASE
+        this.carImage = null;                  // what the car holds when this session wrote (setCarImage)
+        this.session = { id: 'sim-session-0001', seq: 1001, status: 'draft', process: 'VANOS' };
+        this.sessions = [this.session];
+        this.notebook = [];                    // entries of the open session
+        this.estimates = [];
+        this.runs = [];                        // stored runs of the open session (LogDataPoint[])
+        this.recording = null;                 // the run being recorded
+        this.marks = [];
+        this.activeTab = 'vanostest';
+
+        const onMark = (text) => { this.marks.push({ t: clock.now, text }); };
+        // page.tsx 382: useCamTest(dmeLink.camLink, binaryFileState.binaryBuffer, mark)
+        this.camHost = new HookHost((link, bin, mark) => useCamTest(link, bin, mark));
+        this.camHost.render(car.camLink, this.binaryBuffer, onMark);
+        // page.tsx 381: useVanosChange(carImage ?? binaryBuffer)
+        this.changeHost = new HookHost((src) => useVanosChange(src));
+        this.changeHost.render(this.carImage ?? this.binaryBuffer);
+        this.tabsHost = new HookHost((args) => useVanosTabs(args));
+        this.renderTabs();
+
+        // The live loop: the engine ticks every 50 ms; the record polls four times a second.
+        this.loops = [
+            setInterval(() => car.tick(50), 50),
+            setInterval(() => this.poll(), car.o.samplePeriodMs),
+        ];
+        // The bridge facade (page.tsx 4867-4881) and the tab's handlers (lib/bridge/tools.ts).
+        this.handlers = bridgeHandlers(this.facade());
+    }
+
+    get cam() { return this.camHost.value; }
+    get change() { return this.changeHost.value; }
+    get tabs() { return this.tabsHost.value; }
+    get carSha() { return sha(new Uint8Array(this.carImage ?? this.binaryBuffer)); }
+
+    renderTabs() {
+        this.tabsHost.render({
+            binary: this.carImage ?? this.binaryBuffer, estimates: this.estimates, carSha256: this.carSha, camTest: this.cam,
+            active: ['vanosmap', 'vanostest', 'vanosdiff'].includes(this.activeTab),
+        });
+    }
+    async rerender() {
+        this.camHost.render(this.car.camLink, this.binaryBuffer, this.camHost.args[2]);
+        this.changeHost.render(this.carImage ?? this.binaryBuffer);
+        this.renderTabs();
+        await this.clock.flush();
+    }
+
+    async addNotebookEntry(entry) {
+        this.notebook.push(entry);
+        this.estimates = await sessionEstimates(this.notebook);
+        await this.rerender();
+    }
+
+    // ── The record ───────────────────────────────────────────────────────────────────────────────
+    startRecord() { this.recording = []; this.car.polling = true; this.recordFailure = null; }
+    /** page: the poll loop ended. `failure` null when someone stopped it. */
+    stopRecord(failure = null) {
+        this.car.polling = false;
+        if (this.recording) { this.runs.push(this.recording); this.recording = null; }
+        this.cam.onRecordEnd(failure);
+    }
+    poll() {
+        if (!this.car.polling) return;
+        const s = this.car.measure();
+        if (!s) return;
+        this.recording?.push(s);
+        this.cam.onSample(s);
+    }
+
+    // ── page.tsx 3497-3528: the open session's runs for step 0 ──────────────────────────────────
+    async loadRuns() {
+        const parser = new BinaryParser(this.binaryBuffer);
+        const egt = readEgtTables(this.binaryBuffer);
+        const curves = readRfPtKorrCurves(this.binaryBuffer);
+        const currentMap = parser.getVETable();
+        return this.runs.map((raw, i) => {
+            const processed = processLogData(raw, `vanos-run-${i + 1}`, DEFAULT_FILTER_CONFIG, undefined, parser.readLambdaLimits());
+            const usable = new VECalculator().annotateRfKorr(currentMap, processed.data, egt, { curves }, processed.rawData);
+            return { run: i + 1, raw, usable, loadOf: (p) => p.correctedLoad ?? p.rawLoad };
+        });
+    }
+
+    facade() {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias -- the facade's methods are called detached, as the bridge calls them
+        const page = this;
+        return {
+            status: () => ({ connected: page.car.linkUp, recording: !!page.recording, session: page.session.seq }),
+            // page.tsx 4870-4886, as written there
+            vanos: () => (page.session.process === 'VANOS' ? {
+                simulation: () => {
+                    const id = page.tabs.v1?.estimate.identity ?? page.tabs.sim?.estimate.identity;
+                    return id ? { version: id.version, made: id.made } : null;
+                },
+                checkCells: () => page.tabs.fill,
+                gradeCells: () => page.tabs.testFill,
+                sessionId: () => page.session.id,
+                loadRuns: () => page.loadRuns(),
+                cam: () => ({
+                    state: () => page.cam.controller.state,
+                    stepResults: () => page.cam.stepResults(),
+                    next: (n) => page.cam.controller.next(n),
+                    stop: () => page.cam.controller.stop('operator'),
+                }),
+            } : null),
+        };
+    }
+
+    // ── page.tsx 2295-2311 and 3935-4135: the write, with the VANOS row ─────────────────────────
+    toggles(image) {
+        const p = readLogicPatches(ab(image));
+        return {
+            applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable, applyTankVentDisable: p.applyTankVentDisable,
+            applyRfKorrHold: !!p.applyRfKorrHold, writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
+        };
+    }
+    writeExtras({ vanosArmed, ownEdits = [], conflictSpans = [] }) {
+        const plan = this.change.plan;
+        const vanos = vanosArmed ? plan?.edits ?? [] : [];
+        return {
+            calibrationEdits: ownEdits.length || vanos.length ? { edits: [...ownEdits, ...vanos], conflictSpans } : null,
+            vanosRfSeed: vanosArmed ? plan?.rfSeed ?? null : null,
+        };
+    }
+    buildPatchedReport(extras, source) {
+        return buildImageReport({ source, base: this.binaryBuffer, newMap: null, toggles: this.toggles(new Uint8Array(this.binaryBuffer)), extras });
+    }
+    /**
+     * WRITE. Returns what the page would have shown: refused before the device (and why), or the
+     * flash. `confirm` is the person on the confirmation dialog; `flash` is the device.
+     */
+    async write({ ownEdits = [], conflictSpans = [], confirm = true, carSays = null } = {}) {
+        const vanosArmed = this.change.armed;
+        const extras = this.writeExtras({ vanosArmed, ownEdits, conflictSpans });
+        const carBefore = this.carImage ?? this.binaryBuffer;
+        const built = this.buildPatchedReport(extras, carBefore);
+        const vanosPlan = vanosArmed ? this.change.plan : null;
+        let check = null;
+        if (vanosArmed) {
+            check = vanosPlan ? checkBuild(vanosPlan, new Uint8Array(carSays ?? carBefore), new Uint8Array(built.buffer), built.report) : null;
+            if (!check || !check.ok) return { written: false, refusedBeforeDevice: true, check };
+        }
+        if (!confirm) return { written: false, cancelled: true, check };
+        const claimsTune = writeClaimsTune(null, false, extras, false);
+        // The device: flash, then read back.
+        this.car.flash(new Uint8Array(built.buffer));
+        const back = this.car.readback();
+        const same = Buffer.compare(Buffer.from(back), Buffer.from(new Uint8Array(built.buffer))) === 0;
+        this.carImage = built.buffer;
+        if (claimsTune && this.session.status === 'draft') this.session.status = 'archived';
+        if (vanosPlan && carBefore) this.change.recordWrite(carBefore);
+        await this.rerender();
+        return { written: true, readbackSame: same, claimsTune, check, bytes: new Uint8Array(built.buffer), carBefore: new Uint8Array(carBefore) };
+    }
+
+    /** NEXT: a child session whose BASE is the bytes now in the car; the parent's estimates on that
+     *  image are carried (notebookEstimate.carriedEstimates), none other. */
+    async next() {
+        const parent = this.session;
+        const base = new Uint8Array(this.carImage ?? this.binaryBuffer);
+        const child = { id: `sim-session-${String(parent.seq + 1).padStart(4, '0')}`, seq: parent.seq + 1, status: 'draft', process: 'VANOS', parentSessionId: parent.id };
+        const carried = carriedEstimates(this.notebook, child.id, sha(base), Date.now());
+        this.sessions.push(child);
+        this.session = child;
+        this.binaryBuffer = ab(base);
+        this.carImage = null;
+        this.notebook = carried;
+        this.estimates = await sessionEstimates(this.notebook);
+        this.runs = [];
+        this.handlers = bridgeHandlers(this.facade());
+        await this.rerender();
+        return { carried: carried.length };
+    }
+
+    /** The tab closed / the app went away: the page unmounts, its timers stop, polling stops. */
+    kill() {
+        this.camHost.unmount();
+        this.changeHost.unmount();
+        this.tabsHost.unmount();
+        for (const h of this.loops.splice(1)) clearInterval(h);   // the engine keeps running
+        this.car.polling = false;
+    }
+}
+SimPage.prototype.dispose = function () { for (const h of this.loops) clearInterval(h); this.car.polling = false; };

@@ -434,18 +434,26 @@ export function nearestVanosCell(image: Uint8Array, cam: CamName, rpm: number, r
  * between breakpoints, so a cell's change is felt everywhere strictly between its neighbouring
  * breakpoints (and beyond an axis end, where the lookup clamps). Both tables are indexed by rpm and
  * RO, so the reach is a rectangle in kf_rf_soll's own breakpoints.
+ *
+ * `weight` is how much of the cell's change the DME's interpolation gives the cam at that
+ * kf_rf_soll cell's point: 1 on the VANOS breakpoint, falling straight to 0 at the neighbouring
+ * ones (the bilinear "tent" of that one cell), 1 beyond an axis end.
  */
-export function reachedRfCells(image: Uint8Array, cam: CamName, row: number, col: number, on?: VanosAxes): { row: number; col: number }[] {
+export function reachedRfCells(image: Uint8Array, cam: CamName, row: number, col: number, on?: VanosAxes): { row: number; col: number; weight: number }[] {
     const v = on ?? readVanosAxes(image, cam);
     const rf = readRfAxes(image);
     const lo = (axis: number[], i: number) => (i === 0 ? -Infinity : axis[i - 1]);
     const hi = (axis: number[], i: number) => (i === axis.length - 1 ? Infinity : axis[i + 1]);
     const [r0, r1] = [lo(v.rpm, col), hi(v.rpm, col)];
     const [l0, l1] = [lo(v.ro, row), hi(v.ro, row)];
-    const out: { row: number; col: number }[] = [];
+    const tent = (x: number, a: number, at: number, b: number) =>
+        (x <= at ? (a === -Infinity ? 1 : (x - a) / (at - a)) : (b === Infinity ? 1 : (b - x) / (b - at)));
+    const out: { row: number; col: number; weight: number }[] = [];
     rf.ro.forEach((ro, r) => {
         if (!(ro > l0 && ro < l1)) return;
-        rf.rpm.forEach((rpm, c) => { if (rpm > r0 && rpm < r1) out.push({ row: r, col: c }); });
+        rf.rpm.forEach((rpm, c) => {
+            if (rpm > r0 && rpm < r1) out.push({ row: r, col: c, weight: tent(rpm, r0, v.rpm[col], r1) * tent(ro, l0, v.ro[row], l1) });
+        });
     });
     return out;
 }
@@ -501,7 +509,8 @@ export interface VanosRow {
 /** The plan's input from the rows: each VANOS cell, and the kf_rf_soll cells it reaches at its ratio. */
 export function rowsToInput(image: Uint8Array, rows: VanosRow[], axes: AxisInput[] = []): { input: ChangeInput; refused: ChangePlan['refused'] } {
     const refused: ChangePlan['refused'] = [];
-    const rf = new Map<string, { row: number; col: number; ratio: number; why: string }>();
+    // Per kf_rf_soll cell: the row's ratio and the largest share of a cam change that reaches it.
+    const rf = new Map<string, { row: number; col: number; ratio: number; weight: number; why: string }>();
     for (const r of rows) {
         if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気の比が無い（カム角を指令して比べた結果か、シミュレーションの比を入れる）' }); continue; }
         for (const c of reachedRfCells(image, r.cam, r.row, r.col, axesFor(image, r.cam, axes))) {
@@ -511,13 +520,18 @@ export function rowsToInput(image: Uint8Array, rows: VanosRow[], axes: AxisInput
                 refused.push({ what: `kf_rf_soll[${c.row}][${c.col}]`, why: `二つの VANOS のセルが違う比を言う（${had.ratio.toFixed(3)} と ${r.ratio.toFixed(3)}）` });
                 continue;
             }
-            rf.set(key, { ...c, ratio: r.ratio, why: r.why });
+            rf.set(key, { row: c.row, col: c.col, ratio: r.ratio, weight: Math.max(had?.weight ?? 0, c.weight), why: r.why });
         }
     }
     return {
         input: {
             vanos: rows.map(r => ({ cam: r.cam, row: r.row, col: r.col, degKw: r.degKw, why: r.why })),
-            rf: [...rf.values()],
+            // The measured ratio is the air at the VANOS breakpoint, where the cam moves by the whole
+            // change. A kf_rf_soll cell between breakpoints sees only `weight` of that change (the
+            // DME interpolates the cam target), so it takes that share of the ratio. Giving every
+            // reached cell the whole ratio left the fuel 7 % off half-way to the next breakpoint
+            // (workflow simulation, verify:vanos-workflow 7.4).
+            rf: [...rf.values()].map(c => ({ row: c.row, col: c.col, ratio: 1 + (c.ratio - 1) * c.weight, why: c.why })),
             ...(axes.length ? { axes } : {}),
         },
         refused,

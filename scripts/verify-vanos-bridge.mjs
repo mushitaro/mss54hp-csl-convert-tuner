@@ -48,7 +48,9 @@ const cam = {
     stop: async () => ({ ...state, phase: 'stopped', message: 'カムはマップの角度に戻りました。', releasedBy: 'keepAliveStopped' }),
 };
 let inVanos = true;
-const vanos = { estimate: () => estimate, sessionId: () => 's1', loadRuns: async () => runs, cam: () => cam };
+const vanos = {
+    simulation: () => (estimate ? { version: estimate.identity.version, made: estimate.identity.made } : null),
+    checkCells: () => estimate, gradeCells: () => estimate, sessionId: () => 's1', loadRuns: async () => runs, cam: () => cam };
 const h = bridgeHandlers({ status: () => ({ app: 'TUNER' }), vanos: () => (inVanos ? vanos : null) });
 
 console.log('\n[the tools]');
