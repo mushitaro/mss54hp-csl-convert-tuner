@@ -55,7 +55,7 @@ export class SimPage {
         this.tabsHost = new HookHost((args) => useVanosTabs(args));
         this.renderTabs();
 
-        // The live loop: the engine ticks every 50 ms; the record polls four times a second.
+        // The live loop: the engine ticks every 50 ms; the record hands over a sample every 0.43 s.
         this.loops = [
             setInterval(() => car.tick(50), 50),
             setInterval(() => this.poll(), car.o.samplePeriodMs),
@@ -148,7 +148,7 @@ export class SimPage {
             ...(marks[r.run] !== undefined ? { excluded: marks[r.run] } : {}),
         }));
         const baseline = buildBaseline(runs, axes);
-        const today = this.tabs.fill ? todaysChecks(this.tabs.fill, baseline, axes) : null;
+        const today = this.tabs.fill ? todaysChecks(this.tabs.fill, baseline, axes, { maps: this.cam.maps }) : null;   // VanosBaseline.tsx, as written there
         this.tabs.setToday(today);
         await this.rerender();
         return { baseline, today };
@@ -180,12 +180,14 @@ export class SimPage {
                 },
                 checkCells: () => page.tabs.fill,
                 gradeCells: () => page.tabs.testFill,
+                maps: () => page.cam.maps,
                 sessionId: () => page.session.id,
                 loadRuns: () => page.loadRuns(),
                 checkAfterWrite: () => page.change.checkAfterWrite,
                 cam: () => ({
                     state: () => page.cam.controller.state,
                     stepResults: () => page.tabs.stepsVsSim(),
+                    followProgress: () => page.cam.followProgress(),
                     next: (n) => page.cam.controller.next(n),
                     stop: () => page.cam.controller.stop('operator'),
                 }),

@@ -55,6 +55,12 @@ const TEXT = {
         stop: 'STOP',
         cams: 'CAMS NOW',
         actual: 'actual', target: 'map target', held: 'held by DS2', free: 'on the map',
+        followHead: (cells: number, lo: number, hi: number) => `Part load: the app follows a copy of the map through ${lo.toLocaleString('en-US')} – ${hi.toLocaleString('en-US')} rpm (${cells} cell${cells === 1 ? '' : 's'}), while the pedal is steady. Nothing has to be held.`,
+        followCell: (rpm: number, ro: number, angles: string) => `${rpm.toLocaleString('en-US')} rpm · RO ${ro}: ${angles} °KW`,
+        followCheckDone: (n: number, worst: string, share: string) => `First road run passed: ${n} stretches followed, slowest return ${worst} s, within 2° of the copy on ${share} % of the samples.`,
+        followCheckNot: (why: string) => `First road run not passed yet: ${why}`,
+        followCheckNeeded: 'Before any stage that changes an angle: one road run that only follows the car\'s own map.',
+        releaseSlow: 'This car\'s idle test has not shown the hold let go within 1.5 s, so driving plans cannot be armed.',
         idleTitle: 'FIRST IDLE TEST',
         idleWhy: 'Before any driving plan, once per car: clear the VANOS adaptation with the button above, start a record, and check at idle.',
         i1: '① The command was accepted and the cam moved to it',
@@ -94,6 +100,12 @@ const TEXT = {
         stop: '止める',
         cams: 'いまのカム',
         actual: '実角', target: 'マップの目標', held: 'DS2 で保持中', free: 'マップのまま',
+        followHead: (cells: number, lo: number, hi: number) => `部分負荷：${lo.toLocaleString('en-US')}〜${hi.toLocaleString('en-US')} rpm の範囲（${cells} か所）を、踏み具合が一定の間だけ、アプリがマップの写しをなぞります。どこかを保つ必要はありません。`,
+        followCell: (rpm: number, ro: number, angles: string) => `${rpm.toLocaleString('en-US')} rpm・RO ${ro}：${angles} °KW`,
+        followCheckDone: (n: number, worst: string, share: string) => `なぞりの確認は済んでいます：${n} 回なぞり、戻るのにいちばん長くて ${worst} 秒、写しから 2 度以内だったサンプルは ${share} %。`,
+        followCheckNot: (why: string) => `なぞりの確認はまだ通っていません：${why}`,
+        followCheckNeeded: '角度を変える段の前に、車のマップをなぞるだけの走行（なぞりの確認）を一度します。',
+        releaseSlow: 'この車は、アイドルの確認で「保持をやめてから 1.5 秒以内に戻る」ことをまだ確かめられていないので、走行の計画は構えられません。',
         idleTitle: 'アイドルでの最初の確認',
         idleWhy: '走行の計画の前に、車ごとに一度だけ。上のボタンで VANOS の学習値を消し、記録を始めて、アイドルで確かめます。',
         i1: '① 指令が受理され、実角がその角度へ動いた',
@@ -152,7 +164,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
     const st = cam.state;
     // A simulation's test (FIELD TEST's PLAN) arrives as `initialPlan`; the tab remounts this section with it,
     // so it is the editor's starting point and stays editable like any typed plan.
-    const [kind, setKind] = useState<CamPlan['kind']>(initialPlan?.kind ?? 'idle');
+    const [kind, setKind] = useState<'idle' | 'drive'>(initialPlan?.kind === 'drive' ? 'drive' : 'idle');
     const [steps, setSteps] = useState<CamStep[]>(() => initialPlan?.steps.map(s => ({ ...s })) ?? examplePlan(cam));
     const [clearState, setClearState] = useState<'idle' | 'busy' | 'failed' | { intake: string; exhaust: string }>('idle');
     const [notNow, setNotNow] = useState<string[]>([]);
@@ -167,7 +179,9 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
     }, [cam]);
 
     const moved = cam.idleMoved;
-    const held = st.keepAliveOn || st.phase === 'moving' || st.phase === 'holding' || st.phase === 'mapFollow' || st.phase === 'stopping';
+    const held = st.keepAliveOn || ['moving', 'holding', 'following', 'releasing', 'mapFollow', 'stopping'].includes(st.phase);
+    /** A part-load plan follows a copy (follow.ts): its cells and angles are the file's and are not typed here. */
+    const follow = initialPlan?.kind === 'follow' && initialPlan.follow ? initialPlan : null;
     const nextStep = st.plan && st.step < st.plan.steps.length ? st.step + 1 : null;
     const editable = !held;
 
@@ -195,7 +209,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
     };
 
     const arm = () => {
-        const r = cam.controller.arm({ kind, steps: steps.map((s, i) => ({ ...s, n: i + 1 })) });
+        const r = cam.controller.arm(follow ?? { kind, steps: steps.map((s, i) => ({ ...s, n: i + 1 })) });
         setOutcome(r.ok ? null : r.message);
     };
     const next = async () => {
@@ -253,7 +267,36 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
                 {live('exhaust')}
             </div>
 
-            <div className="space-y-2">
+            {follow?.follow && (
+                <div className="space-y-2">
+                    <div className={`${LABEL} text-slate-500`}>{t.plan}</div>
+                    <p className="text-[11px] leading-relaxed text-slate-300">{t.followHead(follow.follow.cells.length, Math.round(follow.follow.box.rpmMin), Math.round(follow.follow.box.rpmMax))}</p>
+                    <ol className="space-y-0.5 text-[11px]">
+                        {follow.steps.map(s => (
+                            <li key={s.n} className={st.plan === follow && st.step === s.n ? 'text-amber-300' : 'text-slate-300'}><span className="font-mono">{s.n}</span>　{s.label}</li>
+                        ))}
+                    </ol>
+                    <ul className="space-y-0.5 text-[11px] text-slate-400">
+                        {follow.follow.cells.map(c => <li key={`${c.rpm}:${c.ro}`} className="font-mono">{t.followCell(c.rpm, c.ro, c.angles.join(' → '))}</li>)}
+                    </ul>
+                    {!cam.quickRelease && <p className="text-[11px] text-amber-400">{t.releaseSlow}</p>}
+                    {cam.followCheck?.passed
+                        ? <p className="text-[11px] text-emerald-400">{t.followCheckDone(cam.followCheck.engagements, (cam.followCheck.worstReturnSeconds ?? 0).toFixed(1), ((cam.followCheck.trackedShare ?? 0) * 100).toFixed(0))}</p>
+                        : <p className="text-[11px] text-slate-400">{cam.followCheck?.why ? t.followCheckNot(cam.followCheck.why) : t.followCheckNeeded}</p>}
+                    <div className="flex flex-wrap items-center gap-3">
+                        <button type="button" disabled={!editable || !canCommand || !recording} onClick={arm}
+                            className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}>
+                            <ShieldCheck className="w-3 h-3" />{t.arm}
+                        </button>
+                        <button type="button" disabled={nextStep === null || st.phase === 'releasing' || !canCommand || !recording} onClick={() => { void next(); }}
+                            className={`${LABEL} flex items-center gap-1.5 rounded bg-slate-800 px-3 py-1.5 text-emerald-400 hover:text-emerald-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}>
+                            <Play className="w-3 h-3" />{t.next} {nextStep ?? '—'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {!follow && <div className="space-y-2">
                 <div className="flex items-center gap-3">
                     <div className={`${LABEL} text-slate-500`}>{t.plan}</div>
                     {(['idle', 'drive'] as const).map(k => (
@@ -321,7 +364,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
                         <Play className="w-3 h-3" />{t.next} {nextStep ?? '—'}
                     </button>
                 </div>
-            </div>
+            </div>}
 
             <div className="space-y-1 border-t border-slate-800 pt-2">
                 <div className={`${LABEL} text-slate-500`}>{t.clearTitle}</div>
@@ -354,6 +397,7 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
                                 onClick={() => cam.saveIdleTest({
                                     at: new Date().toISOString(), moved, returnSeconds: ret?.releasedAfterMs == null ? null : ret.releasedAfterMs / 1000,
                                     releasedBy: ret?.releasedBy ?? null, unplugReleases: unplug,
+                                    rungSeconds: ret?.releasedRungMs == null ? null : ret.releasedRungMs / 1000,
                                 })}>{t.save}</button>
                         </>
                     )}

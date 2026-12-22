@@ -94,9 +94,14 @@ export interface ScoreRow {
 }
 
 /** How far a held step may be from an estimate cell and still be graded against it: the band a
- *  step is held in (± 150 rpm, stepResult) with room, and a fifth of the opening (at least 2 points). */
+ *  step is held in (± 150 rpm, stepResult) with room, and a fifth of the opening (at least 2 points).
+ *  A part-load result of the follow form is not "near" a cell: it says which cell it is (`exactFill`). */
 const NEAR_RPM = 300;
 const nearRo = (ro: number) => Math.max(2, ro * 0.2);
+
+function exactFill(est: Pick<VanosEstimate, 'fill'>, rpm: number, ro: number) {
+    return est.fill.cells.find(c => Math.abs(c.rpm - rpm) <= 1 && Math.abs(c.ro - ro) <= 0.1) ?? null;
+}
 
 /** The fill cell nearest (rpm, RO), in the estimate's own breakpoints; null when none is near —
  *  a step held at idle is not a 1,400 rpm cell however the nearest one is chosen. */
@@ -121,7 +126,7 @@ export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepR
     const rows = new Map<string, ScoreRow>();
     for (const s of steps) {
         if (s.ratio === null || s.rpm === null || s.ro === null) continue;
-        const cell = est ? nearestFill(est, s.rpm, s.ro) : null;
+        const cell = est ? (s.pass ? exactFill(est, s.rpm, s.ro) : nearestFill(est, s.rpm, s.ro)) : null;
         const rpm = cell?.rpm ?? Math.round(s.rpm / 100) * 100;
         const ro = cell?.ro ?? Math.round(s.ro * 10) / 10;
         const key = `${rpm}:${ro}:${s.intake}:${s.exhaust}`;
@@ -130,7 +135,9 @@ export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepR
             row = { rpm, ro, intake: s.intake, exhaust: s.exhaust, runs: [], samples: 0, models: [], split: false, between: false, missing: null };
             rows.set(key, row);
         }
-        row.runs.push((s.ratio - 1) * 100);
+        // One run per separate visit for a part-load result; a held or pulled step is one run.
+        if (s.pass) row.runs.push(...s.pass.visits.map(v => (v.ratio - 1) * 100));
+        else row.runs.push((s.ratio - 1) * 100);
         row.samples += s.heldN;
     }
     for (const row of rows.values()) {

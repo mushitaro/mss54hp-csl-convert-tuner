@@ -8,7 +8,9 @@
  *   - the step was measured on the three tables the car holds now, and has a ratio;
  *   - it was not read from a full-load acceleration (pullRange.ts): that reading is compared with
  *     the simulation only, until it has been confirmed on the car;
- *   - the same angles were compared at the same point in two runs or more, and the runs agree;
+ *   - the same angles were compared at the same point in two runs or more, and the runs agree. A
+ *     part-load result of the follow form (passResult.ts) is its own group: one run per separate
+ *     visit to its cell, three or more;
  *   - both banks moved the same way in every run;
  *   - with a simulation for these angles: the car matched it, or was larger in the same direction,
  *     or lies between the two models (D10). The two models pointing opposite ways: never written;
@@ -37,26 +39,36 @@ export interface GateSim { fill: Pick<VanosEstimate, 'fill'> | null; steps: Step
 export const WRITE_GATE = {
     angleDeg: 0.75,
     rpm: 150,
+    /** Two held steps are the same comparison within this many points of RO: the window a held step
+     *  is measured in (stepResult.ts roBand). It was a fifth of the opening until 2026-12-22, which
+     *  let a step at RO 25 count for RO 30. */
+    ro: 2,
     /** A bank whose change is under this (points) has no direction to disagree with. */
     bankFloorPct: 1,
     minRuns: SCORE_DEFAULTS.minRuns,
 };
 
 const sameAngle = (a: number | null, b: number | null) => (a === null || b === null ? a === b : Math.abs(a - b) <= WRITE_GATE.angleDeg);
-const nearRo = (ro: number) => Math.max(2, ro * 0.2);
 const pct = (ratio: number) => (ratio - 1) * 100;
 const no = (why: string, runs = 0): WriteGate => ({ ok: false, why, ratio: null, runs });
 
 /** The runs of the same comparison as `step`: same table, same angles, same point. */
 export function sameComparison(step: StepRatio, all: readonly StepRatio[]): StepRatio[] {
     if (step.rpm === null || step.ro === null) return [];
-    return all.filter(s => s.ratio !== null && !s.pull && s.rpm !== null && s.ro !== null
+    return all.filter(s => s.ratio !== null && !s.pull && !s.pass && s.rpm !== null && s.ro !== null
         && s.table === step.table && sameAngle(s.intake, step.intake) && sameAngle(s.exhaust, step.exhaust)
-        && Math.abs(s.rpm - step.rpm!) <= WRITE_GATE.rpm && Math.abs(s.ro - step.ro!) <= nearRo(step.ro!));
+        && Math.abs(s.rpm - step.rpm!) <= WRITE_GATE.rpm && Math.abs(s.ro - step.ro!) <= WRITE_GATE.ro);
+}
+
+/** The runs a result stands on, each with its banks: a part-load result's visits, or the held
+ *  steps of the same comparison. */
+function runsOf(step: StepRatio, all: readonly StepRatio[]): { pct: number; banks: boolean | null }[] {
+    if (step.pass) return step.pass.visits.map(v => ({ pct: pct(v.ratio), banks: banksAgree({ bankRatios: v.bankRatios }) }));
+    return sameComparison(step, all).map(s => ({ pct: pct(s.ratio!), banks: banksAgree(s) }));
 }
 
 /** Both banks moved the same way in a run (a change under the floor has no direction). */
-export function banksAgree(s: StepRatio): boolean | null {
+export function banksAgree(s: Pick<StepRatio, 'bankRatios'>): boolean | null {
     const b = s.bankRatios;
     if (!b || b.length < 2) return null;
     const dirs = b.map(r => (Math.abs(pct(r)) < WRITE_GATE.bankFloorPct ? 0 : Math.sign(pct(r))));
@@ -70,12 +82,12 @@ export function writeGate(step: StepRatio, all: readonly StepRatio[], tableNow: 
     if (step.ratio === null || step.rpm === null || step.ro === null) return no(step.missing ?? '空気の比がまだ出ていません');
     if (step.intake === null && step.exhaust === null) return no('マップと同じ角度の段なので、書くものがありません');
 
-    const group = sameComparison(step, all);
-    const runs = group.map(s => pct(s.ratio!));
+    const group = runsOf(step, all);
+    const runs = group.map(r => r.pct);
     if (runs.length < WRITE_GATE.minRuns) {
         return no(`同じ所を同じ角度で比べたのが ${runs.length} 回です。${WRITE_GATE.minRuns} 回そろってから書けます`, runs.length);
     }
-    const agree = group.map(banksAgree);
+    const agree = group.map(r => r.banks);
     if (agree.some(a => a === null)) return no('左右のバンクの λ 積分器が両方そろっていない回があります。両方そろった記録で比べてから書けます', runs.length);
     if (agree.some(a => a === false)) return no('左右のバンクで、空気の増減の向きが逆になった回があります。書かずに、もう一度比べてください', runs.length);
 
@@ -85,7 +97,8 @@ export function writeGate(step: StepRatio, all: readonly StepRatio[], tableNow: 
 
     // The simulation's row for these angles at this point, when it has one.
     const row = sim?.fill ? scoreSteps(sim.fill, sim.steps).find(r => sameAngle(r.intake, step.intake) && sameAngle(r.exhaust, step.exhaust)
-        && Math.abs(r.rpm - step.rpm!) <= 2 * WRITE_GATE.rpm && Math.abs(r.ro - step.ro!) <= nearRo(r.ro)) : undefined;
+        && (step.pass ? Math.abs(r.rpm - step.rpm!) <= 1 && Math.abs(r.ro - step.ro!) <= 0.1
+            : Math.abs(r.rpm - step.rpm!) <= 2 * WRITE_GATE.rpm && Math.abs(r.ro - step.ro!) <= Math.max(WRITE_GATE.ro, r.ro >= 85 ? 100 : 0))) : undefined;
     if (row && row.models.length) {
         if (row.split) return no('二つのモデルで、空気が増えるか減るかの向きが割れている所です。書かずに、測る点として残します', runs.length);
         if (row.between || row.models.some(m => mayWrite(m.grade, m.estimatePct, true))) return ok;

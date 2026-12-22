@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CamTest } from '@/hooks/useCamTest';
 import type { CamPlan } from '@/lib/vanos/camController';
-import { compareTest, fillView, orderTestCells, planFor, testFillView, type OrderedTestCell, type StepComparison } from '@/lib/vanos/estimateV2';
+import { compareTest, fillView, followPlanFor, orderTestCells, planFor, testFillView, TEST_MATCH, type OrderedTestCell, type StepComparison } from '@/lib/vanos/estimateV2';
 import type { TodaysChecks } from '@/lib/vanos/checks';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
@@ -15,6 +15,7 @@ import type { VEMap } from '@/lib/types';
 import { loadedV1, loadedV2, useBinMatches } from '@/components/vanos/shared';
 import { againstEarlier, findEarlierTable, onTable } from '@/lib/vanos/earlier';
 import type { TablesSnapshot } from '@/lib/vanos/change';
+import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
 
 /**
  * The state the three VANOS tabs share, held by the page so the grid (MAIN) and the surface (GRAPH)
@@ -131,11 +132,23 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     }, [order, cellIndex]);
     /** A plan handed to CAM TEST's editor; `id` remounts the editor so it starts from it. */
     const [draft, setDraft] = useState<{ id: number; plan: CamPlan; rpm: number; ro: number; leftOut: string[] } | null>(null);
-    /** Hands the cell's steps to CAM TEST — only a cell today's driving reaches. False otherwise. */
+    /**
+     * Hands a plan to CAM TEST — only for a cell today's driving reaches. False otherwise.
+     *
+     * A part-load cell gives its cam's ONE plan (design 0.13): every part-load cell of that cam
+     * today's driving reaches, followed as a copy of the map (estimateV2 `followPlanFor`) — until
+     * the first road run has passed on this car, the same range with no angle changed, which is
+     * that run. A full-load cell gives its own steps at a fixed angle, as before.
+     */
     const takePlan = (i: number): boolean => {
         const cell = est?.test.cells[i];
         if (!est || !cell || !order.find(o => o.index === i)?.today.offered) return false;
-        const plan = planFor(est, cell);
+        const plan = cell.ro < TEST_MATCH.fullLoadRo
+            ? followPlanFor(est, cell.cam, order.filter(o => o.today.offered).map(o => o.cell), {
+                referenceOnly: !camTest.followChecked,
+                carMap: (rpm, ro) => { const m = camTest.maps?.[cell.cam]; return m ? vanosMapTarget(m, rpm, ro) : null; },
+            })
+            : planFor(est, cell);
         setDraft(prev => ({ id: (prev?.id ?? 0) + 1, plan, rpm: cell.rpm, ro: cell.ro, leftOut: plan.leftOut ?? [] }));
         return true;
     };

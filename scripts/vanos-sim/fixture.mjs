@@ -2,17 +2,26 @@
  * A simulation file (vanos-estimate/2) for the mock BIN, as the desk would send it into the session's
  * notebook, and the truth the simulated car really has.
  *
- * Five test cells, chosen so every verdict of the comparison has a case:
+ * Shaped like the desk's version 5 (2026-12-21): a block of neighbouring part-load cells of one cam,
+ * each tested in 5-degree steps from the car's angle towards the proposal, and one full-load cell.
+ * Chosen so every verdict of the comparison has a case:
  *
- *   A  intake,  3,100 rpm, RO 30 — the simulation is right (inside its range)
- *   B  exhaust, 2,400 rpm, RO 20 — the simulation has the direction wrong (reversed)
- *   D  intake,  2,700 rpm, RO 20 — the simulation is too small (above its range)
- *   E  intake,  3,100 rpm, RO 45 — part load the usual road does not reach at first: not in today's
- *      checks until the driver adds a stay there
- *   C  intake,  3,100 rpm, RO 85 — full load, driven as full-throttle accelerations
+ *   intake   A  3,100 rpm · RO 30   +10°   the simulation is right (inside its range)
+ *            D  2,700 rpm · RO 20   +10°   the simulation is too small (above its range)
+ *            E  3,100 rpm · RO 45   +5°    a small effect
+ *            F  2,700 rpm · RO 30   +10°   the simulation is too large (below its range)
+ *            G  3,100 rpm · RO 20   +5°    almost no effect, as the simulation says
+ *            H  3,500 rpm · RO 30   +15°   exactly 15 degrees from the car's map, whose own RO axis
+ *                                          says 29.9988 there (the map reads 14.9994°: the plan must
+ *                                          still be armed — the seven cells of version 5 that were
+ *                                          refused, 2026-12-21)
+ *   exhaust  B  2,400 rpm · RO 20   −10°   the simulation has the direction wrong (reversed)
+ *            B2 2,400 rpm · RO 30   −5°    no effect, as the simulation says
+ *   intake   C  3,700 rpm · RO 85   +10°   full load, driven as full-throttle accelerations (the
+ *                                          pedal on the floor opens the throttle fully only from
+ *                                          about 3,400 rpm: car.mjs)
  *
- * Every test angle is within 15 degrees of the car's own map at its point (the cam controller
- * refuses a plan that is not; until 2026-12-21 cell C asked for +20 degrees).
+ * Every test angle is within 15 degrees of the car's own map at its point.
  *
  * Angles in the file are DS2 display values (intake °KW = display − 70, exhaust °KW = 128 − display).
  */
@@ -41,17 +50,27 @@ function map16(image, cam) {
     return { x_axis: m.rpm, y_axis: m.load.map(v => +v.toFixed(4)), values: m.values.map(r => r.map(v => degKwToDisplay(cam, v))) };
 }
 
-/** The cells, and what the car really does there (fraction of air per °KW away from the BASE map). */
+/** The cells: the proposal's move from the car's angle (°KW), what the simulation expects at each
+ *  5-degree step ([min, max] %), and what the car really does at the cell (fraction of air per °KW
+ *  away from the BASE map; 0 = no bump of its own, only what reaches it from its neighbours). */
 export const CELLS = [
-    { id: 'A', cam: 'intake', rpm: 3100, ro: 30, testsDeg: [6, 12], expected: [[3, 6], [6, 11]], truthK: 0.008 },
-    { id: 'B', cam: 'exhaust', rpm: 2400, ro: 20, testsDeg: [-7, -14], expected: [[2, 4], [4, 7]], truthK: 0.0025 },
-    { id: 'D', cam: 'intake', rpm: 2700, ro: 20, testsDeg: [8], expected: [[2, 4]], truthK: 0.009 },
-    { id: 'E', cam: 'intake', rpm: 3100, ro: 45, testsDeg: [-1, 6], expected: [[-1, 0.5], [1, 3]], truthK: 0.003 },
-    { id: 'C', cam: 'intake', rpm: 3100, ro: 85, testsDeg: [7, 14], expected: [[2, 5], [5, 9]], truthK: 0.005 },
+    { id: 'A', cam: 'intake', rpm: 3100, ro: 30, move: 10, expected: [[2, 4], [5, 8]], truthK: 0.006 },
+    { id: 'B', cam: 'exhaust', rpm: 2400, ro: 20, move: -10, expected: [[1, 2], [2, 4]], truthK: 0.0025 },
+    { id: 'D', cam: 'intake', rpm: 2700, ro: 20, move: 10, expected: [[0.5, 1.5], [1, 3]], truthK: 0.006 },
+    { id: 'E', cam: 'intake', rpm: 3100, ro: 45, move: 5, expected: [[0.5, 2]], truthK: 0.002 },
+    { id: 'F', cam: 'intake', rpm: 2700, ro: 30, move: 10, expected: [[3, 5], [6, 9]], truthK: 0 },
+    { id: 'G', cam: 'intake', rpm: 3100, ro: 20, move: 5, expected: [[0, 1.5]], truthK: 0 },
+    { id: 'H', cam: 'intake', rpm: 3500, ro: 30, move: 15, expected: [[1, 2.5], [2, 5], [3, 7]], truthK: 0.003 },
+    { id: 'I', cam: 'intake', rpm: 3500, ro: 20, move: 5, expected: [[0, 1.5]], truthK: 0 },
+    { id: 'J', cam: 'intake', rpm: 3500, ro: 45, move: 5, expected: [[0, 1.5]], truthK: 0 },
+    { id: 'B2', cam: 'exhaust', rpm: 2400, ro: 30, move: -5, expected: [[-1, 1]], truthK: 0 },
+    { id: 'C', cam: 'intake', rpm: 3700, ro: 85, move: 10, expected: [[1.5, 4], [3, 7]], truthK: 0.005 },
 ];
+/** The cell's test steps, °KW from the car's angle: 5 degrees at a time up to the proposal. */
+export const stepsOf = (c) => Array.from({ length: Math.ceil(Math.abs(c.move) / 5) }, (_, i) => Math.sign(c.move) * Math.min(Math.abs(c.move), 5 * (i + 1)));
 
-// Full load is driven at RO 92 (the throttle wide open); its truth sits there.
-export const TRUTH = truthModel(CELLS.map(c => ({ rpm: c.rpm, ro: c.ro >= 85 ? 92 : c.ro, [c.cam === 'intake' ? 'kI' : 'kE']: c.truthK })),
+// Full load is driven at RO 92 and more (the throttle wide open); its truth sits there.
+export const TRUTH = truthModel(CELLS.filter(c => c.truthK).map(c => ({ rpm: c.rpm, ro: c.ro >= 85 ? 92 : c.ro, [c.cam === 'intake' ? 'kI' : 'kE']: c.truthK })),
     process.env.SIM_TRUTH || 'narrow');
 
 /** Moves of the proposal (display units added to the car's map) — what the desk proposes to write. */
@@ -76,29 +95,28 @@ export function buildEstimate(image, session) {
             car_angles,
             steps: [
                 { angle_display: degKwToDisplay(c.cam, kw), role: 'reference', expected: null },
-                ...c.testsDeg.map((d, i) => ({
+                ...stepsOf(c).map((d, i) => ({
                     angle_display: degKwToDisplay(c.cam, kw + d), role: 'test',
                     expected: {
                         min_pct: c.expected[i][0], max_pct: c.expected[i][1], how: 'C2 and D2, reverse flow 0.5 and 1',
                         by: [{ setting: 'C2', reverse_flow: 1, pct: c.expected[i][0] }, { setting: 'D2', reverse_flow: 1, pct: c.expected[i][1] }],
                     },
                 })),
+                { angle_display: degKwToDisplay(c.cam, kw), role: 'reference', expected: null },
             ],
         };
     });
-    // results: the proposal's gain at the test angles of each cell, per RO row, for the check list.
-    const rpm = [2400, 2700, 3100];
+    // results: the proposal's gain at the proposal's angles of each cell, per RO row, for the check list.
+    const rpm = [...new Set(CELLS.map(c => c.rpm))].sort((x, y) => x - y);
+    const ros = [...new Set(CELLS.map(c => (c.ro >= 85 ? 85.01 : c.ro)))].sort((x, y) => x - y);
+    const at = (r, ro, cam) => CELLS.find(x => x.rpm === r && Math.abs((x.ro >= 85 ? 85.01 : x.ro) - ro) < 0.1 && (!cam || x.cam === cam));
     const rows = [];
     for (const setting of ['C2', 'D2']) {
-        for (const ro of [20, 30, 45, 85.01]) {
-            const gain = rpm.map(r => {
-                const c = CELLS.find(x => x.rpm === r && Math.abs(x.ro - ro) < 0.1);
-                return c ? c.expected[0][setting === 'C2' ? 0 : 1] : null;
-            });
+        for (const ro of ros) {
+            const gain = rpm.map(r => { const c = at(r, ro); return c ? c.expected.at(-1)[setting === 'C2' ? 0 : 1] : null; });
             const angles = rpm.map(r => {
-                const c = CELLS.find(x => x.rpm === r && Math.abs(x.ro - ro) < 0.1);
-                const i = Math.round(vanosMapTarget(m.intake, r, ro)) + (c?.cam === 'intake' ? c.testsDeg[0] : 0);
-                const e = Math.round(vanosMapTarget(m.exhaust, r, ro)) + (c?.cam === 'exhaust' ? c.testsDeg[0] : 0);
+                const i = Math.round(vanosMapTarget(m.intake, r, ro)) + (at(r, ro, 'intake')?.move ?? 0);
+                const e = Math.round(vanosMapTarget(m.exhaust, r, ro)) + (at(r, ro, 'exhaust')?.move ?? 0);
                 return [degKwToDisplay('intake', i), degKwToDisplay('exhaust', e)];
             });
             rows.push({ setting, reverse_flow: 1, ro, base_pct: rpm.map(() => 90), compare_gain_pct: null, proposal_gain_pct: gain, proposal_angles: angles });
@@ -107,7 +125,7 @@ export function buildEstimate(image, session) {
     return {
         schema: 'vanos-estimate/2',
         identity: {
-            version: 4, made: '2026-12-21T03:00:00Z', previous: null, title: 'simulated campaign fixture',
+            version: 5, made: '2026-12-22T03:00:00Z', previous: null, title: 'simulated campaign fixture',
             asked: 'the workflow simulation', request: { file: 'tuner.json', sha256: SHA0('req') },
             sources: [{ file: 'car.bin', sha256: carSha }], exporter: { file: 'vanos_estimate.py', sha256: SHA0('exp') },
             code: [{ file: 'light_ve.cpp', sha256: SHA0('code') }], kernel: { exe: 'light_ve.exe', sha256: SHA0('k') },
@@ -127,7 +145,7 @@ export function buildEstimate(image, session) {
         },
         maps, compare: null,
         results: { meaning: 'gain of inlet air at the proposal angles, %', rpm, rows },
-        test: { what: 'cam steps at five cells', move_max_ro: MOVE_MAX_RO, cells },
+        test: { what: 'cam steps, 5 degrees at a time, at the cells the proposal moves', move_max_ro: MOVE_MAX_RO, cells },
         missing_runs: [], limits: ['fixture for the workflow simulation'],
     };
 }

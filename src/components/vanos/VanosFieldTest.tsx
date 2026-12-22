@@ -49,6 +49,7 @@ const TEXT = {
             noBaseline: 'No plan yet: first drive the usual road and record it (BASELINE below).',
             notInResults: 'No plan: the simulation file has no effect listed for this cell.',
             notDriven: 'No plan today: the car was not driven in this cell.',
+            notSteady: 'No plan today: the car passed through this cell, never with a pedal steady enough for the app to follow.',
             noUsable: 'No plan today: the car passed through this cell, and none of it was usable.',
             pullsTooFast: 'No plan today: every full-load pull crossed this band too fast.',
         } as Record<string, string>,
@@ -83,6 +84,7 @@ const TEXT = {
             noBaseline: 'まだ計画にできません。先に、いつもの道を走って記録します（下の BASELINE）。',
             notInResults: '計画にできません。シミュレーションのファイルに、このセルの効きがありません。',
             notDriven: '今回は計画にできません。このセルを、車が走っていません。',
+            notSteady: '今回は計画にできません。このセルは通りましたが、踏み具合が一定の間が無く、アプリがなぞれませんでした。',
             noUsable: '今回は計画にできません。このセルは通りましたが、使えるサンプルがありませんでした。',
             pullsTooFast: '今回は計画にできません。全開の加速がどれも、この回転数の幅を速く通りすぎました。',
         } as Record<string, string>,
@@ -296,7 +298,7 @@ export default function VanosFieldTest({ tabs, estimates, hasBinary, onRead, onS
             <div className="space-y-5 p-3 text-slate-300">
                 {practice && <p className="text-[11px] leading-relaxed text-amber-400">{tx.practice}</p>}
                 <p className="text-[10px] text-slate-500">{tx.hz(expectedHz(LOG_PROFILES.VANOS.exchanges).toFixed(1))}</p>
-                <VanosBaseline sessionId={sessionId} loadRuns={loadRuns} estimate={tabs.fill} onToday={tabs.setToday} />
+                <VanosBaseline sessionId={sessionId} loadRuns={loadRuns} estimate={tabs.fill} onToday={tabs.setToday} maps={camTest.maps} />
                 <VanosCamTest key={tabs.draft?.id ?? 0} cam={camTest} canCommand={canCommandCams} recording={recording} initialPlan={tabs.draft?.plan ?? null} onClearVanos={onClearVanos} />
             </div>
         </div>
@@ -622,7 +624,7 @@ export function VanosFieldTestGraph({ tabs }: { tabs: VanosTabs }) {
             )}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-400">
                 {sel && sel.steps.filter(s => s.role === 'test' && s.expected).map((s, j) => {
-                    const m = tabs.compared.find(q => q.rpm === sel.rpm && q.cam === sel.cam && q.angle_display === s.angle_display);
+                    const m = tabs.compared.find(q => q.rpm === sel.rpm && q.ro === sel.ro && q.cam === sel.cam && q.angle_display === s.angle_display);
                     return (
                         <span key={j} className="flex items-center gap-1.5">
                             <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm" style={{ background: TEST_FILL[j % TEST_FILL.length] }} />

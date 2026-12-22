@@ -227,6 +227,8 @@ console.log('\n[the checks]');
     for (let k = 0; k < 6; k++) push(2900, 30, 4);                 // pass 2, 6 usable
     for (let k = 0; k < 5; k++) push(2900, 25, 4, false);          // passed, none kept
     t += 5;
+    for (const ro of [44, 52, 45, 56, 46, 58]) push(2500, ro, 4);  // passed with the pedal moving: more than 5 points a sample
+    t += 5;
     for (let rpm = 2700; rpm <= 3500; rpm += 180 * period) push(Math.round(rpm), 100, 5);
     t += 5;
     for (let rpm = 2000; rpm <= 2800; rpm += 520 * period) push(Math.round(rpm), 100, 3);
@@ -244,7 +246,7 @@ console.log('\n[the checks]');
     const estimate = { fill: { cells: [
         fill(2900, 30, 3.1, 2.4), fill(2900, 25, 1.0, 1.2), fill(2100, 30, 4.0, 3.0),
         fill(3100, 100, 2.5, 2.6), fill(2400, 100, 41, 38), fill(3900, 100, 6, 6), fill(1800, 100, 5, 5),
-        fill(1800, 20, 1.19, -2.91, 'split'), fill(3000, 30, 9, 9), fill(3500, 30, 2, 2),
+        fill(1800, 20, 1.19, -2.91, 'split'), fill(3000, 30, 9, 9), fill(3500, 30, 2, 2), fill(2500, 50, 2, 2),
     ] } };
     const effects = cellEffects(estimate);
     check('the effect is the larger of C2 and D2; three settings (two steps and stock)',
@@ -254,8 +256,13 @@ console.log('\n[the checks]');
     const today = todaysChecks(estimate, base, AXES);
     const find = (list, rpm, ro) => list.find(x => x.cell.rpm === rpm && x.cell.ro === ro);
     const hold = find(today.possible, 2900, 30);
-    check('a driven part-load cell is a hold: 8 usable per pass → 5 passes per setting, 15 for three settings',
-        hold?.form === 'hold' && hold.perSetting === 5 && hold.total === 15, JSON.stringify(hold));
+    // Part load is read by visits, three per setting (design 0.13): nothing is held. The record came
+    // through 2,900 × 30 twice in a way the app could have followed (the second visit loses its
+    // first samples to the wait after leaving the range and to starting again).
+    check('a driven part-load cell is a pass: 3 visits per setting, 9 for three settings; this record came through twice',
+        hold?.form === 'pass' && hold.perSetting === 3 && hold.total === 9 && hold.visitsSeen === 2, JSON.stringify(hold));
+    check('a part-load cell passed with the pedal moving (RO more than 5 points a sample) is "not steady": the app could not have followed',
+        find(today.notPossible, 2500, 50)?.reason === 'notSteady', JSON.stringify(find(today.notPossible, 2500, 50) ?? find(today.possible, 2500, 50)));
     check('a part-load cell passed through with none kept is "none usable"', find(today.notPossible, 2900, 25)?.reason === 'noUsable');
     check('a part-load cell never reached is "not driven"', find(today.notPossible, 2100, 30)?.reason === 'notDriven');
     const pull = find(today.possible, 3100, 100);
@@ -271,9 +278,11 @@ console.log('\n[the checks]');
     check('crossed only by a 4th-gear pull at ~280 rpm/s: too fast as well, proposed in 5th',
         fast4?.reason === 'pullsTooFast' && fast4.gear === 4 && prop4?.gear === 5, JSON.stringify([fast4, prop4]));
     check('a full-load cell no pull crossed is "not driven"', find(today.notPossible, 1800, 100)?.reason === 'notDriven');
-    const off = find(today.possible, 3000, 30);
-    check('a point between the breakpoints (3,000 rpm) counts the samples within 150 rpm and 2 RO of it: the stays at 2,900 make it a hold, 5 passes per setting',
-        off?.form === 'hold' && off.perSetting === 5 && near(off.usablePerPass, 8, 1e-9), JSON.stringify(off));
+    // Counted on the test's own grid: a sample goes to the nearest point of it. The samples at
+    // 2,900 rpm are the 2,900 cell's, not the 3,000 cell's 100 rpm away (until 2026-12-22 a point
+    // took every sample within 150 rpm and 2 RO, so one drive counted for two cells).
+    check('a sample counts for the nearest cell of the test\'s grid only: 3,000 rpm × RO 30 has none of the samples at 2,900',
+        find(today.notPossible, 3000, 30)?.reason === 'notDriven', JSON.stringify(find(today.possible, 3000, 30)));
     check('…and one with no sample near it (3,500 rpm, RO 30) is "not driven"', find(today.notPossible, 3500, 30)?.reason === 'notDriven');
     check('biggest effect first', today.possible.every((p, i, a) => i === 0 || a[i - 1].cell.effect >= p.cell.effect));
     check('3,300 rpm at full load was crossed by the 5th-gear pull; 3,700 only by the 4th-gear one, which is too fast',

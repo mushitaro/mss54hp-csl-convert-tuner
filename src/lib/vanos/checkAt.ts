@@ -29,12 +29,16 @@ export const CHECK_WINDOW = { rpm: 75, roShare: 0.05, roMin: 1 };
 /** Enough samples to say what the integrator reads (about 2 s at 2.35 Hz). */
 export const CHECK_MIN_SAMPLES = 5;
 
-export interface CheckSample { rpm: number; ro: number; usable: boolean; lambda?: number }
+/** `reasons` is the tiered sample's (baseline.ts): a sample whose cam was not on the car's own map
+ *  target ('camNotArrived') is left out. Since the part-load test follows a copy of the map over a
+ *  whole range (design 0.13), the test's own samples pass through these points with a cam moved;
+ *  what λ read there says nothing about the table the car holds. */
+export interface CheckSample { rpm: number; ro: number; usable: boolean; lambda?: number; reasons?: readonly string[] }
 
 export function readCheckPoints(points: readonly CheckPoint[], samples: readonly CheckSample[]): CheckReading[] {
     return points.map(p => {
         const dRo = Math.max(CHECK_WINDOW.roMin, p.ro * CHECK_WINDOW.roShare);
-        const near = samples.filter(s => s.usable && s.lambda !== undefined
+        const near = samples.filter(s => s.usable && s.lambda !== undefined && !s.reasons?.includes('camNotArrived')
             && Math.abs(s.rpm - p.rpm) <= CHECK_WINDOW.rpm && Math.abs(s.ro - p.ro) <= dRo);
         const lambda = near.length >= CHECK_MIN_SAMPLES ? near.reduce((a, s) => a + s.lambda!, 0) / near.length : null;
         return { ...p, n: near.length, lambda: lambda === null ? null : Math.round(lambda * 1000) / 1000 };

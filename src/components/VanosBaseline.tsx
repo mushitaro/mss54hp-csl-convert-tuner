@@ -10,6 +10,7 @@ import {
     type BaselineRun, type ModelReason, type VanosRunInput,
 } from '@/lib/vanos/baseline';
 import { todaysChecks, type NotPossibleReason, type TodaysChecks } from '@/lib/vanos/checks';
+import type { VanosMap } from '@/lib/vanos/vanosMaps';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { EXCLUDED_EVENT, markExcluded, readExcluded } from '@/lib/vanos/excluded';
 
@@ -66,12 +67,13 @@ const TEXT = {
         wantedHead: 'Full load at 3,300 / 3,500 / 3,700 rpm (where the two settings part most)',
         covered: 'crossed',
         notCovered: 'not crossed yet',
-        hold: (per: number, total: number, perPass: number) => `hold: ${per} passes per setting, ${total} in all (${perPass.toFixed(1)} usable samples per pass so far)`,
+        pass: (per: number, total: number, seen: number) => `drive through: ${per} visits per setting, ${total} in all (this record came through ${seen} time${seen === 1 ? '' : 's'} in a way the app can follow)`,
         pull: (per: number, total: number, gear: number, rate: number) => `pull in ${gear}: ${per} per setting, ${total} in all (${rate.toFixed(0)} rpm/s)`,
         measureOnly: 'C2 and D2 disagree: measure, do not write',
         effect: 'estimate',
         notReason: {
             notDriven: 'not reached',
+            notSteady: 'passed through, never with a steady pedal the app could follow',
             noUsable: 'passed through, none usable',
             pullsTooFast: 'only pulls too quick to hold an angle across',
         } satisfies Record<NotPossibleReason, string>,
@@ -114,12 +116,13 @@ const TEXT = {
         wantedHead: '全開の 3,300・3,500・3,700 rpm（二つの設定が一番食い違う所）',
         covered: '通った',
         notCovered: 'まだ通っていない',
-        hold: (per: number, total: number, perPass: number) => `保つ形：1 設定に ${per} 回、全部で ${total} 回（いまは 1 回あたり使えるサンプル ${perPass.toFixed(1)}）`,
+        pass: (per: number, total: number, seen: number) => `通る形：1 設定に ${per} 回通る、全部で ${total} 回（この記録では、アプリがなぞれる形で ${seen} 回通っている）`,
         pull: (per: number, total: number, gear: number, rate: number) => `${gear} 速で引く形：1 設定に ${per} 本、全部で ${total} 本（${rate.toFixed(0)} rpm/秒）`,
         measureOnly: 'C2 と D2 で向きが割れる：書かずに測る点',
         effect: 'シミュレーション',
         notReason: {
             notDriven: '走れていない',
+            notSteady: '通ったが、踏み具合が一定の間が無く、アプリがなぞれない',
             noUsable: '通ったが、使えるサンプルが無い',
             pullsTooFast: '角度を保てない速さの引きしか無い',
         } satisfies Record<NotPossibleReason, string>,
@@ -136,9 +139,12 @@ interface Props {
     /** Told the list of today's checks each time it is made anew (null: no record or no simulation
      *  yet). The cam test's plans are made from it (design §3.5). */
     onToday?: (today: TodaysChecks | null) => void;
+    /** The car's two VANOS maps (useCamTest `maps`): the copy the recorded drive is replayed against
+     *  to say where the app could have followed it (checks.ts). */
+    maps?: { intake: VanosMap; exhaust: VanosMap } | null;
 }
 
-export default function VanosBaseline({ sessionId, loadRuns, estimate, onToday }: Props) {
+export default function VanosBaseline({ sessionId, loadRuns, estimate, onToday, maps = null }: Props) {
     const lang = useDialogLang();
     const t = TEXT[lang];
     const [runs, setRuns] = useState<BaselineRun[] | null>(null);
@@ -180,8 +186,8 @@ export default function VanosBaseline({ sessionId, loadRuns, estimate, onToday }
 
     const baseline = useMemo(() => (runs ? buildBaseline(runs, AXES) : null), [runs]);
     const today = useMemo(
-        () => (baseline && estimate ? todaysChecks(estimate, baseline, AXES) : null),
-        [baseline, estimate]);
+        () => (baseline && estimate ? todaysChecks(estimate, baseline, AXES, { maps }) : null),
+        [baseline, estimate, maps]);
     useEffect(() => { onToday?.(today); }, [onToday, today]);
 
     const grid = useMemo(() => {
@@ -322,8 +328,8 @@ export default function VanosBaseline({ sessionId, loadRuns, estimate, onToday }
                                                 <span className="font-mono text-slate-200">{p.cell.rpm} × {p.cell.ro}</span>
                                                 <span className="font-mono text-slate-500">{t.effect} {p.cell.effect.toFixed(1)} %</span>
                                                 <span className="text-slate-400">
-                                                    {p.form === 'hold'
-                                                        ? t.hold(p.perSetting, p.total, p.usablePerPass ?? 0)
+                                                    {p.form === 'pass'
+                                                        ? t.pass(p.perSetting, p.total, p.visitsSeen ?? 0)
                                                         : t.pull(p.perSetting, p.total, p.gear ?? 0, p.rpmPerS ?? 0)}
                                                 </span>
                                                 {p.cell.measureOnly && <span className="text-amber-400">{t.measureOnly}</span>}

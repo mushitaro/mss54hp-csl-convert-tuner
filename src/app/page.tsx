@@ -4954,6 +4954,7 @@ export default function Home() {
       },
       checkCells: () => vanosTabs.fill,
       gradeCells: () => vanosTabs.testFill,
+      maps: () => camTest.maps,
       sessionId: () => activeSessionId,
       loadRuns: vanosLoadRuns,
       checkAfterWrite: () => vanosChange.checkAfterWrite,
@@ -4962,6 +4963,7 @@ export default function Home() {
         // As the simulation is compared with them: against the table before a write when the
         // simulation was computed on it (D11), so RESULT and the assistant grade the same numbers.
         stepResults: () => vanosTabs.stepsVsSim(),
+        followProgress: () => camTest.followProgress(),
         next: (n: number) => camTest.controller.next(n),
         stop: () => camTest.controller.stop('operator'),
       }),

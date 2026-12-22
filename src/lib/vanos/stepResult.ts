@@ -100,7 +100,14 @@ export interface StepRatio {
      *  when both sides are bounded, the range is narrow enough and there were enough pulls. A pull's
      *  value is compared with the simulation and is NOT taken into a write (pullRange.ts). */
     pull?: { loPct: number | null; hiPct: number | null; direction: PullDirection };
+    /** A part-load result of the follow form (passResult.ts): the cell it was counted for on the
+     *  test's own grid, one value per separate visit at this angle, and the reference visits (the
+     *  car's own map) it is measured against. `rpm` and `ro` are the cell's; `ratio` needs three
+     *  visits on each side. */
+    pass?: { cam: 'intake' | 'exhaust'; cell: { rpm: number; ro: number }; visits: PassVisit[]; baseVisits: number };
 }
+
+export interface PassVisit { ratio: number; samples: number; bankRatios?: number[] }
 
 /** Which way the air went on a pull: more, less, or not told (the range includes zero). */
 export type PullDirection = 'more' | 'less' | null;
@@ -191,6 +198,25 @@ function atPoint(list: StepSample[], point: Point, from: number, o: Opts, stretc
     }
     close();
     return out;
+}
+
+/**
+ * Where a run of integrator values has turned: the index its settled part starts at, or null while
+ * it is still on its way. A come-back of `turn` from its furthest value (counted from that value),
+ * or no movement over four samples (it is already at the answer: from the first of them). The same
+ * rule `atPoint` applies inline.
+ */
+export function turnIndex(v: readonly number[], turn = STEP_RESULT_DEFAULTS.turn): number | null {
+    if (!v.length) return null;
+    const hi = Math.max(...v), lo = Math.min(...v);
+    if (hi - lo >= turn) {
+        const iHi = v.indexOf(hi), iLo = v.indexOf(lo);
+        const far = iHi > iLo ? iHi : iLo;
+        if (Math.abs(v[v.length - 1] - v[far]) >= turn) return far;
+    }
+    const tail = v.slice(-4);
+    if (tail.length === 4 && Math.max(...tail) - Math.min(...tail) < turn) return v.length - 4;
+    return null;
 }
 
 /** The step's full-load samples swept the rpm (a pull on the road), rather than holding it. */
