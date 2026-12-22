@@ -4,7 +4,7 @@
 [English](README.md) | 日本語
 <!-- END:readme-switch -->
 
-<!-- readme: reviewed 3.0.0, english c57eb396fed1 -->
+<!-- readme: reviewed 3.0.0, english e42b73b721f3 -->
 
 CSL 化した BMW E46 M3 の MSS54HP DME（software 0401）を、自分の走行ログからブラウザで詰めます。
 partial BIN と TESTO LOG の CSV を開いて、チェックサムを直したチューン済み BIN を書き出すか、K+DCAN
@@ -20,7 +20,10 @@ partial BIN と TESTO LOG の CSV を開いて、チェックサムを直した�
 
 - 動くところ：PC（Chrome、Edge、Opera。Web Serial）か Android（Chrome と USB OTG アダプタ。WebUSB。
   本物の FTDI のケーブルだけ）。ヘッドユニットでも動きます。ファイルだけの使い方は Chromium 系の
-  どのブラウザでも。iOS では動きません。
+  どのブラウザでも。
+- iPhone では：ACW 版だけ。Bluefy というブラウザで、[自分で組む BLE ドングル](dongle/README.ja.md)を通して
+  つなぎます。読み取りと記録ができ、BLE からの書き込みは閉じています。ドングルはまだ実車で確かめて
+  いません。
 - 要るもの：DME と話すには K+DCAN ケーブル（イグニッション ON、エンジン停止）。ファイルだけなら
   partial BIN と Testo のログ。
 - 車が無いとき：DME パネルの **PRACTICE** が DME を模すので、ケーブル無しで一通り（読む、ライブで
@@ -83,8 +86,9 @@ MOROMI を仕込んだ方は、サインインして：ASSISTANT。セッショ�
 ## 仕組み
 
 - `src/app/page.tsx`：殻と詰める流れ（6,000 行を超える。新しいコードの手本ではありません）。
-- `src/lib/dme-link/`：Web Serial と WebUSB（FTDI）の上の DS2。読む、書く、フラッシュカウンタ、ライブ値
-  のブロック。karter16 の MSS54 DS2 Tool から写したファイルは、頭にそう書いてあります。
+- `src/lib/dme-link/`：Web Serial と WebUSB（FTDI）と BLE ドングルの上の DS2。読む、書く、フラッシュ
+  カウンタ、ライブ値のブロック。karter16 の MSS54 DS2 Tool から写したファイルは、頭にそう書いてあります。
+- `dongle/`：BLE ドングルの回路図、部品表、ファーム、[組み立ての手順](dongle/README.ja.md)。
 - `src/lib/ecu-items/`、`src/config/constants.ts`：番地と換算。0401 の XDF から。
 - `src/lib/log-engine/`：ログ、そのラン、サンプルが通るべき門。
 - `src/lib/features.ts`：どのタブがどの版に入るか。本番と ACW は一つのビルドで、版は

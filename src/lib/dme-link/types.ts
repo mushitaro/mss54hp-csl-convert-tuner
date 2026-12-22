@@ -5,6 +5,7 @@ import { ServiceBlockPointers } from './serviceBlockReport';
 import type { Ds2EncodingChecksum, Ds2SupportedBaud, VanosAck, VanosPinValue } from './ds2';
 import type { SeedMap } from './fastEntry';
 import type { LinkEventLogSnapshot } from './linkEventLog';
+import type { TransportHazard } from './byteTransport';
 import type { TransferTimingReport } from './transferTiming';
 import type { LogExchange } from '@/lib/log-engine/logProfile';
 
@@ -916,6 +917,13 @@ export interface DmeLink {
      * health check a caller can act on.
      */
     keepAlive(): Promise<boolean>;
+    /**
+     * Why this link will not carry an operation, in words for the screen, or null when it will.
+     *
+     * For a screen that wants to say so before it starts asking questions. The refusal itself is the
+     * link's: every such operation checks again before its first byte. Absent means nothing is refused.
+     */
+    refusal?(hazard: TransportHazard): string | null;
     /**
      * Command one bank-1 VANOS cam to an absolute angle — signed whole °KW, the live convention, not
      * the map display (DS2 0x0C, `buildVanosTargetPayload`). The VANOS work's cam test (Motion M5).

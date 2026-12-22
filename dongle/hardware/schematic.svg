@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 800" font-family="Consolas, Menlo, monospace" font-size="14" role="img" aria-label="TUNER BLE K-line dongle schematic">
+  <defs>
+    <style>
+      .w { stroke: #1b1b1b; stroke-width: 2; fill: none; }
+      .p { stroke: #1b1b1b; stroke-width: 2; fill: #fff; }
+      .f { stroke: #1b1b1b; stroke-width: 2; fill: #1b1b1b; }
+      .u { stroke: #1b1b1b; stroke-width: 2.5; fill: #f4f1ea; }
+      .dot { fill: #1b1b1b; }
+      .ref { font-weight: 700; }
+      .s { font-size: 12px; fill: #555; }
+      .net { font-weight: 700; fill: #9a3412; }
+      .h { font-size: 20px; font-weight: 700; }
+    </style>
+    <g id="gnd"><path class="w" d="M0 0V10M-14 10H14M-9 16H9M-4 22H4"/></g>
+    <g id="cap"><path class="w" d="M0 0V24M-14 24H14M-14 32H14M0 32V56"/></g>
+    <g id="res"><rect class="p" x="-8" y="0" width="16" height="44"/></g>
+    <g id="diode"><path class="f" d="M0 -10V10L18 0Z"/><path class="w" d="M18 -10V10"/></g>
+    <!-- clamps upward: cathode at the top -->
+    <g id="tvs"><path class="w" d="M0 0V18M0 38V56"/><path class="f" d="M-10 38H10L0 20Z"/><path class="w" d="M-15 24L-10 20H10L15 16"/></g>
+    <g id="tvs2"><path class="w" d="M0 0V8M0 48V56"/><path class="f" d="M-10 8H10L0 27ZM-10 48H10L0 29Z"/><path class="w" d="M-15 32L-10 28H10L15 24"/></g>
+  </defs>
+
+  <rect width="1240" height="800" fill="#fff"/>
+  <text x="40" y="44" class="h">TUNER BLE K-line dongle — schematic</text>
+  <text x="40" y="66" class="s">Rev 0.1. Designed from the datasheets; not yet built or put on a car. Part numbers: BOM.csv</text>
+
+  <!-- J1 -->
+  <rect class="u" x="40" y="130" width="110" height="560"/>
+  <text x="52" y="156" class="ref">J1</text>
+  <text x="52" y="174" class="s">OBD-II plug</text>
+  <text x="52" y="190" class="s">(male, 16 pin)</text>
+  <text x="112" y="225" class="ref">16</text><text x="52" y="225" class="s">+12 V</text>
+  <text x="122" y="485" class="ref">7</text><text x="52" y="485" class="s">K-line</text>
+  <text x="122" y="605" class="ref">4</text><text x="52" y="605" class="s">GND</text>
+  <text x="122" y="645" class="ref">5</text><text x="52" y="645" class="s">GND</text>
+
+  <!-- pin 16 through F1, D1 to the protected rail -->
+  <path class="w" d="M150 220H190"/>
+  <rect class="p" x="190" y="210" width="50" height="20"/><path class="w" d="M190 220H240"/>
+  <text x="196" y="200" class="ref">F1</text><text x="186" y="250" class="s">MF-R030</text>
+  <path class="w" d="M240 220H280"/><use href="#diode" x="280" y="220"/>
+  <text x="280" y="200" class="ref">CR1</text><text x="268" y="250" class="s">1N4007</text>
+  <path class="w" d="M298 220H640"/>
+  <text x="318" y="208" class="net">+12P</text>
+
+  <circle class="dot" cx="380" cy="220" r="4"/><use href="#tvs" x="380" y="220"/><use href="#gnd" x="380" y="276"/>
+  <text x="398" y="246" class="ref">CR2</text><text x="398" y="262" class="s">P6KE27A</text>
+  <circle class="dot" cx="490" cy="220" r="4"/><use href="#cap" x="490" y="220"/><use href="#gnd" x="490" y="276"/>
+  <text x="510" y="246" class="ref">C1</text><text x="510" y="262" class="s">2.2 µF 100 V</text>
+
+  <!-- U2 regulator -->
+  <rect class="u" x="640" y="180" width="150" height="90"/>
+  <text x="652" y="202" class="ref">U2</text><text x="678" y="202" class="s">R-78HE5.0-0.3</text>
+  <text x="648" y="225">1 +Vin</text><text x="722" y="225">+Vout 3</text><text x="690" y="262">2 GND</text>
+  <path class="w" d="M715 270V286"/><use href="#gnd" x="715" y="286"/>
+  <path class="w" d="M790 220H900"/>
+  <circle class="dot" cx="840" cy="220" r="4"/><use href="#cap" x="840" y="220"/><use href="#gnd" x="840" y="276"/>
+  <text x="858" y="256" class="ref">C2</text><text x="858" y="272" class="s">10 µF 25 V</text>
+  <text x="800" y="208" class="net">+5V</text>
+  <use href="#diode" x="900" y="220"/><text x="900" y="200" class="ref">CR3</text><text x="888" y="250" class="s">1N5819</text>
+  <path class="w" d="M918 220H980"/>
+
+  <!-- U3 XIAO -->
+  <rect class="u" x="980" y="180" width="200" height="450"/>
+  <text x="1070" y="206" class="ref">U3</text><text x="1070" y="224" class="s">Seeed XIAO</text><text x="1070" y="240" class="s">ESP32C3</text>
+  <text x="1070" y="256" class="s">+ its antenna</text>
+  <text x="990" y="225">5V</text>
+  <text x="990" y="345">3V3</text>
+  <text x="990" y="405">D1</text><text x="1014" y="405" class="s">GPIO3, UART TX</text>
+  <text x="990" y="455">D2</text><text x="1014" y="455" class="s">GPIO4, UART RX</text>
+  <text x="990" y="525">D3</text><text x="1014" y="525" class="s">GPIO5</text>
+  <text x="990" y="575">D4</text><text x="1014" y="575" class="s">GPIO6</text>
+  <text x="1064" y="620">GND</text>
+  <path class="w" d="M1080 630V650"/><use href="#gnd" x="1080" y="650"/>
+
+  <!-- U1 L9637D -->
+  <rect class="u" x="560" y="360" width="190" height="200"/>
+  <text x="610" y="384" class="ref">U1</text><text x="636" y="384" class="s">L9637D (SO-8)</text>
+  <text x="568" y="405">7 VS</text><text x="568" y="440">8 LI</text><text x="568" y="485">6 K</text>
+  <text x="694" y="425">VCC 3</text><text x="702" y="455">RX 1</text><text x="702" y="485">TX 4</text><text x="702" y="525">LO 2</text>
+  <text x="628" y="552">5 GND</text>
+  <path class="w" d="M655 560V576"/><use href="#gnd" x="655" y="576"/>
+  <path class="w" d="M750 520H770"/><path class="w" d="M764 514L776 526M776 514L764 526"/><text x="784" y="525" class="s">not connected</text>
+
+  <!-- +12P down to VS, LI and the pull-up -->
+  <circle class="dot" cx="320" cy="220" r="4"/>
+  <path class="w" d="M320 220V400H560"/>
+  <circle class="dot" cx="530" cy="400" r="4"/><path class="w" d="M530 400V435H560"/>
+  <circle class="dot" cx="430" cy="400" r="4"/>
+  <path class="w" d="M430 400V344"/><g transform="translate(430 344) scale(1 -1)"><path class="w" d="M0 0V0"/></g>
+  <path class="w" d="M430 344H466"/><path class="w" d="M466 330V358M474 330V358M474 344H500"/><use href="#gnd" x="500" y="344"/>
+  <text x="446" y="322" class="ref">C3</text><text x="470" y="322" class="s">100 nF 100 V</text>
+
+  <circle class="dot" cx="360" cy="400" r="4"/>
+  <path class="w" d="M360 400V416"/><use href="#res" x="360" y="416"/><path class="w" d="M360 460V480"/>
+  <text x="376" y="434" class="ref">R1</text><text x="376" y="452" class="s">510 Ω 1 W</text>
+
+  <!-- K -->
+  <path class="w" d="M150 480H560"/><circle class="dot" cx="360" cy="480" r="4"/>
+  <text x="170" y="470" class="net">K</text>
+  <circle class="dot" cx="250" cy="480" r="4"/><use href="#tvs2" x="250" y="480"/><use href="#gnd" x="250" y="536"/>
+  <text x="270" y="506" class="ref">CR4</text><text x="270" y="524" class="s">P6KE27CA</text>
+
+  <!-- grounds of J1 -->
+  <path class="w" d="M150 600H200M150 640H200M200 600V660"/><circle class="dot" cx="200" cy="640" r="4"/><use href="#gnd" x="200" y="660"/>
+
+  <!-- 3V3 -->
+  <path class="w" d="M980 340H790V420H750"/><text x="920" y="330" class="net">+3V3</text>
+  <circle class="dot" cx="790" cy="340" r="4"/><circle class="dot" cx="820" cy="340" r="4"/><use href="#cap" x="820" y="340"/><use href="#gnd" x="820" y="396"/>
+  <text x="800" y="328" class="ref">C4</text><text x="822" y="328" class="s">100 nF</text>
+  <circle class="dot" cx="880" cy="340" r="4"/><path class="w" d="M880 340V348"/><use href="#res" x="880" y="348"/><path class="w" d="M880 392V400"/>
+  <text x="896" y="366" class="ref">R2</text><text x="896" y="384" class="s">10 kΩ</text>
+
+  <!-- TX: XIAO D1 to L9637D 4; RX: L9637D 1 to XIAO D2 -->
+  <path class="w" d="M980 400H850V480H750"/><circle class="dot" cx="880" cy="400" r="4"/>
+  <path class="w" d="M980 450H858"/><path class="w" d="M858 450A8 8 0 0 0 842 450"/><path class="w" d="M842 450H750"/>
+  <text x="896" y="418" class="s">TX</text><text x="896" y="444" class="s">RX</text>
+
+  <!-- button -->
+  <path class="w" d="M980 520H950V600"/><circle class="dot" cx="950" cy="520" r="4"/><path class="w" d="M950 520V516"/><rect class="p" x="942" y="482" width="16" height="34"/><path class="w" d="M950 482V474"/>
+  <text x="936" y="498" class="ref" text-anchor="end">R4</text><text x="936" y="514" class="s" text-anchor="end">10 kΩ</text><text x="936" y="479" class="net" text-anchor="end">+3V3</text><path class="w" d="M942 474H958"/><path class="w" d="M950 600L962 632M950 640V660"/><circle class="p" cx="950" cy="602" r="4"/><circle class="p" cx="950" cy="638" r="4"/><use href="#gnd" x="950" y="660"/>
+  <text x="966" y="668" class="ref">SW1</text><text x="966" y="686" class="s">pairing</text>
+
+  <!-- LED -->
+  <path class="w" d="M980 570H958M958 570A8 8 0 0 0 942 570M942 570H880V580"/><use href="#res" x="880" y="580"/><path class="w" d="M880 624V636"/>
+  <g transform="translate(880 636) rotate(90)"><use href="#diode"/></g><path class="w" d="M880 654V670"/><use href="#gnd" x="880" y="670"/>
+  <path class="w" d="M862 640L850 632M862 650L850 642"/>
+  <text x="826" y="600" class="ref">R3</text><text x="820" y="618" class="s">1 kΩ</text>
+  <text x="896" y="648" class="ref">LED1</text><text x="896" y="664" class="s">red</text>
+
+  <!-- notes -->
+  <text x="300" y="622" class="s">• D1 to D4 are pins of U3; the diodes are CR1 to CR4.</text>
+  <text x="300" y="640" class="s">• All ground symbols are one net. Pins 4 and 5 meet inside the dongle.</text>
+  <text x="300" y="660" class="s">• R1 hangs on +12P, not on pin 16: K may never stand above VS (absolute maximum).</text>
+  <text x="300" y="680" class="s">• LI goes to VS so that LO rests high and draws nothing.</text>
+  <text x="300" y="700" class="s">• CR3 keeps USB from feeding U2 backwards. It does not keep the car from feeding a PC:</text>
+  <text x="300" y="720" class="s">  never have a USB cable in U3 while the plug is in the car.</text>
+  <text x="300" y="740" class="s">• D0, D8 and D9 are strapping pins and D6 talks during boot: leave them open.</text>
+</svg>

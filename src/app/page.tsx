@@ -163,6 +163,7 @@ import { observeFromPlanEntry, planEntryFromObserve, samePlan } from '@/lib/note
 import { previewNoticeAcknowledged } from '@/lib/session-sync/preview-notice';
 import { interpolateFactor, processLogData, timeScaleSeconds } from '@/lib/log-engine/filter';
 import { isAndroidPlatform } from '@/lib/dme-link/byteTransport';
+import { BLUEFY_STORE, bluefyUrl, bluefyWouldHelp } from '@/lib/bluefy';
 import { serializeLogFile } from '@/lib/log-engine/serializer';
 import { sampleRateHz } from '@/lib/log-engine/rate';
 import { runCount, sha256Hex, storedRunData } from '@/lib/db/sessionRepository';
@@ -3386,6 +3387,16 @@ export default function Home() {
   // --- DME connection flow (CONNECTION -> READ -> START TUNE -> STOP -> WRITE / NEXT) ---
 
   const handleDmeConnect = async () => {
+    // An iPhone outside Bluefy has nothing here to connect with, and one tap away it does.
+    if (!dmeLink.mockMode && dmeLink.transportKind === 'none' && bluefyWouldHelp()) {
+      const t = dialogText();
+      const go = await ask({
+        title: t.titleBluefy, icon: <PlugZap className="w-3 h-3" />, body: t.bluefy(), confirmLabel: t.btnBluefy, cancelLabel: t.btnCancel,
+        link: { href: BLUEFY_STORE, label: t.linkBluefyStore },
+      });
+      if (go) location.href = bluefyUrl(location);
+      return;
+    }
     // PRACTICE serves the bytes it is given, and the bytes a car holds are the CAR IMAGE, not the
     // BASE: after a write — real or rehearsed — the mock then answers the lineage check with what
     // the session believes it put there, exactly as the ECU would.
@@ -4002,6 +4013,12 @@ export default function Home() {
   };
 
   const handleDmeWrite = async () => {
+    // Before any of the questions below: they end in an erase this link will refuse.
+    if (dmeLink.eraseRefusal()) {
+      const t = dialogText();
+      await ask({ title: t.titleBleLocked, icon: <Zap className="w-3 h-3" />, body: t.bleLocked(), confirmLabel: t.btnOk });
+      return;
+    }
     // What the car holds before this write — the image the build starts from, the one the lineage
     // check expects to find in the ECU, and the one the spot check diffs against.
     const carBefore = binaryFileState.carImage ?? binaryFileState.binaryBuffer;
@@ -6014,8 +6031,11 @@ export default function Home() {
                         {/* FAST READ. A readout, not a control — it is armed by whether a service-block
                             backup exists for this VIN, which is a fact about the DME rather than a
                             preference. Shown even when off, because "why was my read still 2 minutes"
-                            is exactly the question this answers. */}
-                        {dmeLink.state === 'connected' && !dmeLink.mockMode && (
+                            is exactly the question this answers.
+
+                            Not over BLE: the dongle never runs at 125000, so no backup would arm it and
+                            the advice in the title would be wrong. */}
+                        {dmeLink.state === 'connected' && !dmeLink.mockMode && dmeLink.transportKind !== 'web-ble' && (
                           <span
                             className={`text-[9px] font-mono ${dmeLink.fastReadArmed ? 'text-emerald-400' : 'text-slate-600'}`}
                             title={dmeLink.fastReadArmed
@@ -6101,7 +6121,7 @@ export default function Home() {
                     // Errors and real warnings are untouched — those are the reason this line exists.
                     const warning = (dmeLink.warning && dmeLink.warningKind !== 'info' ? dmeLink.warning : null)
                       ?? (!dmeLink.mockMode && dmeLink.state === 'disconnected' && dmeLink.transportKind === 'none'
-                        ? dialogText().noTransport({ android: isAndroidPlatform() })
+                        ? dialogText().noTransport({ android: isAndroidPlatform(), bluefy: bluefyWouldHelp() })
                         : null);
                     // Ranked by CONSEQUENCE, not by source. A run that recorded samples and could
                     // not store them is the most expensive thing this line can say, and it used to be

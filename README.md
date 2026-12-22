@@ -21,7 +21,10 @@ the MAPPING category.
 
 - Runs on: a PC (Chrome, Edge or Opera, Web Serial) or Android (Chrome with a USB OTG adapter,
   WebUSB, genuine FTDI cables only), a head unit included. The file workflow runs in any Chromium
-  browser. Not on iOS.
+  browser.
+- On an iPhone: the ACW build only, in the Bluefy browser, through a [BLE dongle you build
+  yourself](dongle/README.md). It reads and logs; writing over BLE is locked. The dongle has not been
+  proven on a car.
 - Needs: a K+DCAN cable, ignition on and engine stopped, for the DME — or only a partial BIN and a
   Testo log.
 - No car at hand: the **PRACTICE** switch in the DME panel simulates a DME, so the whole path (read,
@@ -86,8 +89,9 @@ Before you flash: [docs/safety.md](docs/safety.md).
 ## How it works
 
 - `src/app/page.tsx`: the shell and the tuning flow (over 6,000 lines; not a model for new code).
-- `src/lib/dme-link/`: DS2 over Web Serial and WebUSB (FTDI), read, write, the flash counter, the
-  live-value blocks. Ports of karter16's MSS54 DS2 Tool say so at the top of each file.
+- `src/lib/dme-link/`: DS2 over Web Serial, WebUSB (FTDI) and the BLE dongle, read, write, the flash
+  counter, the live-value blocks. Ports of karter16's MSS54 DS2 Tool say so at the top of each file.
+- `dongle/`: the BLE dongle's schematic, parts, firmware and [build guide](dongle/README.md).
 - `src/lib/ecu-items/`, `src/config/constants.ts`: addresses and scalings, from the 0401 XDF.
 - `src/lib/log-engine/`: the log, its runs, and the gates a sample must pass.
 - `src/lib/features.ts`: which tab is in which build. Production and ACW are one compiled bundle; the

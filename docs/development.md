@@ -24,7 +24,8 @@ reaching your machine at `http://192.168.x.x:5054` is **not** a secure context, 
 cannot reach a DME. Use `adb reverse tcp:5054 tcp:5054` so the phone sees it as its own `localhost`,
 or test against the deployed HTTPS site. Adding `?transport=webusb` forces the WebUSB backend on any
 platform, which is how the FTDI path can be exercised from a desktop bench rig rather than
-first-run in a car (`?transport=webserial` forces the other way). A **PRACTICE** toggle in the DME panel simulates a DME
+first-run in a car (`?transport=webserial` forces the other way, and `?transport=webble` the BLE dongle
+in `dongle/`). A **PRACTICE** toggle in the DME panel simulates a DME
 so the whole flow (read → live tune → write, plus the flash-counter reset) can be exercised offline
 without a cable. The simulated DME keeps state, so a reset stays reset across re-reads the way a real
 one would.

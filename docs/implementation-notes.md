@@ -70,6 +70,10 @@ shares every layer above the bytes, so what needs separate verification is only 
 | Backgrounding / screen-off endurance | ❌ Untested |
 | Baud boost to 38400 | ❌ Untested on this transport (now cheap: no port transition) |
 
+The iPhone transport, BLE through the self-built dongle (§16), has **met no hardware at all**: not the
+board, not the radio, not iOS. What has run is this app's own code against the firmware's own protocol code
+and a simulated DME (`verify:ble-transport`). Erasing, writing and cam commands are refused on it.
+
 ---
 
 ## 2. Module map
@@ -98,6 +102,8 @@ src/lib/dme-link/
   bufferedByteTransport.ts  Shared receive buffer, parked waiter, readExact (both backends)
   webSerialTransport.ts navigator.serial wrapper — desktop backend
   webUsbFtdiTransport.ts    FTDI vendor protocol over WebUSB — Android backend (§14)
+  webBleTransport.ts    BLE dongle over Web Bluetooth — iPhone backend, and its lock on erasing (§16)
+  bleDongle.ts          The dongle's wire format, pure (the other end is dongle/firmware/lib/dongle_core)
   webSerialDmeLink.ts   Real DME implementation (login, read, write, live polling, fast entry)
   mockDmeLink.ts        Offline simulator — mirrors the real flow incl. phases, no cable needed
   mockDrive.ts          The simulated drive the mock's telemetry comes from
@@ -1916,3 +1922,41 @@ diagnostic too big for this has stopped being a summary. The endpoint rejects on
 that sentence rather than letting D1 reject it generically.
 
 `npm run db:diagnostics` lists the last 30 at a desk.
+
+## 16. iPhone — BLE through the self-built dongle
+
+**Status (2026-12-22): designed, compiled, simulated. No board has been built.** The build guide, the bench
+procedure and the conditions for unlocking writes are in `dongle/README.md`; the wire format is in
+`dongle/PROTOCOL.md`. This section is why it is shaped the way it is.
+
+### Why a dongle, and why this one
+
+WebKit has neither Web Serial nor WebUSB, so no cable reaches a DME from an iPhone. Web Bluetooth exists there
+only inside Bluefy. Ordinary OBD-II BLE adapters (ELM327 and its relatives) do not fit underneath this app: they
+speak their own AT commands and own the K-line timing, while DS2 needs 8E1, our own frames, and the echo.
+
+So the dongle is a pipe for whole K-line frames and knows nothing of DS2. Login, checksums, retries and the
+echo check stay in `webSerialDmeLink.ts`, where they have been proven on the car.
+
+### What a radio changes
+
+| Problem | Answer |
+|---|---|
+| A frame can arrive in pieces, or half of it | The dongle sends a frame only when it holds all of it |
+| `purge()` is synchronous, and bytes are still in the air | Every notification carries an epoch; a purge starts a new one and older bytes are dropped on arrival |
+| A notification can be lost | They are numbered. A gap latches `BufferOverrunError` instead of passing a short response up |
+| A GATT write may never settle | Every step has a limit, and running out ends the connection |
+| 125000 baud | Refused by the dongle and by the app: the L9637D is specified to 50 kHz. `supportsBaud` also keeps FAST READ from erasing a sector for a rate it could never reach |
+
+### The lock
+
+`BLE_HAZARDS_PROVEN` in `webBleTransport.ts` is `false`, and `refusalFor()` turns down `erase` and `actuator`.
+`webSerialDmeLink.ts` asks at the top of each public operation, and again in the two methods every erase and
+every flash byte go through. It is a constant and not a setting because "it has been seen to work" is a
+statement about this code and this board, not a preference.
+
+### Driving it without an iPhone
+
+`?transport=webble` puts a desktop Chrome on the dongle, in the ACW build and on the dev server. The dongle hears
+its own frames, so with no car the login fails on the *answer* (`Timed out waiting for 2 byte(s)`) when the board
+works and on the *echo* (`8 byte(s)`) when it does not.
