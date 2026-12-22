@@ -108,7 +108,7 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
             step: st.step,
             ...(st.follow ? {
                 // Part load: 'waiting' = armed and nothing commanded, 'following' = the app is sending
-                // the copy's angle, 'releasing' = it let go and is watching the cam go back to the map.
+                // the test map's angle, 'releasing' = it ended the command and is watching the cam go back to the map.
                 follow: {
                     timesFollowed: st.follow.engagements,
                     ...(st.follow.lastLetGo ? { lastLetGo: st.follow.lastLetGo.reason, backOnTheMapAfterS: st.follow.lastLetGo.returnMs === null ? null : r1(st.follow.lastLetGo.returnMs / 1000) } : {}),
@@ -194,7 +194,7 @@ export function vanosSummary(v: VanosBridge): Record<string, unknown> {
     return {
         line: summaryLine(rows),
         rule: 'e = the car\'s change in air minus the simulation\'s, in points. The margin t is twice the spread of the car\'s runs at the same place, and never under 1 point. The first that holds: too few runs (fewer than 2); cannot tell (twice the spread, before the 1-point floor, is more than half the simulation\'s change); reversed; size differs (|e| > t); matched. A car between C2 and D2 is "between the two models (inside the range)", as FIELD TEST says.',
-        partLoad: 'A part-load result belongs to one cell of the test and is read by visits: each separate time the car came through the cell while the app followed the copy is one run, and it needs three at the angle and three at the car\'s own map. Nobody holds a point: say how many visits a cell still needs, never "hold it there".',
+        partLoad: 'A part-load result belongs to one cell of the test and is read by visits: each separate time the car came through the cell while the app kept the cam on the test map (試験用マップ) is one run, and it needs three at the angle and three at the car\'s own map. Nobody holds a point: say how many visits a cell still needs, never "hold it there". In Japanese say カムの追従, 試験用マップ, ステップ and 通過回数; do not translate the English words one by one.',
         banks: 'A result\'s ratio is the mean of both lambda integrators, and each bank\'s own ratio is kept with it. A result may go into a write only when both banks moved the same way in every run (the CHANGE panel says which results may). A full-load acceleration is read bank by bank and keeps what holds for both.',
         write: 'A result goes into a write only on the screen, by a person, and only when: the same angles were compared at the same place in 2 runs or more and the runs agree; both banks moved the same way; and, where there is a simulation, the car matched it, was larger in the same direction, or lies between the two models. A value read from a full-load acceleration is not written.',
         cells: rows.map(r => ({
@@ -257,7 +257,7 @@ export async function vanosNext(v: VanosBridge, step: number): Promise<Record<st
     // A refusal comes back at once; an accepted step resolves only when the cams arrive, which is
     // the screen's to show — say it was sent and let status carry the arrival.
     const out = await Promise.race([pending, new Promise<null>(r => setTimeout(() => r(null), NEXT_ANSWER_MS))]);
-    if (out === null) return { sent: true, step, said: `段 ${step} へ動かしています。届いたら画面とステータスに出ます。` };
+    if (out === null) return { sent: true, step, said: `ステップ ${step} へ動かしています。届いたら画面とステータスに出ます。` };
     // A part-load plan answers at once: the stage is set, and the app follows by itself from there.
     return { sent: out.ok, step, said: out.message, ...(out.refusal ? { refused: out.refusal } : {}) };
 }

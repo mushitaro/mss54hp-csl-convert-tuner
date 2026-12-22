@@ -54,13 +54,13 @@ const TEXT = {
         pair: { simBase: 'SIMULATION − BASE', actualBase: 'ACTUAL − BASE', actualSim: 'ACTUAL − SIMULATION' } as Record<DiffPair, string>,
         filled: (n: number) => `差のあるセル ${n}`,
         noteSim: (l: Layer) => (l === 've' ? 'VE は、シミュレーションが計算したセルだけに差が出る（ほかは BASE のまま）。' : l === 'overlap' ? 'オーバーラップ＝260 − 吸気 − 排気。kf_rf_soll と同じ格子。' : 'シミュレーションの軸の上で、車のマップを DME の読み方で読んだ値と比べる。'),
-        noteActual: '実際（ACTUAL）は、実証テストの記録をこの格子に集めた値。保ったカムの角度と、λ 積分から戻した空気（シミュレーションの角度に一番近い段）。',
+        noteActual: '実際（ACTUAL）は、実証テストの記録をこの格子に集めた値。試したカムの角度と、λ 積分器から計算した空気量（シミュレーションの角度にいちばん近いステップ）。',
         noActualTitle: 'NO ACTUAL YET',
         noActual: '実際（ACTUAL）は、まだ走っていないので空です。',
-        noActualHow: (cells: string) => `FIELD TEST を走ると、保った段が試験のセル（${cells}）に入ります。この格子の列にあるセルは数字で、列の間のものは立体グラフの下の ROW の線の上に点で出ます。`,
+        noActualHow: (cells: string) => `FIELD TEST を走ると、比べ終えたステップが試験のセル（${cells}）に入ります。この格子の列にあるセルは数字で、列の間のものは立体グラフの下の ROW の線の上に点で出ます。`,
         row: 'ROW', base: 'BASE', sim: 'シミュレーション', actual: '実際',
-        mayWrite: 'シミュレーションのファイルは、書ける案だと言っています。書くのは下の CHANGE を通るときだけです。',
-        noWrite: (v: number) => `シミュレーションのファイル（第 ${v} 版）が、書くことについて言っていること：`,
+        mayWrite: 'シミュレーションのファイルでは、書ける案になっています。書くのは下の CHANGE を通るときだけです。',
+        noWrite: (v: number) => `シミュレーションのファイル（第 ${v} 版）にある、書き込みについての注意：`,
     },
 } as const;
 

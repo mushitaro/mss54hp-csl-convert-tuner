@@ -207,7 +207,7 @@ export function passResults(samples: readonly PassSample[], opts: Partial<Opts> 
         }
         if (r.ratio === null) {
             r.missing = base.length < o.minVisits
-                ? `${where} を、車のマップの角度のまま（基準の段）で通ったのが ${base.length} 回です。${o.minVisits} 回そろうと比べられます`
+                ? `${where} を、車のマップの角度のまま（基準のステップ）で通ったのが ${base.length} 回です。${o.minVisits} 回そろうと比べられます`
                 : `${where} を、この角度で通ったのが ${r.pass!.visits.length} 回です。${o.minVisits} 回そろうと比べられます`
                     + (offAngle ? `（ほかに ${offAngle} 回通りましたが、カムがこの角度に届いていませんでした）` : '');
         }

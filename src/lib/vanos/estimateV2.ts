@@ -230,19 +230,19 @@ export function planFor(est: VanosEstimateV2, cell: TestCell, limits: Pick<CamCo
         const kw = displayToDegKw(cam, st.angle_display);
         const pct = st.expected ? { min: st.expected.min_pct, max: st.expected.max_pct } : st.role === 'reference' ? { min: 0, max: 0 } : null;
         if (st.role === 'reference') cut = false;
-        else if (cut) { leftOut.push(`${where} ${st.angle_display}：前の段を外したので、この段も入れていません。`); continue; }
+        else if (cut) { leftOut.push(`${where} ${st.angle_display}：前のステップを外したので、このステップも入れていません。`); continue; }
         if (Math.abs(kw - mapKw) > limits.windowDeg) {
             leftOut.push(`${where} ${st.angle_display}：車のマップの角度から ${limits.windowDeg} 度より離れています。そこまでの角度を書いて合わせてから、続きを試します。`);
             cut = true; continue;
         }
         if (pct && pct.max > limits.maxTotalPct) {
-            leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
+            leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気量が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
             cut = true; continue;
         }
         if (pct && st.role === 'test') {
             const change = Math.max(Math.abs(pct.max - prev.max), Math.abs(pct.min - prev.min));
             if (change > limits.maxStepPct) {
-                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前の段から空気が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度の段を、PC の計算に出してもらう必要があります。`);
+                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前のステップから空気量が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度のステップを、PC の計算に出してもらう必要があります。`);
                 cut = true; continue;
             }
         }
@@ -316,13 +316,13 @@ export function followPlanFor(
                 break;
             }
             if (pct && pct.max > limits.maxTotalPct) {
-                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
+                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気量が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
                 break;
             }
             if (pct) {
                 const change = Math.max(Math.abs(pct.max - prev.max), Math.abs(pct.min - prev.min));
                 if (change > limits.maxStepPct) {
-                    leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前の段から空気が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度の段を、PC の計算に出してもらう必要があります。`);
+                    leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前のステップから空気量が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度のステップを、PC の計算に出してもらう必要があります。`);
                     break;
                 }
                 prev = pct;
@@ -359,7 +359,7 @@ export function followPlanFor(
     const follow: FollowSpec = { cam, grid: { rpm, ro }, offsets, box, cells };
     const step = (n: number, stage: number, label: string): CamStep => ({ n, intake: null, exhaust: null, moveMaxRo: 100, stage, label });
     const steps: CamStep[] = opts.referenceOnly
-        ? [step(1, 0, `${JA[cam]}・なぞりの確認（角度は変えない）`)]
+        ? [step(1, 0, `${JA[cam]}・カム追従の確認（角度は変えない）`)]
         : [
             step(1, 0, `${JA[cam]}・基準（車のマップのまま）`),
             ...Array.from({ length: stages }, (_, i) => step(i + 2, i + 1, `${JA[cam]}・変えた角度 ${i + 1}／${stages}`)),

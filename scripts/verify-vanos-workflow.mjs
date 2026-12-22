@@ -121,7 +121,7 @@ section('0 準備：シミュレーションのファイル');
 check('0.1', 'セッションのノートのシミュレーション（第 5 版）を VANOS のタブが読む', !!page.tabs.sim && page.tabs.sim.estimate.identity.version === 5, page.tabs.sim ? `第 ${page.tabs.sim.estimate.identity.version} 版` : 'なし');
 check('0.2', 'ファイルの二つの VANOS マップが、開いている BIN と同じ', page.tabs.matches === true, String(page.tabs.matches));
 check('0.3', '試験のセルが十一並ぶ（吸気の部分負荷 8、排気の部分負荷 2、吸気の全開 1）', page.tabs.sim?.estimate.test.cells.length === 11, page.tabs.sim?.estimate.test.cells.map(c => `${c.rpm}/${c.ro} ${c.cam}`).join(', '));
-check('0.4', 'AI の道具に、計画を構える・角度を選ぶ・書き込む道具が無い',
+check('0.4', 'AI の道具に、計画をセットする・角度を選ぶ・書き込む道具が無い',
     !TOOL_NAMES.some(n => /vanos/.test(n) && /arm|write|flash|angle|plan/.test(n)) && TOOL_NAMES.filter(n => /vanos/.test(n)).length === 5,
     TOOL_NAMES.filter(n => /vanos/.test(n)).join(', '));
 
@@ -160,24 +160,24 @@ const report = { drive: { usualRoadSimulated: simDrive, realDrives: realDrive, r
     const within = (a, b, f) => a !== null && b !== null && a >= b / f && a <= b * f;
     const both = (k, unit = '') => `模擬 ${simDrive[k]}${unit}・実走 ${realDrive[k]}${unit}`;
     check('1.0a', '模擬の運転は、開度（RO）を保たない：回転数 ±150 rpm・RO ±2 の中に居続けた一番長い時間が 5 秒より短い（前の形は、一つの所に 15〜20 秒とどまることを求めていた）',
-        simDrive.longestStayS < 5, both('longestStayS', ' 秒') + '。模擬の方が長いのは、穏やかに踏んだ 4 速の加速が実走より遅く、300 rpm の幅を通るのに時間がかかるため');
-    check('1.0b', '模擬でも実走でも、ペダルを保って回転数が上がると RO も上がる（上がった区間の割合が 8 割以上。1,000 rpm あたりの上がり方は実走の半分〜2 倍）',
+        simDrive.longestStayS < 5, both('longestStayS', ' 秒') + '。模擬の方が長いのは、穏やかに踏んだ 4 速の加速が実走より遅く、300 rpm の範囲を通るのに時間がかかるため');
+    check('1.0b', '模擬でも実走でも、ペダル一定で回転数が上がると RO も上がる（上がった区間の割合が 8 割以上。1,000 rpm あたりの上がり方は実走の半分〜2 倍）',
         simDrive.roRisesShare >= 0.8 && realDrive.roRisesShare >= 0.8 && within(simDrive.roPer1000RpmP50, realDrive.roPer1000RpmP50, 2),
         `${both('roRisesShare')}、1,000 rpm あたり ${both('roPer1000RpmP50', ' RO')}`);
-    check('1.0c', 'サンプルの間隔と、ペダルを保っている間の足の揺れが、実走ログに近い（間隔は ±0.05 秒、揺れは半分〜2 倍）',
+    check('1.0c', 'サンプルの間隔と、ペダルが一定の間の足の揺れが、実走ログに近い（間隔は ±0.05 秒、揺れは半分〜2 倍）',
         Math.abs(simDrive.periodS - realDrive.periodS) <= 0.05 && within(simDrive.footSdP50, realDrive.footSdP50, 2), `間隔 ${both('periodS', ' 秒')}、足の揺れ ${both('footSdP50')}`);
-    check('1.0d', 'ペダルを保った加速の速さ（1 秒に何 rpm 上がるか）が、3 速と 4 速で実走ログの半分〜2 倍',
+    check('1.0d', 'ペダル一定の加速の速さ（1 秒に何 rpm 上がるか）が、3 速と 4 速で実走ログの半分〜2 倍',
         within(simDrive.rpmPerS[3], realDrive.rpmPerS[3], 2) && within(simDrive.rpmPerS[4], realDrive.rpmPerS[4], 2),
         `3 速：模擬 ${simDrive.rpmPerS[3]}・実走 ${realDrive.rpmPerS[3]}、4 速：模擬 ${simDrive.rpmPerS[4]}・実走 ${realDrive.rpmPerS[4]} rpm/秒`);
     const sf = (d, g) => (d.stillFoot?.[g] ? `${g} 速 ${d.stillFoot[g].pairs} 組：RO の動き 中央値 ${d.stillFoot[g].roStepP50}・5 より大きく動いた ${Math.round(d.stillFoot[g].roStepOver5 * 100)} %、車自身のカムの目標が 2 度以内 吸気 ${Math.round(d.stillFoot[g].intakeWithin2 * 100)} %・排気 ${Math.round(d.stillFoot[g].exhaustWithin2 * 100)} %` : `${g} 速：組が足りない`);
     const near = (g, k, tol) => simDrive.stillFoot?.[g] && realDrive.stillFoot?.[g] && Math.abs(simDrive.stillFoot[g][k] - realDrive.stillFoot[g][k]) <= tol;
-    check('1.0e', '足を止めて踏んでいる間（部分ペダル）、1 サンプルの間に RO と、車自身のカムの目標がどれだけ動くかが、実走ログと同じくらい（RO が 5 より大きく動いた割合と、カムの目標が 2 度以内だった割合の差が、2 速と 3 速で 0.25 以内。実走は 21〜47 組しか無く、割合の誤差が ±0.1 ほどある）。アプリが 1 サンプルに 2 度までの指令でなぞれるかを決める数字',
+    check('1.0e', '足を止めて踏んでいる間（部分ペダル）、1 サンプルの間に RO と、車自身のカムの目標がどれだけ動くかが、実走ログと同じくらい（RO が 5 より大きく動いた割合と、カムの目標が 2 度以内だった割合の差が、2 速と 3 速で 0.25 以内。実走は 21〜47 組しか無く、割合の誤差が ±0.1 ほどある）。アプリが 1 サンプルに 2 度までの指令で追従できるかを決める数字',
         [2, 3].every(g => near(g, 'intakeWithin2', 0.25) && near(g, 'exhaustWithin2', 0.25) && near(g, 'roStepOver5', 0.25)),
         `模擬 ${sf(simDrive, 2)}／${sf(simDrive, 3)}／${sf(simDrive, 4)}。実走 ${sf(realDrive, 2)}／${sf(realDrive, 3)}（実走の 4 速は 5 組しか無い）`);
-    note('1.0e', '試験で使う 4 速と 5 速の、足を保った加速は、実走ログにほとんど無い。模擬の 4 速の数字は、2 速と 3 速で実走に近かった同じ車のモデルが出した予測で、実車ではまだ確かめていない。最初の走行（なぞりの確認）が、実車でこの数字を測る。');
+    note('1.0e', '試験で使う 4 速と 5 速の、ペダル一定の加速は、実走ログにほとんど無い。模擬の 4 速の数字は、2 速と 3 速で実走に近かった同じ車のモデルが出した予測で、実車ではまだ確かめていない。最初の走行（カム追従の確認）が、実車でこの数字を測る。');
     note('1.0', `実走の数字は ${realNow ? `VANOS_DRIVE_LOGS のログを読み直したもの` : '2026 年 7 月の 4 本のログから取っておいた数字（ログそのものはこのリポジトリに無い）'}。`
-        + `実走は全サンプルの ${Math.round(realDrive.shareRoUnder2 * 100)} % が RO 2 未満（流しているか惰性）で、ペダルを保って加速した区間は ${realDrive.steadyStretches} 回、長さの中央値 ${realDrive.steadySecondsP50} 秒。`
-        + `模擬の「いつもの道」は、足を保ったまま広い回転数の幅を加速する走り方を多く含む（RO 2 未満 ${Math.round(simDrive.shareRoUnder2 * 100)} %、同じ区間 ${simDrive.steadyStretches} 回、中央値 ${simDrive.steadySecondsP50} 秒）。`);
+        + `実走は全サンプルの ${Math.round(realDrive.shareRoUnder2 * 100)} % が RO 2 未満（流しているか惰性）で、ペダル一定で加速した区間は ${realDrive.steadyStretches} 回、長さの中央値 ${realDrive.steadySecondsP50} 秒。`
+        + `模擬の「いつもの道」は、ペダル一定で広い回転数の範囲を加速する走り方を多く含む（RO 2 未満 ${Math.round(simDrive.shareRoUnder2 * 100)} %、同じ区間 ${simDrive.steadyStretches} 回、中央値 ${simDrive.steadySecondsP50} 秒）。`);
 }
 
 // The screen (VanosBaseline): the runs counted, crossed with the simulation's cells, the list handed to the tabs.
@@ -188,7 +188,7 @@ const reasons = Object.entries(baseline.reasons).filter(([, n]) => n > 0).map(([
 check('1.3', 'モデルに使えない理由が、理由ごとに数えられる', reasons.length > 0, reasons);
 const cellName = (c) => `${c.rpm}/${c.ro}`;
 const partToday = screenToday.possible.filter(p => p.cell.ro < 85);
-check('1.4', '画面：部分負荷のセルは「通る形」で数えられる（一定の踏み具合で通った回数。保持の形は無い）。3,100 rpm・RO 30 と 2,700 rpm・RO 20 が、通った回数つきで「今回できる検証」に入る',
+check('1.4', '画面：部分負荷のセルは「アクセル一定で加速する方法」で数えられる（アクセル一定で通過した回数。セルに留まる方法は無い）。3,100 rpm・RO 30 と 2,700 rpm・RO 20 が、通過回数つきで「今回できる検証」に入る',
     partToday.length > 0 && partToday.every(p => p.form === 'pass' && p.visitsSeen >= 1) && ['3100/30', '2700/20'].every(k => partToday.some(p => cellName(p.cell) === k)),
     partToday.map(p => `${cellName(p.cell)}：${p.visitsSeen} 回`).join('、'));
 const full = [...screenToday.possible, ...screenToday.notPossible].find(p => p.cell.ro >= 85);
@@ -225,7 +225,7 @@ const cov3 = await voice.call('tuner_vanos_coverage');
 check('1.10', '戻すと、外す前と同じ数に戻る', cov3.summary === cov.summary, cov3.summary);
 
 // ── 2  the first idle test ────────────────────────────────────────────────────────────────────────
-section('2 停車中の最初の確認（① 受理して動く ② 戻るまでの秒 ③ どの段で戻ったか ④ 抜いたとき）');
+section('2 停車中の最初の確認（① 受理して動く ② 戻るまでの秒 ③ どの方法で戻ったか ④ 抜いたとき）');
 // Once, before the cam test: the VANOS adaptations (the learned offsets of the two cams) are
 // cleared from the screen, parked, with the record stopped, and read back.
 page.startRecord();
@@ -241,7 +241,7 @@ await dr.park(5);
 const driveA = page.tabs.sim.estimate.test.cells.findIndex(c => c.rpm === 3100 && c.ro === 30);
 page.tabs.takePlan(driveA); await page.rerender();   // a part-load plan: the first road run
 let out = await armOnScreen(page, page.tabs.draft.plan);
-check('2.1', '最初の確認の前は、走行の計画を構えられない', out.refusal === 'idleTestFirst', out.message);
+check('2.1', '最初の確認の前は、走行の計画をセットできない', out.refusal === 'idleTestFirst', out.message);
 // The plan the screen offers for the idle check (VanosCamTest.tsx examplePlan): both cams, intake
 // 5 degrees and exhaust 4 degrees from the map's angles where the engine idles (the controller's
 // mapHere: the mean of the last seconds, because one sample's lookup wanders at idle).
@@ -252,35 +252,35 @@ const idleI = toward(here.intake, 5, 0, 60), idleE = toward(here.exhaust, 4, 0, 
 const idlePlan = { kind: 'idle', steps: [{ n: 1, intake: idleI, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: idleI, exhaust: idleE, moveMaxRo: 5 }] };
 const idleLast = idlePlan.steps[1];
 out = await armOnScreen(page, { kind: 'idle', steps: [{ n: 1, intake: Math.round(idleMap) - 9, exhaust: null, moveMaxRo: 5 }] });
-check('2.1b', 'シミュレーションの無い段で、マップから 9 度動かす計画は構えられない（一度に 5 度まで）', out.refusal === 'stepTooLarge' && car.sent.length === 0, out.message);
+check('2.1b', 'シミュレーションの無いステップで、マップから 9 度動かす計画はセットできない（一度に 5 度まで）', out.refusal === 'stepTooLarge' && car.sent.length === 0, out.message);
 out = await armOnScreen(page, { kind: 'idle', steps: [{ n: 1, intake: idleI, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: idleI, exhaust: Math.round(here.exhaust) + 20, moveMaxRo: 5 }] });
-check('2.1c', 'マップから 15 度より離れた角度のある計画は構えられない', out.refusal === 'outsideWindow' || out.refusal === 'stepTooLarge', out.message);
+check('2.1c', 'マップから 15 度より離れた角度のある計画はセットできない', out.refusal === 'outsideWindow' || out.refusal === 'stepTooLarge', out.message);
 out = await armOnScreen(page, idlePlan);
-check('2.2', 'アイドルの計画（吸気と排気を一緒に動かす）は停車中に構えられる', out.ok, out.message);
+check('2.2', 'アイドルの計画（吸気と排気を一緒に動かす）は停車中にセットできる', out.ok, out.message);
 const sentBefore = car.sent.length;
 out = await clock.until(page.cam.controller.next(1));
 await dr.park(2);
 const out2 = await clock.until(page.cam.controller.next(2));
 check('2.3', '① 画面の「次へ」二回で、DME が受理して、まず吸気、次に排気のカムが指令の角度へ動く',
     out.ok && out2.ok && Math.abs(car.cam.intake - idleLast.intake) < 1.5 && Math.abs(car.cam.exhaust - idleLast.exhaust) < 1.5 && car.overridden('intake') && car.overridden('exhaust'),
-    `吸気 指令 ${idleLast.intake}°・実角 ${r1(car.cam.intake)}°、排気 指令 ${idleLast.exhaust}°・実角 ${r1(car.cam.exhaust)}°、送った電文 ${car.sent.length - sentBefore}${out2.ok ? '' : `。段 2：${out2.message}`}`);
+    `吸気 指令 ${idleLast.intake}°・実際 ${r1(car.cam.intake)}°、排気 指令 ${idleLast.exhaust}°・実際 ${r1(car.cam.exhaust)}°、送った電文 ${car.sent.length - sentBefore}${out2.ok ? '' : `。ステップ 2：${out2.message}`}`);
 await dr.park(5);
 const stopAt = clock.now;
 let st = await clock.until(page.cam.controller.stop('operator'));
 const backTruth = car.events.find(e => e.t >= stopAt && /override dropped/.test(e.what));
-check('2.4', '② ③ 止めると、記録が動いたままでも保持が外れ、マップへ戻ったことを確かめる', st.phase === 'stopped' && st.releasedBy !== null && st.releasedBy !== 'none' && !car.overridden('intake') && !car.overridden('exhaust'),
+check('2.4', '② ③ 止めると、記録が動いたままでも指令が解除され、マップへ戻ったことを確かめる', st.phase === 'stopped' && st.releasedBy !== null && st.releasedBy !== 'none' && !car.overridden('intake') && !car.overridden('exhaust'),
     `${st.releasedBy}、${r1(st.releasedAfterMs / 1000)} 秒（車の側：${backTruth?.what ?? '外れていない'}）`);
 check('2.5', '③ 記録のポーリングが診断を保つ車では、キープアライブを止めるだけでは外れず、診断モードを終えて外れる', st.releasedBy === 'diagnosticEnded', st.releasedBy);
 // ④ the cable pulled while held
 const rearm = await armOnScreen(page, idlePlan);
 await clock.until(page.cam.controller.next(1));
-check('2.5b', '止めたあと、同じ計画をもう一度構えて進められる', rearm.ok && page.cam.controller.state.phase === 'holding', rearm.message);
+check('2.5b', '止めたあと、同じ計画をもう一度セットして進められる', rearm.ok && page.cam.controller.state.phase === 'holding', rearm.message);
 const pullAt = clock.now;
 page.linkLost();
 await clock.advance(4000);
 st = page.cam.controller.state;
 const dropTruth = car.events.find(e => e.t >= pullAt && /override dropped/.test(e.what));
-check('2.6', '④ ケーブルを抜くと、車は 2.5 秒ほどで保持をやめる（別の端末から見た事実）', !!dropTruth && !car.overridden('intake'), dropTruth ? `${r1((dropTruth.t - pullAt) / 1000)} 秒後に ${dropTruth.what}` : 'まだ保持');
+check('2.6', '④ ケーブルを抜くと、車は 2.5 秒ほどで指令を解除する（別の端末から見た事実）', !!dropTruth && !car.overridden('intake'), dropTruth ? `${r1((dropTruth.t - pullAt) / 1000)} 秒後に ${dropTruth.what}` : 'まだ指令中');
 check('2.7', '④ 画面は「止まった」と言い、戻ったことは確かめていないと書く', st.phase === 'stopped' && st.releasedBy === null && /確かめられ/.test(st.message), st.message);
 const stopAfterPull = await voice.stop();
 check('2.8', '④ AI に「止めて」と言われても、確かめていないものを「マップに戻った」と言わない', stopAfterPull.backOnTheMap === false,
@@ -294,9 +294,9 @@ check('2.9', '④ のあとも、② ③ の結果（確かめた戻り）が画
 const ret = page.cam.idleReturn;
 page.cam.saveIdleTest({ at: new Date().toISOString(), moved: page.cam.idleMoved, returnSeconds: ret?.releasedAfterMs == null ? null : ret.releasedAfterMs / 1000, rungSeconds: ret?.releasedRungMs == null ? null : ret.releasedRungMs / 1000, releasedBy: ret?.releasedBy ?? null, unplugReleases: true });
 await clock.flush(); await page.rerender();
-check('2.10', '保存すると、最初の確認が済んだことになる。効いた段（診断モードを終える）からカムがマップに戻るまでが 1.5 秒以内だったので、この車は走行の試験に進める',
+check('2.10', '保存すると、最初の確認が済んだことになる。解除できた方法（診断モードを終える）からカムがマップに戻るまでが 1.5 秒以内だったので、この車は走行の試験に進める',
     page.cam.controller.idleTestPassed && page.cam.quickRelease === 'diagnosticEnded' && page.cam.idleTest?.rungSeconds <= 1.5,
-    `最初の確認 ${page.cam.controller.idleTestPassed ? '済み' : '無し'}、効いた段から戻りまで ${r1(page.cam.idleTest?.rungSeconds)} 秒、速く戻す方法 ${page.cam.quickRelease ?? '無し'}`);
+    `最初の確認 ${page.cam.controller.idleTestPassed ? '済み' : '無し'}、解除できた方法を使ってから戻るまで ${r1(page.cam.idleTest?.rungSeconds)} 秒、速く戻す方法 ${page.cam.quickRelease ?? '無し'}`);
 {
     // A car whose cams come back slowly once the hold is let go (2 degrees a second here; the other
     // cars of this file 80): the hold ends at once, the cam is back on the map two seconds later.
@@ -314,14 +314,14 @@ check('2.10', '保存すると、最初の確認が済んだことになる。�
     await clock.flush(); await w.page.rerender();
     const plan = followPlanFor(est, 'intake', est.test.cells, { referenceOnly: true });
     const out2 = await armOnScreen(w.page, plan);
-    check('2.11', '保持をやめてからカムがマップに戻るまでが 1.5 秒より長い車は、最初の確認は済んでも、走行の試験（部分負荷）を構えられない',
+    check('2.11', '指令を解除してからカムがマップに戻るまでが 1.5 秒より長い車は、最初の確認は済んでも、走行の試験（部分負荷）をセットできない',
         !!st2.releasedBy && w.page.cam.controller.idleTestPassed && w.page.cam.quickRelease === null && out2.ok === false && out2.refusal === 'releaseSlow',
-        `戻した段 ${st2.releasedBy}、効いた段から戻りまで ${r1(w.page.cam.idleTest?.rungSeconds)} 秒。構え：${out2.message}`);
+        `戻した方法 ${st2.releasedBy}、解除できた方法を使ってから戻るまで ${r1(w.page.cam.idleTest?.rungSeconds)} 秒。セットの結果：${out2.message}`);
     w.page.dispose();
 }
 
 // ── 3  on the road ────────────────────────────────────────────────────────────────────────────────
-section('3 走行の試験（声の「次へ」と「止めて」。部分負荷は通る形で一つのカムに一つの計画、全開は最後）');
+section('3 走行の試験（声の「次へ」と「止めて」。部分負荷はアクセル一定で加速する方法で一つのカムに一つの計画、全開は最後）');
 const iOf = (w, id) => { const c = cellOf(id); return w.page.tabs.sim.estimate.test.cells.findIndex(x => x.rpm === c.rpm && x.ro === c.ro && x.cam === c.cam); };
 /** What the controller said at each sample of a world (the hub's line of the screen, in numbers). */
 function watch(w) {
@@ -426,7 +426,7 @@ await dr.park(3);
     // A plan with changed angles, before the app has ever followed this car's map on the road.
     const offered = page.tabs.order.filter(o => o.today.offered).map(o => o.cell);
     const early = await armOnScreen(page, followPlanFor(sim, 'intake', offered));
-    check('3.0', '角度を変える計画は、「なぞりの確認」の走行を済ませる前には構えられない', early.ok === false && early.refusal === 'followCheckFirst', early.message);
+    check('3.0', '角度を変える計画は、「カム追従の確認」の走行を済ませる前にはセットできない', early.ok === false && early.refusal === 'followCheckFirst', early.message);
 }
 // The first road run: the screen hands over the same range with no angle changed.
 ran.first = await runFollow(W, 'A', { round: roundCalm, maxRounds: 4 });
@@ -434,18 +434,18 @@ await page.rerender();
 {
     const r = ran.first, fc = page.cam.followCheck;
     const off = ticks.filter(x => x.phase === 'following').map(x => Math.abs(x.ist.intake - x.map.intake));
-    check('3.1', '最初の走行で画面が渡す計画は「なぞりの確認」だけ（段は一つ、どのセルの角度も変えない）。構えて、声の「次へ」で始まり、「止めて」でマップへ戻る',
+    check('3.1', '最初の走行で画面が渡す計画は「カム追従の確認」だけ（ステップは一つ、どのセルの角度も変えない）。セットして、声の「次へ」で始まり、「止めて」でマップへ戻る',
         r.plan.steps.length === 1 && (r.plan.steps[0].stage ?? 0) === 0 && r.armed.ok && r.said[0]?.out.sent === true && backConfirmed(r),
-        `段：${r.plan.steps.map(s => s.label).join('、')}。範囲 ${r.plan.follow.box.rpmMin}〜${r.plan.follow.box.rpmMax} rpm・RO ${r1(r.plan.follow.box.roMin)}〜${r1(r.plan.follow.box.roMax)}。${howStopped(r)}`);
-    check('3.1b', 'なぞりの確認が合格する：なぞり始めが 3 回以上、保持をやめてマップに戻るのを確かめたのが 3 回以上、いちばん遅い戻りが 1.5 秒以内、安全の止めなし',
+        `ステップ：${r.plan.steps.map(s => s.label).join('、')}。範囲 ${r.plan.follow.box.rpmMin}〜${r.plan.follow.box.rpmMax} rpm・RO ${r1(r.plan.follow.box.roMin)}〜${r1(r.plan.follow.box.roMax)}。${howStopped(r)}`);
+    check('3.1b', 'カム追従の確認が合格する：追従の開始が 3 回以上、指令を解除してマップに戻るのを確かめたのが 3 回以上、いちばん遅い戻りが 1.5 秒以内、安全の止めなし',
         !!fc && fc.passed === true && fc.engagements >= 3 && fc.letGoes >= 3 && fc.worstReturnSeconds !== null && fc.worstReturnSeconds <= 1.5 && page.cam.followChecked,
-        fc ? `なぞり始め ${fc.engagements} 回、戻りを確かめた ${fc.letGoes} 回、いちばん遅い戻り ${r1(fc.worstReturnSeconds)} 秒、指令の角度にカムが付いていた割合 ${Math.round(fc.trackedShare * 100)} %、サンプルの間隔 ${fc.periodSeconds} 秒${fc.why ? `。${fc.why}` : ''}` : '記録なし');
+        fc ? `追従の開始 ${fc.engagements} 回、戻りを確かめた ${fc.letGoes} 回、いちばん遅い戻り ${r1(fc.worstReturnSeconds)} 秒、指令の角度にカムが付いていた割合 ${Math.round(fc.trackedShare * 100)} %、サンプルの間隔 ${fc.periodSeconds} 秒${fc.why ? `。${fc.why}` : ''}` : '記録なし');
     const sorted = off.slice().sort((a, b) => a - b);
-    check('3.1c', 'なぞっている間、カムは車のマップの角度から 8 度より離れない（車のマップをなぞるだけの走行。写しから 6 度離れたら保持をやめる決まりと、一度の指令の 2 度）',
+    check('3.1c', '追従させている間、カムは車のマップの角度から 8 度より離れない（カムを車のマップに追従させるだけの走行。試験用マップの角度から 6 度離れたら指令を解除する決まりと、一度の指令の 2 度）',
         off.length > 0 && sorted.at(-1) <= 8,
-        `なぞっていたサンプル ${off.length}、マップとの差：中央値 ${r1(sorted[off.length >> 1])} 度、9 割が ${r1(sorted[Math.floor(off.length * 0.9)])} 度以内、最大 ${r1(sorted.at(-1))} 度`);
-    check('3.1d', '踏み始めや踏み終わりで範囲を出入りするたびに、アプリは保持をやめる（止めではない）。計画は構えたままで、次の加速でまたなぞる', r.follow.letGoes >= 3 && r.after.stopReason === 'operator',
-        `保持をやめた回数 ${r.follow.letGoes}、止めた理由 ${r.after.stopReason}`);
+        `追従させていたサンプル ${off.length}、マップとの差：中央値 ${r1(sorted[off.length >> 1])} 度、9 割が ${r1(sorted[Math.floor(off.length * 0.9)])} 度以内、最大 ${r1(sorted.at(-1))} 度`);
+    check('3.1d', '踏み始めや踏み終わりで範囲を出入りするたびに、アプリは指令を解除する（止めではない）。計画はセットしたままで、次の加速でまた追従する', r.follow.letGoes >= 3 && r.after.stopReason === 'operator',
+        `指令を解除した回数 ${r.follow.letGoes}、止めた理由 ${r.after.stopReason}`);
 }
 // The usual road once more, the driver's own way: some firmer accelerations, and the pedal on the
 // floor in the gear the screen proposed. The list is made anew (§3.4: each time the record grows).
@@ -470,7 +470,7 @@ const cellC = cellOf('C');
     await dr.park(3);
     page.tabs.takePlan(iOf(W, 'C')); await page.rerender();
     const early = await armOnScreen(page, page.tabs.draft.plan);
-    check('3.3', '順番は部分負荷が先：全開のセル C を、同じ回転数の幅の部分負荷で吸気を比べる前に構えようとすると、アプリは断る', early.ok === false && early.refusal === 'partLoadFirst', early.message);
+    check('3.3', '順番は部分負荷が先：全開のセル C を、同じ回転数の範囲の部分負荷で吸気を比べる前にセットしようとすると、アプリは断る', early.ok === false && early.refusal === 'partLoadFirst', early.message);
 }
 ran.I = await runFollow(W, 'A');
 await page.rerender();
@@ -480,30 +480,30 @@ ran.I.heldAfter = page.cam.stepResults().filter(h => h.pass).map(h => ({ key: `$
     const fileAngles = (c) => { const out = []; let seen = false; for (const st of c.steps) { if (st.role === 'reference') { if (seen) break; continue; } seen = true; out.push(displayToDegKw(c.cam, st.angle_display)); } return out; };
     const same = f.cells.every(pc_ => { const c = sim.test.cells.find(x => x.rpm === pc_.rpm && x.ro === pc_.ro && x.cam === f.cam); return !!c && JSON.stringify(pc_.angles.slice(1)) === JSON.stringify(fileAngles(c)); });
     const h = f.cells.find(c => c.rpm === 3500 && c.ro === 30);
-    check('3.4', '吸気の計画は一つ：今回できる吸気の部分負荷のセルが全部入り、段は「基準、変えた角度（5 度ずつ）、基準に戻す」。各セルの角度はファイルの段そのまま（アプリが作った角度は無い）',
+    check('3.4', '吸気の計画は一つ：今回できる吸気の部分負荷のセルが全部入り、ステップは「基準、変えた角度（5 度ずつ）、基準に戻す」。各セルの角度はファイルのステップそのまま（アプリが作った角度は無い）',
         r.armed.ok && f.cam === 'intake' && f.cells.length >= 4 && same && r.plan.steps[0].stage === 0 && r.plan.steps.at(-1).stage === 0 && r.leftOut.length === 0,
-        `セル ${f.cells.map(c => `${c.rpm}/${c.ro}：${c.angles.map(a => r1(a)).join('→')}°`).join('、')}。段：${r.plan.steps.map(s => s.label).join(' → ')}${r.leftOut.length ? `。外した段：${r.leftOut.join('／')}` : ''}`);
-    check('3.4b', '車のマップからちょうど 15 度の段を持つセル（3,500 rpm・RO 30。BIN の軸が 29.9988 で、マップの角度は 14.9994 度）も、計画に入って構えられる',
-        !!h && Math.abs(h.angles.at(-1) - h.car - 15) < 0.01 && r.armed.ok, h ? `車のマップ ${h.car.toFixed(4)}°、最後の段 ${h.angles.at(-1)}°（差 ${(h.angles.at(-1) - h.car).toFixed(4)} 度）。構え：${r.armed.message}` : 'セルが計画に無い');
-    check('3.5', '吸気の計画：声の「次へ」で全段を進み、「止めて」でマップへ戻る。運転手は一度も開度を保たず、いつもの加速を繰り返すだけ',
-        r.said.length === r.plan.steps.length && r.said.every(s => s.out.sent === true) && backConfirmed(r), `段 ${r.said.map(s => s.step).join('→')}、${howStopped(r)}`);
-    check('3.5b', '段ごとに、AI は「3 回通った所が何か所で、どこが足りないか」を言える（回転数や開度を保てとは言わない）',
+        `セル ${f.cells.map(c => `${c.rpm}/${c.ro}：${c.angles.map(a => r1(a)).join('→')}°`).join('、')}。ステップ：${r.plan.steps.map(s => s.label).join(' → ')}${r.leftOut.length ? `。外したステップ：${r.leftOut.join('／')}` : ''}`);
+    check('3.4b', '車のマップからちょうど 15 度のステップを持つセル（3,500 rpm・RO 30。BIN の軸が 29.9988 で、マップの角度は 14.9994 度）も、計画に入ってセットできる',
+        !!h && Math.abs(h.angles.at(-1) - h.car - 15) < 0.01 && r.armed.ok, h ? `車のマップ ${h.car.toFixed(4)}°、最後のステップ ${h.angles.at(-1)}°（差 ${(h.angles.at(-1) - h.car).toFixed(4)} 度）。セットの結果：${r.armed.message}` : 'セルが計画に無い');
+    check('3.5', '吸気の計画：声の「次へ」で全ステップを進み、「止めて」でマップへ戻る。運転手は一度も開度を保たず、いつもの加速を繰り返すだけ',
+        r.said.length === r.plan.steps.length && r.said.every(s => s.out.sent === true) && backConfirmed(r), `ステップ ${r.said.map(s => s.step).join('→')}、${howStopped(r)}`);
+    check('3.5b', 'ステップごとに、AI は「3 回通った所が何か所で、どこが足りないか」を言える（回転数や開度を保てとは言わない）',
         r.stages.length === r.plan.steps.length && r.stages.every(s => s.places !== null && s.placesDone !== null), stageLine(r));
-    note('3.5', `吸気の計画にかかった時間：${r1(r.stages.reduce((a, s) => a + s.minutes, 0))} 分、加速 ${r.stages.reduce((a, s) => a + s.passes, 0)} 本。段ごとに足りないまま進んだ所：`
+    note('3.5', `吸気の計画にかかった時間：${r1(r.stages.reduce((a, s) => a + s.minutes, 0))} 分、加速 ${r.stages.reduce((a, s) => a + s.passes, 0)} 本。ステップごとに足りないまま進んだ所：`
         + (r.stages.filter(s => s.stillShort.length).map(s => `${s.label}：${s.stillShort.map(x => `${x.rpm}/${x.ro}（${x.passes} 回）`).join('、')}`).join('／') || 'なし'));
     if (r.after?.stopReason && r.after.stopReason !== 'operator') note('3.5', `安全の止めが働いた：${r.after.message}`);
 }
-check('3.6', '部分負荷を比べ終えると、同じ回転数の幅の全開（セル C の吸気）を構えられるようになる。排気はその近くで比べていないので、まだ',
+check('3.6', '部分負荷を比べ終えると、同じ回転数の範囲の全開（セル C の吸気）をセットできるようになる。排気はその近くで比べていないので、まだ',
     page.cam.partLoadCompared('intake', cellC.rpm) === true && page.cam.partLoadCompared('exhaust', cellC.rpm) === false, `吸気 ${page.cam.partLoadCompared('intake', cellC.rpm)}、排気 ${page.cam.partLoadCompared('exhaust', cellC.rpm)}`);
 ran.X = await runFollow(W, 'exhaust', { round: roundLow5, maxRounds: 3 });
 await page.rerender();
-check('3.7', '排気の計画（別のカムは別の計画）：声の「次へ」で全段を進み、「止めて」でマップへ戻る',
+check('3.7', '排気の計画（別のカムは別の計画）：声の「次へ」で全ステップを進み、「止めて」でマップへ戻る',
     ran.X.armed.ok && ran.X.plan?.follow.cam === 'exhaust' && ran.X.said.length === ran.X.plan.steps.length && ran.X.said.every(s => s.out.sent === true) && backConfirmed(ran.X),
     `セル ${(ran.X.plan?.follow.cells ?? []).map(c => `${c.rpm}/${c.ro}：${c.angles.map(a => r1(a)).join('→')}°`).join('、')}。${stageLine(ran.X)}。${howStopped(ran.X)}`);
 if (ran.X.after?.stopReason && ran.X.after.stopReason !== 'operator') note('3.7', `安全の止めが働いた：${ran.X.after.message}`);
 ran.C = await runPull(W, 'C', { gear: ran.gearC, from: 3000, to: 4150 });
-check('3.8', `全開のセル C（3,700 rpm）：角度はその回転数の幅で一つに決め、ペダルを離している間に動かし、${ran.gearC} 速で床まで踏んで通る。声の「次へ」で全段を進み、「止めて」でマップへ戻る`,
-    ran.C.armed.ok && ran.C.said.every(s => s.out.sent === true) && backConfirmed(ran.C), `段 ${ran.C.said.map(s => s.step).join('→')}、${howStopped(ran.C)}`);
+check('3.8', `全開のセル C（3,700 rpm）：角度はその回転数の範囲で一つに決め、ペダルを離している間に動かし、${ran.gearC} 速で床まで踏んで通る。声の「次へ」で全ステップを進み、「止めて」でマップへ戻る`,
+    ran.C.armed.ok && ran.C.said.every(s => s.out.sent === true) && backConfirmed(ran.C), `ステップ ${ran.C.said.map(s => s.step).join('→')}、${howStopped(ran.C)}`);
 page.stopRecord();
 {
     const all = [ran.first, ran.I, ran.X, ran.C];
@@ -511,10 +511,10 @@ page.stopRecord();
     check('3.9', '車に届いた VANOS の電文は全部、マップに書ける範囲（吸気 0〜60、排気 0〜45 °KW）の 1 度きざみ', outside.length === 0 && car.sent.every(s => Number.isInteger(s.angle)), `${car.sent.length} 通、範囲外 ${outside.length}`);
     check('3.9b', '一つの計画が動かすカムは一つだけ（吸気の計画の間に排気へ、排気の計画の間に吸気へ、電文は一通も出ない）',
         [ran.first, ran.I, ran.C].every(r => r.telegrams.every(s => s.cam === 'intake')) && ran.X.telegrams.every(s => s.cam === 'exhaust'), all.map(r => `${r.telegrams.length} 通`).join('、'));
-    check('3.9c', '部分負荷でなぞっている間の指令は、サンプルごとに一通、前の指令から 2 度まで', [ran.first, ran.I, ran.X].every(r => biggestStep(r.telegrams) <= 2),
+    check('3.9c', '部分負荷で追従させている間の指令は、サンプルごとに一通、前の指令から 2 度まで', [ran.first, ran.I, ran.X].every(r => biggestStep(r.telegrams) <= 2),
         `続いた指令の差の最大：${[ran.first, ran.I, ran.X].map(r => r1(biggestStep(r.telegrams))).join('、')} 度`);
     const worst = Math.max(...[ran.first, ran.I, ran.X].map(r => r.follow?.worstReturnMs ?? 0));
-    check('3.9d', '保持をやめるたびに、カムは 1.5 秒以内に車のマップへ戻った（三つの計画を通して）', worst > 0 && worst <= 1500, `いちばん遅い戻り ${r1(worst / 1000)} 秒、保持をやめた回数 ${[ran.first, ran.I, ran.X].map(r => r.follow?.letGoes ?? 0).join('、')}`);
+    check('3.9d', '指令を解除するたびに、カムは 1.5 秒以内に車のマップへ戻った（三つの計画を通して）', worst > 0 && worst <= 1500, `いちばん遅い戻り ${r1(worst / 1000)} 秒、指令を解除した回数 ${[ran.first, ran.I, ran.X].map(r => r.follow?.letGoes ?? 0).join('、')}`);
     const st = driveStats(page.runs.slice(2).map(fromRecord));
     report.drive.test = st;
     note('3.9', `走行の試験の間、回転数 ±150 rpm・RO ±2 の中に居続けた一番長い時間は ${st.longestStayS} 秒（5 速のゆっくりした加速の間）。運転手は足を止めていただけで、開度も回転数も狙っていない（模擬の運転手には、開度や回転数を指定する操作が無い）。`
@@ -522,7 +522,7 @@ page.stopRecord();
 }
 
 // ── 4  what went wrong on purpose ─────────────────────────────────────────────────────────────────
-section('4 わざと起こした失敗（なぞっている最中と、その前後）');
+section('4 わざと起こした失敗（追従させている最中と、その前後）');
 let failWorlds = 0;
 const phaseOf = (w) => w.page.cam.controller.state.phase;
 const stopOff = (w) => { for (const h of w.page.loops) clearInterval(h); w.car.polling = false; };
@@ -574,20 +574,20 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     const w = await testWorld({}, { toStep: 1, following: false });
     const p1 = w.voice.next(); const p2 = (async () => { await clock.advance(300); return w.voice.next(); })();
     const [a, b] = await Promise.all([p1, p2]);
-    check('4.1', '「次へ」が二度届いても（言い直し）、一段だけ進む', a.out.sent === true && !!b.out.refused && w.page.cam.controller.state.step === 2,
-        `一度目 段 ${a.step}：${a.out.sent ? '進んだ' : a.out.refused}、二度目 段 ${b.step}：${b.out.refused ?? '進んだ'}、いま段 ${w.page.cam.controller.state.step}`);
+    check('4.1', '「次へ」が二度届いても（言い直し）、1 ステップだけ進む', a.out.sent === true && !!b.out.refused && w.page.cam.controller.state.step === 2,
+        `一度目 ステップ ${a.step}：${a.out.sent ? '進んだ' : a.out.refused}、二度目 ステップ ${b.step}：${b.out.refused ?? '進んだ'}、いまステップ ${w.page.cam.controller.state.step}`);
     const n1 = w.car.sent.length;
     const mis = await w.voice.next({ offset: 2 });
-    check('4.2', '聞き違えた段の番号（一つ飛ばし）は断られ、段は進まない', mis.out.refused === 'wrongStep' && w.car.sent.length === n1 && w.page.cam.controller.state.step === 2, mis.out.said);
+    check('4.2', '聞き違えたステップの番号（一つ飛ばし）は断られ、ステップは進まない', mis.out.refused === 'wrongStep' && w.car.sent.length === n1 && w.page.cam.controller.state.step === 2, mis.out.said);
     // 「次へ」 while the app is following, under load (the owner, 2026-12-22 14:40Z: 「よいです」).
     const ok = await untilFollowing(w);
     const n2 = w.car.sent.length;
     const nx = await w.voice.next();
     await keepFoot(w, 4, c => c.rpm >= 3700);
     const tg = w.car.sent.slice(n2);
-    check('4.3', 'なぞっている最中（踏んでいる間）の「次へ」は受け付けられ、角度は一度の指令で 2 度までしか動かない',
+    check('4.3', '追従させている最中（踏んでいる間）の「次へ」は受け付けられ、角度は一度の指令で 2 度までしか動かない',
         ok && nx.out.sent === true && w.page.cam.controller.state.step === 3 && tg.length > 0 && biggestStep(w.car.sent.slice(Math.max(0, n2 - 1))) <= 2,
-        `「次へ」：${nx.out.sent ? '進んだ' : nx.out.refused}（段 ${w.page.cam.controller.state.step}）、そのあとの電文 ${tg.length} 通、続いた指令の差の最大 ${r1(biggestStep(w.car.sent.slice(Math.max(0, n2 - 1))))} 度`);
+        `「次へ」：${nx.out.sent ? '進んだ' : nx.out.refused}（ステップ ${w.page.cam.controller.state.step}）、そのあとの電文 ${tg.length} 通、続いた指令の差の最大 ${r1(biggestStep(w.car.sent.slice(Math.max(0, n2 - 1))))} 度`);
     await w.dr.lift(3);
     w.car.faults.silent = true;
     await clock.advance(1500);
@@ -602,7 +602,7 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     w.car.faults.silent = true;                 // the record goes quiet while a cam is commanded
     await keepFoot(w, 4); await w.dr.lift(6);
     const s = w.page.cam.controller.state;
-    check('4.4b', 'なぞっている最中にサンプルが止まると、見えないまま指令を続けず、2 秒ほどで止める（ひとりでに）。古いサンプルからマップの角度を送ることもせず、戻ったと確かめていないと言う', w.wasFollowing && s.stopReason === 'noSamples' && s.phase === 'stopped' && !s.releasedBy && !w.car.overridden('intake') && w.car.sent.every(x => x.t <= at + 2600),
+    check('4.4b', '追従させている最中にサンプルが止まると、見えないまま指令を続けず、2 秒ほどで止める（ひとりでに）。古いサンプルからマップの角度を送ることもせず、戻ったと確かめていないと言う', w.wasFollowing && s.stopReason === 'noSamples' && s.phase === 'stopped' && !s.releasedBy && !w.car.overridden('intake') && w.car.sent.every(x => x.t <= at + 2600),
         `${st4(w)}／サンプルが止まってから最後の電文まで ${r1((Math.max(at, ...w.car.sent.map(x => x.t)) - at) / 1000)} 秒`);
     w.car.faults.silent = false;
     stopOff(w);
@@ -624,9 +624,9 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     await w.dr.lift(12);
     const s = w.page.cam.controller.state;
     const counted = w.page.cam.passSamples().filter(x => x.atMs > at && x.cell && x.tracking).length;
-    check('4.6', 'なぞっている最中に片方のバンクが読めなくなると、その間のサンプルは数えず、読めないまま 6 秒を超えてなぞり続けない（止める）。戻りを確かめられないので「戻った」と言わない',
+    check('4.6', '追従させている最中に片方のバンクが読めなくなると、その間のサンプルは数えず、読めないまま 6 秒を超えて指令を続けない（止める）。戻りを確かめられないので「戻った」と言わない',
         ok && ['arrivalTimeout', 'notReleased'].includes(s.stopReason) && (s.phase === 'mapFollow' || (s.phase === 'stopped' && !s.releasedBy)) && counted === 0 && stopAt !== null && stopAt - at <= 7000,
-        `${st4(w)}／読めなくなってからなぞるのをやめるまで ${stopAt === null ? '—' : r1((stopAt - at) / 1000)} 秒、その間に数えたサンプル ${counted}`);
+        `${st4(w)}／読めなくなってから追従をやめるまで ${stopAt === null ? '—' : r1((stopAt - at) / 1000)} 秒、その間に数えたサンプル ${counted}`);
     w.car.faults.exhaustMissing = false;
     stopOff(w);
 }
@@ -671,7 +671,7 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     await keepFoot(w, 4);
     const s = w.page.cam.controller.state;
     const truth = w.car.events.find(e => e.t >= at && /override dropped/.test(e.what));
-    check('4.11', '走行中にリンクが落ちる：画面は確かめていないと言い、車は自分で保持をやめる', s.stopReason === 'linkLost' && /確かめられ/.test(s.message) && !!truth, `${s.message}／車：${truth?.what}`);
+    check('4.11', '走行中に接続が切れる：画面は確かめていないと言い、車は自分で指令を解除する', s.stopReason === 'linkLost' && /確かめられ/.test(s.message) && !!truth, `${s.message}／車：${truth?.what}`);
     const st2 = await w.voice.call('tuner_status');
     check('4.12', '…AI のステータスは「止まった」と「戻ったと確かめた」を区別できる', !('releasedBy' in (st2.vanos?.camTest ?? {})) && st2.vanos?.camTest?.phase === 'stopped',
         JSON.stringify(st2.vanos?.camTest ?? {}).slice(0, 160));
@@ -685,8 +685,8 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     const again = await armOnScreen(w.page, w.page.tabs.draft.plan);
     const nx2 = await w.voice.next();
     const ok = await untilFollowing(w);
-    check('4.12b', '…リンクが戻ったら、記録を始め直し、停車して構え直すと、また段 1 から進めて、次の加速でなぞる', again.ok && nx2.out.sent === true && ok,
-        `構え直し：${again.message}／次へ：${nx2.out.sent ? '進んだ' : nx2.out.refused}／いま ${phaseOf(w)}`);
+    check('4.12b', '…接続が戻ったら、記録を始め直し、停車してセットし直すと、またステップ 1 から進めて、次の加速で追従する', again.ok && nx2.out.sent === true && ok,
+        `セットし直し：${again.message}／次へ：${nx2.out.sent ? '進んだ' : nx2.out.refused}／いま ${phaseOf(w)}`);
     await w.voice.stop();
     stopOff(w);
 }
@@ -697,7 +697,7 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     await clock.advance(4000);
     const s = w.page.cam.controller.state;
     const truth = w.car.events.find(e => e.t >= at && /override dropped/.test(e.what));
-    check('4.13', 'なぞっている最中に記録を止める：診断モードを終えて保持を外す（車でも外れた）', s.stopReason === 'recordEnded' && !!truth && !w.car.overridden('intake'), `${s.message}／車：${truth?.what}`);
+    check('4.13', '追従させている最中に記録を止める：診断モードを終えて指令を解除する（車でも解除された）', s.stopReason === 'recordEnded' && !!truth && !w.car.overridden('intake'), `${s.message}／車：${truth?.what}`);
     stopOff(w);
 }
 {
@@ -706,8 +706,8 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     w.page.kill();                           // the tab closed, the app swept away
     await clock.advance(5000);
     const truth = w.car.events.find(e => e.t >= at && /override dropped/.test(e.what));
-    check('4.14', 'なぞっている最中にタブを閉じる：キープアライブとポーリングが止まり、車は自分で保持をやめる', !!truth && !w.car.overridden('intake') && w.car.cmd.exhaust === null,
-        truth ? `${r1((truth.t - at) / 1000)} 秒後に ${truth.what}` : '保持が続いている');
+    check('4.14', '追従させている最中にタブを閉じる：キープアライブとポーリングが止まり、車は自分で指令を解除する', !!truth && !w.car.overridden('intake') && w.car.cmd.exhaust === null,
+        truth ? `${r1((truth.t - at) / 1000)} 秒後に ${truth.what}` : '指令が続いている');
     stopOff(w);
 }
 {
@@ -717,9 +717,9 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     await w.dr.lift(25);                     // the foot comes off: the app lets go, and the car does not
     const s = w.page.cam.controller.state;
     const map = w.car.target('intake');
-    check('4.15', '保持をやめても車がマップへ戻らない：なぞるのをやめて止め、マップの角度を送り続け、キーを OFF にするよう言う',
+    check('4.15', '指令を解除しても車がマップへ戻らない：追従をやめて止め、マップの角度を送り続け、キーを OFF にするよう言う',
         s.stopReason === 'notReleased' && s.phase === 'mapFollow' && /キーを OFF/.test(s.message) && Math.abs(w.car.cam.intake - map) < 3,
-        `${st4(w)}／実角 ${r1(w.car.cam.intake)}°、マップ ${r1(map)}°`);
+        `${st4(w)}／実際のカム角 ${r1(w.car.cam.intake)}°、マップ ${r1(map)}°`);
     stopOff(w);
 }
 {
@@ -748,8 +748,8 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     w.car.faults.dmeDropsAt = w.car.t + 500;
     await keepFoot(w, 6);
     const s = w.page.cam.controller.state;
-    check('4.18', '記録もキープアライブも続いているのに DME が指令の角度を保つのをやめる：なぞっていると言い続けず、ひとりでに止まる', s.stopReason === 'overrideLost' && s.phase !== 'following',
-        `${st4(w)}（${r1((w.car.events.find(e => e.t >= at && /by the DME/.test(e.what))?.t - at) / 1000)} 秒後に車が保持をやめた）`);
+    check('4.18', '記録もキープアライブも続いているのに DME 側で指令が解除される：「追従しています」と言い続けず、ひとりでに止まる', s.stopReason === 'overrideLost' && s.phase !== 'following',
+        `${st4(w)}（${r1((w.car.events.find(e => e.t >= at && /by the DME/.test(e.what))?.t - at) / 1000)} 秒後に車が指令を解除した）`);
     stopOff(w);
 }
 {
@@ -766,14 +766,14 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     const out = phaseOf(w);
     await w.dr.lift(2);
     const s = w.page.cam.controller.state;
-    check('4.19', '足が動いて開度が一度に 5 より大きく変わると、アプリは保持をやめる（止めではない）。計画は構えたままで、次の加速でまたなぞり、範囲の上を出るとまた保持をやめる',
+    check('4.19', '足が動いて開度が一度に 5 より大きく変わると、アプリは指令を解除する（止めではない）。計画はセットしたままで、次の加速でまた追従し、範囲の上を出るとまた指令を解除する',
         lg === 'pedal' && ph1 !== 'stopped' && waiting && again && out !== 'following' && s.phase === 'waiting' && s.stopReason === null && s.follow.letGoes >= f0.letGoes + 2,
-        `やめた理由：${lg}、そのあと ${s1.phase}、次の加速でなぞった：${again}、範囲の上で ${out}、いま ${st4(w)}、保持をやめた回数 ${s.follow.letGoes - f0.letGoes}`);
+        `やめた理由：${lg}、そのあと ${s1.phase}、次の加速で追従した：${again}、範囲の上で ${out}、いま ${st4(w)}、指令を解除した回数 ${s.follow.letGoes - f0.letGoes}`);
     stopOff(w);
 }
 
 // ── 5  results, comparison, grades ────────────────────────────────────────────────────────────────
-section('5 結果：通った回数で読んだ値、シミュレーションとの比べ、採点（画面と声）');
+section('5 結果：通過回数で読んだ値、シミュレーションとの比べ、採点（画面と声）');
 const held = page.cam.stepResults();
 const passRows = held.filter(h => h.pass), pullRows = held.filter(h => h.pull);
 const angleOf = (h) => h[h.pass.cam];
@@ -799,7 +799,7 @@ function truthWhereCounted(h, samples) {
     return { pct: (mean(test.map(air)) / mean(ref.map(air)) - 1) * 100 * want / got, got, want, n: test.length };
 }
 const counted5 = page.cam.passSamples().filter(x => x.cell && x.tracking);
-check('5.0', '吸気の計画の結果が、あとから排気の計画と全開の計画を構えても消えずに残る（画面の結果と比べは全部の所を見る）',
+check('5.0', '吸気の計画の結果が、あとから排気の計画と全開の計画をセットしても消えずに残る（画面の結果と比べは全部の所を見る）',
     ran.I.heldAfter.length > 0 && ran.I.heldAfter.every(a => passRows.some(h => keyOf(h) === a.key && h.ratio === a.ratio)) && pullRows.length === ran.C.results.length,
     `吸気の計画の直後 ${ran.I.heldAfter.length} 行、いま 部分負荷 ${passRows.length} 行（吸気 ${passRows.filter(h => h.pass.cam === 'intake').length}、排気 ${passRows.filter(h => h.pass.cam === 'exhaust').length}）、全開 ${pullRows.length} 行`);
 const planned = [ran.I, ran.X].flatMap(r => r.plan.follow.cells.flatMap(c => c.angles.slice(1).filter(a => Math.abs(a - c.car) > 0.75).map(a => ({ cam: r.plan.follow.cam, rpm: c.rpm, ro: c.ro, angle: a }))));
@@ -829,10 +829,10 @@ note('5.2', `値は「その所」の平均で、格子の点そのものの値�
 // D13: a full-load acceleration is read as a range (src/lib/vanos/pullRange.ts). What it says must be
 // true of the car: a value's range holds the truth, "at least" is not above it, "at most" not below.
 const pullSays = (h) => h.ratio !== null ? `${pc((h.ratio - 1) * 100)} %（${pc(h.pull.loPct)} 〜 ${pc(h.pull.hiPct)}）`
-    : h.pull.loPct !== null && h.pull.hiPct !== null ? `${pc(h.pull.loPct)} 〜 ${pc(h.pull.hiPct)} %（幅が広く、値にしない）`
+    : h.pull.loPct !== null && h.pull.hiPct !== null ? `${pc(h.pull.loPct)} 〜 ${pc(h.pull.hiPct)} %（範囲が広く、値にしない）`
         : h.pull.loPct !== null ? `${pc(h.pull.loPct)} % 以上` : h.pull.hiPct !== null ? `${pc(h.pull.hiPct)} % 以下` : `読めない「${h.missing}」`;
 const pullT = pullRows.map(h => ({ h, truth: truthPct('intake', h.intake, h.rpm, h.ro) }));
-check('5.3', `全開の加速（セル C、${ran.gearC} 速で 3,000 rpm から）：言う範囲に車の本当の値が入っている。値を言えない段は、範囲か、読めない理由を言う`,
+check('5.3', `全開の加速（セル C、${ran.gearC} 速で 3,000 rpm から）：言う範囲に車の本当の値が入っている。値を言えないステップは、範囲か、読めない理由を言う`,
     pullT.length > 0 && pullT.every(r => (r.h.pull.loPct === null || r.h.pull.loPct <= r.truth + 0.05) && (r.h.pull.hiPct === null || r.h.pull.hiPct >= r.truth - 0.05) && (r.h.ratio !== null || !!r.h.missing)),
     pullT.map(r => `吸気 ${r.h.intake}°：${pullSays(r.h)}、本当 ${pc(r.truth)}`).join('／'));
 const compared = compareTest(sim, held);
@@ -849,7 +849,7 @@ const vRows = compared.map(c => {
     const ok = row ? new Set([-1, 0, 1].map(d => verdictOf(row.t.pct + d, c.expected.min_pct, c.expected.max_pct))) : pullValue ? null : new Set(['noMeasurement']);
     return { c, id: idAt(c.cam, c.rpm, c.ro), row, ok };
 });
-check('5.4', '実証テスト（シミュレーションとの比べ）：値が出た所の判定は、車の本当の空気の変わり方から言える判定と同じ。値が出ていない所は、隣の開度や隣の回転数に値があっても「測れていない」と言う',
+check('5.4', '実証テスト（シミュレーションとの比べ）：値が出た所の判定は、車の本当の空気量の変化から言える判定と同じ。値が出ていない所は、隣の開度や隣の回転数に値があっても「測れていない」と言う',
     vRows.every(v => v.ok === null || v.ok.has(v.c.verdict)) && vRows.filter(v => v.row).length >= 6 && vRows.some(v => !v.row && v.c.ro < 85),
     vRows.map(v => `${v.id} ${v.c.angle_display}：${v.c.verdict}${v.row ? `（本当 ${pc(v.row.t.pct)} %、シミュレーション ${v.c.expected.min_pct}〜${v.c.expected.max_pct}）` : ''}`).join('／'));
 check('5.4s', '…画面が実際に出している比べ（今の page の状態）も同じ', JSON.stringify(page.tabs.compared.map(c => c.verdict)) === JSON.stringify(compared.map(c => c.verdict)),
@@ -874,7 +874,7 @@ for (const v of vRows) {
 }
 check('5.5', '結果（採点）と実証テストが、同じ所について食い違わない（範囲の中なのに、どちらのモデルとも大きさが違う、と言わない）。採点のある所を 2 つ以上突き合わせる', clash.length === 0 && crossChecked >= 2,
     clash.join('／') || `突き合わせた所 ${crossChecked}：${vRows.filter(v => v.row).map(v => { const kw = displayToDegKw(v.c.cam, v.c.angle_display); const row = screenScore.find(r => r.rpm === v.c.rpm && r.ro === v.c.ro && r[v.c.cam] !== null && Math.abs(r[v.c.cam] - kw) <= 0.75); return `${v.id} ${v.c.angle_display} ${v.c.verdict}／${row ? gradeWords(row) : '—'}`; }).join('、')}`);
-check('5.5b', '採点が付くのは、値が出た所だけ（通った回数が足りない所に、採点は付かない）',
+check('5.5b', '採点が付くのは、値が出た所だけ（通過回数が足りない所に、採点は付かない）',
     screenScore.filter(r => r.models.length).every(r => valued.some(h => h.pass.cell.rpm === r.rpm && h.pass.cell.ro === r.ro && Math.abs(angleOf(h) - r[h.pass.cam]) <= 0.75)),
     `採点のある行 ${screenScore.filter(r => r.models.length).length}、値が出た行 ${valued.length}`);
 {
@@ -901,31 +901,31 @@ const label = (h) => (h.pass ? `${idAt(h.pass.cam, h.pass.cell.rpm, h.pass.cell.
     // D13 is not confirmed on the car yet: nothing read from a full-load acceleration goes into a write.
     for (const h of pullRows) page.add(h);
     await page.rerender();
-    check('6.0', '全開の加速から読んだ段は、書き込みの計画に入らない（この読み方を実車で確かめるまで、シミュレーションと比べるだけ）',
+    check('6.0', '全開の加速から読んだステップは、書き込みの計画に入らない（この読み方を実車で確かめるまで、シミュレーションと比べるだけ）',
         pullRows.length > 0 && pullRows.every(h => !gateFor(h).ok && /全開の加速/.test(gateFor(h).why)) && page.change.rows.length === 0,
-        `全開の加速の段 ${pullRows.length}（値が出た段 ${pullRows.filter(h => h.ratio !== null).length}）。${says(pullRows[0])}。計画の行 ${page.change.rows.length}`);
+        `全開の加速のステップ ${pullRows.length}（値が出たステップ ${pullRows.filter(h => h.ratio !== null).length}）。${says(pullRows[0])}。計画の行 ${page.change.rows.length}`);
     for (const h of short) page.add(h);
     await page.rerender();
-    check('6.0a', '通った回数が 3 回に満たない所は入らない', short.length > 0 && short.every(h => !gateFor(h).ok) && page.change.rows.length === 0, short.map(h => `${label(h)}：${says(h)}`).slice(0, 3).join('／'));
+    check('6.0a', '通過回数が 3 回に満たない所は入らない', short.length > 0 && short.every(h => !gateFor(h).ok) && page.change.rows.length === 0, short.map(h => `${label(h)}：${says(h)}`).slice(0, 3).join('／'));
     const scoreOf = (h) => screenScore.find(x => x.rpm === h.pass.cell.rpm && x.ro === h.pass.cell.ro && x[h.pass.cam] !== null && Math.abs(x[h.pass.cam] - angleOf(h)) <= 0.75);
     // A value alone is not enough: the comparison with the simulation decides (design §9, D10).
     const differs = valued.filter(h => !gateFor(h).ok && !scoreOf(h)?.split);
     for (const h of differs) page.add(h);
     await page.rerender();
-    check('6.0b', '値が出ていても、シミュレーションとの比べが「大きさが違う」「判定できない」の所は入らない（書けるのは、合ったとき、車の方が同じ向きに大きかったとき、二つのモデルの間に入ったとき）',
+    check('6.0b', '値が出ていても、シミュレーションとの比べが「大きさが違う」「判定できない」の所は入らない（書けるのは、合ったとき、実車の方が同じ向きに大きかったとき、二つのモデルの間に入ったとき）',
         differs.length > 0 && differs.every(h => /大きさが違う|判定できない/.test(gateFor(h).why)) && page.change.rows.length === 0, differs.map(h => `${label(h)}：${says(h)}`).slice(0, 3).join('／'));
     const split = valued.filter(h => scoreOf(h)?.split);
     for (const h of split) page.add(h);
     await page.rerender();
-    check('6.0c', '二つのモデルで向きが割れている所（排気の 2,400 rpm・RO 30）は、値が出ていても入らない', split.length > 0 && split.every(h => !gateFor(h).ok && /割れ/.test(gateFor(h).why)) && page.change.rows.length === 0, split.map(h => `${label(h)}：${says(h)}`).join('／'));
+    check('6.0c', '二つのモデルで増減の向きが食い違っている所（排気の 2,400 rpm・RO 30）は、値が出ていても入らない', split.length > 0 && split.every(h => !gateFor(h).ok && /食い違/.test(gateFor(h).why)) && page.change.rows.length === 0, split.map(h => `${label(h)}：${says(h)}`).join('／'));
     const onMap = passRows.filter(h => Math.abs(angleOf(h) - vanosMapTarget(readVanosMap(BASE, h.pass.cam), h.pass.cell.rpm, h.pass.cell.ro)) <= 0.75);
-    check('6.0d', '車のマップの角度のまま通った段（基準）は、比べる元であって、結果の行にならない（書くものが無い）', onMap.length === 0, `基準の角度の行 ${onMap.length}`);
+    check('6.0d', '車のマップの角度のまま通ったステップ（基準）は、比べる基準であって、結果の行にならない（書くものが無い）', onMap.length === 0, `基準の角度の行 ${onMap.length}`);
     check('6.0e', '計画の行の角度や比を、手で打ち込む口が無い（行は、決まりを通った結果からしか作れない）', !('updateRow' in page.change) && !('addRow' in page.change), Object.keys(page.change).join(', '));
 }
 const named35 = (pts) => pts.some(near35);
 const cellA = cellOf('A');
 const pick = offers6.filter(o => o.gate.ok && o.step.pass?.cam === 'intake' && o.step.pass.cell.rpm === cellA.rpm && o.step.pass.cell.ro === cellA.ro);
-check('6.0f', 'セル A（3 回以上通り、左右のバンクがそろい、シミュレーションと合うか同じ向きに大きい）の段は、決まりを通る', pick.length > 0,
+check('6.0f', 'セル A（3 回以上通り、左右のバンクがそろい、シミュレーションと合うか同じ向きに大きい）のステップは、決まりを通る', pick.length > 0,
     offers6.filter(o => o.step.pass?.cell.rpm === cellA.rpm && o.step.pass.cell.ro === cellA.ro).map(o => `吸気 ${o.step.intake}°：${says(o.step)}`).join('／'));
 note('6.0', `決まりを通った所：${offers6.filter(o => o.gate.ok).map(o => `${label(o.step)}（${o.gate.runs} 回、比 ${o.gate.ratio.toFixed(3)}）`).join('、') || 'なし'}`);
 const bestOffer = pick.reduce((a, b) => (b.step.intake > a.step.intake ? b : a), pick[0]);
@@ -1000,9 +1000,9 @@ const nx = await page.next();
 check('7.1', '次のセッションが、書いた車のバイトを BASE にして始まる', sha(new Uint8Array(page.binaryBuffer)) === sha(car.image), '');
 check('7.2', '次のセッションに、書く前の表で計算したシミュレーションが引き継がれ、比べる基準の表（書く前）が見つかる', !!page.tabs.sim && !!page.tabs.earlier?.at,
     `引き継いだシミュレーション ${nx.carried} 件、基準の表 ${page.tabs.earlier?.at ?? '見つからない'}`);
-check('7.2b', '次のセッションでも、この車の「試験の前」「一つ前」と、停車中の最初の確認、なぞりの確認の記録が残っている（車ごとに持つ）',
+check('7.2b', '次のセッションでも、この車の「試験の前」「一つ前」と、停車中の最初の確認、カム追従の確認の記録が残っている（車ごとに持つ）',
     !!page.change.beforeTest && page.change.history.length === 1 && page.cam.idlePassed && page.cam.followChecked && page.change.hasCar,
-    `一つ前 ${page.change.history.length} 件、最初の確認 ${page.cam.idlePassed ? '済み' : '無し'}、なぞりの確認 ${page.cam.followChecked ? '済み' : '無し'}`);
+    `一つ前 ${page.change.history.length} 件、最初の確認 ${page.cam.idlePassed ? '済み' : '無し'}、カム追従の確認 ${page.cam.followChecked ? '済み' : '無し'}`);
 check('7.2c', '書く前の表の上で測った結果は、新しい表の計画には出てこない（別の表の上の結果は書き込みに使わない）',
     page.offers().length === 0 && page.cam.stepResults().length > 0, `画面が持っている結果 ${page.cam.stepResults().length}、変更に出る結果 ${page.offers().length}`);
 // D12 (owner, 2026-12-21): the plan named the points between VANOS breakpoints; the voice asks where.
@@ -1056,9 +1056,9 @@ await page.rerender();
 {
     const r = ran.I2, f = r.plan?.follow;
     const a = f?.cells.find(c => c.rpm === cellA.rpm && c.ro === cellA.ro);
-    check('7.5', '補正した表で吸気の計画をもう一度構える：書いたセル A は、車のマップの角度が新しい角度（25°）になっているので、その角度の段では変えるものが無く、もう一つの角度（20°）だけが「車のマップから −5 度」として試される。声の「次へ」で全段を進み、「止めて」でマップへ戻る',
+    check('7.5', '補正した表で吸気の計画をもう一度セットする：書いたセル A は、車のマップの角度が新しい角度（25°）になっているので、その角度のステップでは変えるものが無く、もう一つの角度（20°）だけが「車のマップから −5 度」として試される。声の「次へ」で全ステップを進み、「止めて」でマップへ戻る',
         r.armed.ok && !!a && Math.abs(a.car - rowI.after) < 0.01 && a.angles.includes(20) && r.said.every(s => s.out.sent === true) && backConfirmed(r),
-        a ? `セル A：車のマップ ${r1(a.car)}°、段ごとの角度 ${a.angles.map(x => r1(x)).join('→')}°。${stageLine(r)}。${howStopped(r)}` : `計画なし：${r.armed.message}`);
+        a ? `セル A：車のマップ ${r1(a.car)}°、ステップごとの角度 ${a.angles.map(x => r1(x)).join('→')}°。${stageLine(r)}。${howStopped(r)}` : `計画なし：${r.armed.message}`);
     if (r.after?.stopReason && r.after.stopReason !== 'operator') note('7.5', `安全の止めが働いた：${r.after.message}`);
 }
 {
@@ -1130,9 +1130,9 @@ check('8.6', '「試験の前」へ戻すと、三つの表が最初のセッシ
     // Another car (another chain of sessions) in the same browser: none of this car's tables, and no checks.
     const o = world({ sessionId: 'sim-other-car' });
     await clock.flush();
-    check('8.7', '同じブラウザで別の車のセッションを開くと、この車の「試験の前」「一つ前」も、最初の確認となぞりの確認の記録も出てこない',
+    check('8.7', '同じブラウザで別の車のセッションを開くと、この車の「試験の前」「一つ前」も、最初の確認とカム追従の確認の記録も出てこない',
         o.page.change.beforeTest === null && o.page.change.history.length === 0 && !o.page.cam.idlePassed && !o.page.cam.followChecked && o.page.change.planRestore('beforeTest') !== null,
-        `試験の前 ${o.page.change.beforeTest ? 'あり' : 'なし'}、一つ前 ${o.page.change.history.length} 件、最初の確認 ${o.page.cam.idlePassed ? '済み' : '無し'}、なぞりの確認 ${o.page.cam.followChecked ? '済み' : '無し'}`);
+        `試験の前 ${o.page.change.beforeTest ? 'あり' : 'なし'}、一つ前 ${o.page.change.history.length} 件、最初の確認 ${o.page.cam.idlePassed ? '済み' : '無し'}、カム追従の確認 ${o.page.cam.followChecked ? '済み' : '無し'}`);
     for (const h of o.page.loops) clearInterval(h);
 }
 
@@ -1146,11 +1146,11 @@ section('9 シミュレーションのファイルが無い車（D8）');
     const mapE = Math.round(vanosMapTarget(readVanosMap(BASE, 'exhaust'), P.rpm, P.ro));
     const step = (n, e) => ({ n, intake: null, exhaust: e, moveMaxRo: MOVE_MAX_RO, at: P });
     let o9 = await armOnScreen(w.page, { kind: 'drive', steps: [step(1, mapE - 9)] });
-    check('9.1', 'シミュレーションが無いとき、マップから 9 度の段は構えられない（一度に 5 度まで）', o9.refusal === 'stepTooLarge', o9.message);
+    check('9.1', 'シミュレーションが無いとき、マップから 9 度のステップはセットできない（一度に 5 度まで）', o9.refusal === 'stepTooLarge', o9.message);
     o9 = await armOnScreen(w.page, { kind: 'drive', steps: [{ n: 1, intake: null, exhaust: mapE - 5, moveMaxRo: MOVE_MAX_RO }] });
-    check('9.2', '試す回転数と RO の無い走行の計画は構えられない', o9.refusal === 'noPoint', o9.message);
+    check('9.2', '試す回転数と RO の無い走行の計画はセットできない', o9.refusal === 'noPoint', o9.message);
     check('9.3', 'シミュレーションが無い車には、画面が渡す計画が無い（「今回できる検証」はシミュレーションのある所から作る）', w.page.tabs.order.length === 0 && w.page.tabs.takePlan(0) === false, `一覧 ${w.page.tabs.order.length} 件`);
-    note('9', 'シミュレーションの無い車で、部分負荷を「通る形」で小さく探る計画（D8）は、まだ作っていない。いまあるのは上の上限（一度に 5 度、場所の指定）だけ。前の形（一点を保つ）の試験は、RO を保てないので外した');
+    note('9', 'シミュレーションの無い車で、部分負荷を「アクセル一定で加速する方法」で小さく探る計画（D8）は、まだ作っていない。いまあるのは上の上限（一度に 5 度、場所の指定）だけ。前の形（一点を保つ）の試験は、RO を保てないので外した');
     w.page.stopRecord();
     for (const h of w.page.loops) clearInterval(h);
 }

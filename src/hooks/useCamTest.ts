@@ -68,7 +68,7 @@ export interface FollowProgress {
 }
 
 /**
- * The first road run of the follow form ("なぞりの確認", design 0.13 §3.5): the app follows the
+ * The first road run of the follow form ("カム追従の確認", design 0.13 §3.5): the app follows the
  * car's own map through the range, no angle changed, and what it measured. It passes with three
  * stretches of following or more, every let-go back on the map within 1.5 s, and no stop condition
  * met. Until it has passed on this car, a plan with a changed stage cannot be armed.
@@ -217,9 +217,9 @@ class CamTestHost {
         const worst = f.worstReturnMs;
         const safetyStop = st.stopReason !== 'operator' && st.stopReason !== 'recordEnded';
         const why = safetyStop ? `止める条件に当たりました（${st.message}）`
-            : f.engagements < 3 ? `なぞり始めたのが ${f.engagements} 回です。3 回以上で確かめます`
-                : f.letGoes < 3 ? `保持をやめてマップに戻るのを確かめられたのが ${f.letGoes} 回です。3 回以上で確かめます`
-                    : worst !== null && worst > o.followReleaseMaxMs ? `保持をやめてから戻るまでに ${(worst / 1000).toFixed(1)} 秒かかった回がありました（${(o.followReleaseMaxMs / 1000).toFixed(1)} 秒以内であること）`
+            : f.engagements < 3 ? `追従を始めたのが ${f.engagements} 回です。3 回以上で確かめます`
+                : f.letGoes < 3 ? `指令を解除して、カムがマップの角度に戻ったのを確かめられたのが ${f.letGoes} 回です。3 回以上で確かめます`
+                    : worst !== null && worst > o.followReleaseMaxMs ? `指令を解除してから戻るまでに ${(worst / 1000).toFixed(1)} 秒かかった回がありました（${(o.followReleaseMaxMs / 1000).toFixed(1)} 秒以内であること）`
                         : null;
         const rec: FollowCheckRecord = {
             at: new Date().toISOString(), engagements: f.engagements, letGoes: f.letGoes,

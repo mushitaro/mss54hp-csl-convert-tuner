@@ -37,12 +37,12 @@ const runs = [
 
 let nextCalls = [];
 let nextAnswer = null;      // null = still moving
-let state = { phase: 'armed', plan: { kind: 'idle', steps: [{ n: 1 }, { n: 2 }] }, step: 0, sent: { intake: null, exhaust: null }, message: '段 1 を待っています。', stopReason: null, releasedBy: null, releasedAfterMs: null };
+let state = { phase: 'armed', plan: { kind: 'idle', steps: [{ n: 1 }, { n: 2 }] }, step: 0, sent: { intake: null, exhaust: null }, message: 'ステップ 1 を待っています。', stopReason: null, releasedBy: null, releasedAfterMs: null };
 const cam = {
     state: () => state,
     stepResults: () => [
         { n: 1, intake: 30, exhaust: null, rpm: 800, ro: 3, heldN: 8, baseN: 8, ratio: 1.02, missing: null },
-        { n: 2, intake: 30, exhaust: 15, rpm: 800, ro: 3, heldN: 2, baseN: 8, ratio: null, missing: '段で保ったサンプルが 2 個で、5 個に足りない' },
+        { n: 2, intake: 30, exhaust: 15, rpm: 800, ro: 3, heldN: 2, baseN: 8, ratio: null, missing: 'ステップで保ったサンプルが 2 個で、5 個に足りない' },
     ],
     next: (n) => { nextCalls.push(n); return nextAnswer ?? new Promise(() => {}); },
     stop: async () => ({ ...state, phase: 'stopped', message: 'カムはマップの角度に戻りました。', releasedBy: 'keepAliveStopped' }),
@@ -100,9 +100,9 @@ check('putting it back clears the mark', back.changed === true && readExcluded('
 
 console.log('\n[next and stop]');
 check('next without a number is refused, nothing sent', /Which step/.test(await rejects(h.tuner_vanos_next({})) ?? '') && nextCalls.length === 0);
-nextAnswer = Promise.resolve({ ok: false, refusal: 'wrongStep', message: 'いまは段 0 です。次は段 1 で、段 2 ではありません。' });
+nextAnswer = Promise.resolve({ ok: false, refusal: 'wrongStep', message: 'いまはステップ 0 です。次はステップ 1 で、ステップ 2 ではありません。' });
 const wrong = await h.tuner_vanos_next({ step: 2 });
-check('the controller\'s refusal comes back word for word', wrong.sent === false && wrong.refused === 'wrongStep' && /段 1 で/.test(wrong.said) && nextCalls.at(-1) === 2);
+check('the controller\'s refusal comes back word for word', wrong.sent === false && wrong.refused === 'wrongStep' && /ステップ 1 で/.test(wrong.said) && nextCalls.at(-1) === 2);
 nextAnswer = null;
 const t0 = Date.now();
 const going = await h.tuner_vanos_next({ step: 1 });

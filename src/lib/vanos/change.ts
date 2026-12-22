@@ -551,12 +551,12 @@ export function rowsToInput(image: Uint8Array, rows: VanosRow[], axes: AxisInput
     // Per kf_rf_soll cell: the row's ratio and the largest share of a cam change that reaches it.
     const rf = new Map<string, { row: number; col: number; ratio: number; weight: number; why: string }>();
     for (const r of rows) {
-        if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気の比が無い（カム角を指令して比べた結果か、シミュレーションの比を入れる）' }); continue; }
+        if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気量の比が無い（カム角を指令して比べた結果か、シミュレーションの比を入れる）' }); continue; }
         for (const c of reachedRfCells(image, r.cam, r.row, r.col, axesFor(image, r.cam, axes))) {
             const key = `${c.row}:${c.col}`;
             const had = rf.get(key);
             if (had && Math.abs(had.ratio - r.ratio) > 1e-6) {
-                refused.push({ what: `kf_rf_soll[${c.row}][${c.col}]`, why: `二つの VANOS のセルが違う比を言う（${had.ratio.toFixed(3)} と ${r.ratio.toFixed(3)}）` });
+                refused.push({ what: `kf_rf_soll[${c.row}][${c.col}]`, why: `二つの VANOS のセルで、空気量の比が違う（${had.ratio.toFixed(3)} と ${r.ratio.toFixed(3)}）` });
                 continue;
             }
             rf.set(key, { row: c.row, col: c.col, ratio: r.ratio, weight: Math.max(had?.weight ?? 0, c.weight), why: r.why });

@@ -446,7 +446,7 @@ console.log('\n-- letting go by itself');
     await w.run(400);
     await w.run(4000);
     check('the DME dropping the hold while this side still holds is a stop, said as such',
-        w.ctl.state.stopReason === 'overrideLost' && /DME が指令の角度を保つのをやめていました/.test(w.ctl.state.message) && w.timers.size === 0, w.ctl.state.message);
+        w.ctl.state.stopReason === 'overrideLost' && /DME 側で指令が解除されていました/.test(w.ctl.state.message) && w.timers.size === 0, w.ctl.state.message);
 }
 {
     const w = world({ release: 'never', opts: {} });
@@ -458,7 +458,7 @@ console.log('\n-- letting go by itself');
     w.ctl.onLinkLost();
     const st = await stopping;
     check('a link lost while the return is being checked ends as "not confirmed", not as "the hold did not drop"',
-        st.phase === 'stopped' && st.releasedBy === null && /確かめられていません/.test(st.message) && !/保持が外れませんでした/.test(st.message) && w.timers.size === 0, st.message);
+        st.phase === 'stopped' && st.releasedBy === null && /確かめられていません/.test(st.message) && !/指令が解除されませんでした/.test(st.message) && w.timers.size === 0, st.message);
 }
 
 console.log('\n-- what a sample counts as (camStateOf)');

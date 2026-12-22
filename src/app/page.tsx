@@ -4042,7 +4042,7 @@ export default function Home() {
       const ok = await ask({
         title: 'VANOS', icon: <Zap className="w-3 h-3" />,
         body: tV
-          ? `この書き込みは VANOS の案を運びます：${axesJa}KF_EVAN1_SOLL（0x1910）${count('KF_EVAN1_SOLL')} セル、KF_AVAN1_SOLL（0x1C36）${count('KF_AVAN1_SOLL')} セル、kf_rf_soll（0xD356）${count('kf_rf_soll')} セル。組み立てたバイトは案と全部合いました。前の三つの表は「一つ前」として記録し、DIFFERENCE のタブから同じ道で戻せます。DME の学習値は BIN に無いので、書いたあとにリセットしてください。`
+          ? `この書き込みには VANOS の案が入っています：${axesJa}KF_EVAN1_SOLL（0x1910）${count('KF_EVAN1_SOLL')} セル、KF_AVAN1_SOLL（0x1C36）${count('KF_AVAN1_SOLL')} セル、kf_rf_soll（0xD356）${count('kf_rf_soll')} セル。組み立てたバイトは案と全部合いました。前の三つの表は「一つ前」として記録し、DIFFERENCE のタブから同じ手順で戻せます。DME の学習値は BIN に無いので、書いたあとにリセットしてください。`
           : `This write carries the VANOS plan: ${axesEn}KF_EVAN1_SOLL (0x1910) ${count('KF_EVAN1_SOLL')} cells, KF_AVAN1_SOLL (0x1C36) ${count('KF_AVAN1_SOLL')} cells, kf_rf_soll (0xD356) ${count('kf_rf_soll')} cells. The built bytes match the plan exactly. The three tables before it are kept as "one before" and can be put back from the DIFFERENCE tab the same way. The DME's adaptations are not in the BIN: reset them after the write.`,
         confirmLabel: tV ? '続ける' : 'Continue', cancelLabel: dialogText().btnCancel,
       });

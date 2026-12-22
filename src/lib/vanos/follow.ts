@@ -129,8 +129,8 @@ export type LetGoReason = 'outside' | 'pedal' | 'behind';
 
 export const LET_GO_WORDS: Record<LetGoReason, string> = {
     outside: '範囲を出ました',
-    pedal: '踏み具合が動きました',
-    behind: '写しの角度に追いつけませんでした',
+    pedal: 'アクセルが動きました',
+    behind: 'カムが試験用マップの角度に追いつけませんでした',
 };
 
 function bracket(axis: readonly number[], v: number): [number, number, number] {

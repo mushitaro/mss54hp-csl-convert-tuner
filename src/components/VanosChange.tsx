@@ -69,18 +69,18 @@ const TEXT = {
     },
     ja: {
         title: 'CHANGE',
-        what: 'カム角を指令して比べ終えた角度だけを、それを保った所にいちばん近い VANOS のセルへ書き、その変更が届く燃料の表（kf_rf_soll）のセルを、車で測った空気の比で掛けます。マニフェストの一つの行（VANOS）が両方を運び、切れば両方切れます。',
-        rule: '案に入れられるのは、同じ所を同じ角度で 2 回以上比べて結果がそろい、左右のバンクが同じ向きに動き、シミュレーションがある所では「合った」「車の方が同じ向きに大きい」「二つのモデルの間」のどれかになった結果です。全開の加速から読んだ値は書きません。',
+        what: 'カム角を指令して比べ終えた角度だけを、それを試した所にいちばん近い VANOS のセルへ書き、その変更が届く燃料の表（kf_rf_soll）のセルを、車で測った空気量の比で掛けます。マニフェストの VANOS の行で、両方を一緒に書きます。行を外すと、両方とも書きません。',
+        rule: '案に入れられるのは、同じ所を同じ角度で 2 回以上比べて結果がそろい、左右のバンクが同じ向きに動き、シミュレーションがある所では「合った」「実車の方が同じ向きに大きい」「二つのモデルの間」のどれかになった結果です。全開の加速から読んだ値は書きません。',
         canAdd: (n: number, r: number) => `書けます（${n} 回の平均：${r.toFixed(3)}）`,
         axesOn: 'シミュレーションの軸で書く',
         axesWhat: '軸と値をまとめて、一つの表として作り直して書きます。新しい軸の上の各セルは、いまのマップを DME が読むのと同じ読み方で読んだ値にし、そこへ案の角度を入れます。外すと、車のいまの軸の案に戻ります（案は空になります）。',
         shift: '軸を作り直すだけで、DME の目標角がここで変わります（kf_rf_soll はこの分を追いません）：',
         results: 'カム角を比べた結果',
-        noResults: 'このページでは、まだ保った段がありません。',
+        noResults: 'このページでは、比べ終えたステップがまだありません。',
         add: '案に入れる',
         plan: '案',
         empty: '案はまだ空です。',
-        cam: 'カム', cell: 'セル（回転数 × RO %）', angle: '°KW', ratio: '空気の比', why: '出所', remove: '外す',
+        cam: 'カム', cell: 'セル（回転数 × RO %）', angle: '°KW', ratio: '空気量の比', why: '出所', remove: '外す',
         intake: '吸気', exhaust: '排気',
         cells: (v: number, r: number) => `VANOS のセル ${v} 個、kf_rf_soll のセル ${r} 個が変わります。`,
         refused: '直すまで書けません：',
@@ -98,8 +98,8 @@ const TEXT = {
         noCar: '先にセッションを開いてください。戻す先は、車ごとに残しています。',
         fromWrite: '最初の VANOS の書き込みの前', fromMarked: '読んでいた BIN から手で選んだもの',
         stock: '「CSL 0401 の基準」はハブの RESTORE VE です。VANOS マップは含みません。',
-        after: '書いたあと：キーを一度 OFF にして ON に戻し、読み返して比べ、RESET ADAPT で学習値をリセットします（DME は前のマップで学習しています）。',
-        checkPlan: '次の点へ走って保ってください。書く前に一度、書いたあとにもう一度です。隣の点との中間で、カムは変化の一部だけ動き、燃料は直線で埋めた値になります。車の空気がその直線どおりとは限りません。セルそのものは測りましたが、これらの点はまだ測っていません。書く前に走っておくと、そこの λ を書き込みと一緒に残し、次のセッションで「書く前 → 書いたあと」を並べます：',
+        after: '書いたあと：キーを一度 OFF にして ON に戻し、読み出して照合し、RESET ADAPT で学習値をリセットします（DME は前のマップで学習しています）。',
+        checkPlan: '次の点を通るように走ってください。書く前に一度、書いたあとにもう一度です。隣の点との中間で、カムは変化の一部だけ動き、燃料は隣の点から直線で補間した値になります。実車の空気量がその直線どおりとは限りません。セルそのものは測りましたが、これらの点はまだ測っていません。書く前に走っておくと、そこの λ を書き込みと一緒に残し、次のセッションで「書く前 → 書いたあと」を並べます：',
         checkAfter: (at: string) => `${at} の書き込みで確かめる点：`,
         share: (p: number) => `カムがセルの変化の ${p} % だけ動く所`,
     },
@@ -113,7 +113,7 @@ function problemText(p: CheckProblem, ja: boolean): string {
                 : `${p.cell.table}[${p.cell.row}][${p.cell.col}] (0x${p.cell.address.toString(16).toUpperCase()}) holds ${p.found}, planned ${p.cell.after}`;
         case 'unplannedChange':
             return ja
-                ? `${p.table} の 0x${p.address.toString(16).toUpperCase()} が予定の外で ${p.before} → ${p.found}`
+                ? `${p.table} の 0x${p.address.toString(16).toUpperCase()} が予定に無いのに ${p.before} → ${p.found}`
                 : `${p.table} 0x${p.address.toString(16).toUpperCase()} changed outside the plan, ${p.before} → ${p.found}`;
         case 'axisNotPlanned':
             return ja
@@ -122,7 +122,7 @@ function problemText(p: CheckProblem, ja: boolean): string {
         case 'baseMoved':
             return ja ? '案を作ったあとで、元の BIN の三つの表が変わった（案を作り直す）' : 'The three tables changed since the plan was made (make it again)';
         case 'skipped':
-            return ja ? `${p.name} の編集が飛ばされた（${p.reason}）` : `${p.name} was skipped (${p.reason})`;
+            return ja ? `${p.name} の編集が適用されなかった（${p.reason}）` : `${p.name} was skipped (${p.reason})`;
     }
 }
 

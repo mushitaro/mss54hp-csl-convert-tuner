@@ -324,17 +324,17 @@ const STOP_WORDS: Record<StopReason, string> = {
     egt: '排気温度が上限を超えました',
     lean: 'λ 積分器が 1.15 を超えました（薄い側）',
     ignition: '点火時期が基準より 4 度以上遅れました',
-    camGap: '実角と指令の角度の差が 8 度以上になりました',
-    overrideLost: 'DME が指令の角度を保つのをやめていました',
-    rpmLimit: '回転数が、この段で角度を保つ範囲を超えました',
-    notReleased: '保持をやめても、カムがマップの角度に戻ったと確かめられませんでした',
-    noSamples: '車からのサンプルが届かなくなりました。止める条件を確かめられないまま角度を保つことはしません',
-    linkLost: 'リンクが落ちました',
+    camGap: '実際のカム角と指令の角度の差が 8 度以上になりました',
+    overrideLost: 'DME 側で指令が解除されていました',
+    rpmLimit: '回転数が、このステップで角度を指令する範囲を超えました',
+    notReleased: '指令を解除しても、カムがマップの角度に戻ったと確かめられませんでした',
+    noSamples: '車からのサンプルが届かなくなりました。止める条件を確かめられないので、指令を続けません',
+    linkLost: '車との接続が切れました',
     recordEnded: '記録が終わりました',
     arrivalTimeout: '時間内に指令の角度へ届きませんでした',
     refused: 'DME が指令を受けませんでした',
     exception: '指令の途中で例外が起きました',
-    operator: '止めるが押されました',
+    operator: '「止める」が押されました',
 };
 
 export class CamTestController {
@@ -382,7 +382,7 @@ export class CamTestController {
         this.s = {
             phase: 'idle', plan: null, step: 0, sent: { intake: null, exhaust: null }, command: null,
             keepAliveOn: false, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null, follow: null,
-            message: '計画がありません。停車中に計画を構えてください。',
+            message: '計画がありません。停車中に計画をセットしてください。',
         };
     }
 
@@ -468,7 +468,7 @@ export class CamTestController {
         const out: string[] = [];
         if (!s || !has(s.exhaustTemp)) out.push('排気温度（読めていません）');
         if (!s || (!has(s.stft1) && !has(s.stft2))) out.push('λ 積分器（読めていません）');
-        if (!s || (this.d.ignitionRef?.(s) ?? null) === null) out.push('点火時期の遅れ（この回転数と開度を、マップの角度のままで走った記録がまだ無いので、比べる元がありません）');
+        if (!s || (this.d.ignitionRef?.(s) ?? null) === null) out.push('点火時期の遅れ（この回転数と開度を、マップの角度のままで走った記録がまだ無いので、比べられません）');
         return out;
     }
 
@@ -508,16 +508,16 @@ export class CamTestController {
 
     arm(plan: CamPlan): Outcome {
         if (!['idle', 'armed', 'stopped'].includes(this.s.phase) || this.s.command) {
-            return this.refuse('notIdle', '指令が出ている間は計画を構えられません。先に止めてください。');
+            return this.refuse('notIdle', '指令が出ている間は計画をセットできません。先に止めてください。');
         }
-        if (plan.steps.length === 0) return this.refuse('emptyPlan', '段の無い計画です。');
-        if (plan.steps.some((st, i) => st.n !== i + 1)) return this.refuse('badNumbering', '段の番号は 1 から順に振ってください。');
+        if (plan.steps.length === 0) return this.refuse('emptyPlan', 'ステップの無い計画です。');
+        if (plan.steps.some((st, i) => st.n !== i + 1)) return this.refuse('badNumbering', 'ステップの番号は 1 から順に振ってください。');
         if (plan.kind === 'follow') return this.armFollow(plan);
         for (const st of plan.steps) {
             for (const cam of CAMS) {
                 const a = st[cam];
                 if (a !== null && !isStorable(cam, a)) {
-                    return this.refuse('notStorable', `段 ${st.n} の${cam === 'intake' ? '吸気' : '排気'} ${a}° は、マップに書き戻せる範囲の外です（吸気 0〜60、排気 0〜45 °KW）。`);
+                    return this.refuse('notStorable', `ステップ ${st.n} の${cam === 'intake' ? '吸気' : '排気'} ${a}° は、マップに書き戻せる範囲の外です（吸気 0〜60、排気 0〜45 °KW）。`);
                 }
             }
         }
@@ -525,8 +525,8 @@ export class CamTestController {
             const first = plan.steps.findIndex(st => st[cam] !== null);
             const back = first < 0 ? undefined : plan.steps.slice(first).find(st => st[cam] === null);
             if (back) {
-                return this.refuse('cantHandBack', `段 ${back.n} で${cam === 'intake' ? '吸気' : '排気'}をマップに戻す形になっています。`
-                    + '片方のカムだけをマップに戻す電文は無いので、一度動かしたカムには後の段でも角度を入れてください。');
+                return this.refuse('cantHandBack', `ステップ ${back.n} で${cam === 'intake' ? '吸気' : '排気'}をマップに戻すことになっています。`
+                    + '片方のカムだけをマップに戻す指令は無いので、一度動かしたカムには、後のステップでも角度を入れてください。');
             }
         }
         if (plan.kind === 'drive' && !this.idlePassed) {
@@ -536,12 +536,12 @@ export class CamTestController {
         if (window) return window;
         const v = this.latest?.vehicleSpeed;
         if (!has(v) || v > this.o.parkedMaxKmh) {
-            return this.refuse('notParked', has(v) ? '計画は停車中に構えてください。' : '車速が読めていません。接続して記録を始めてから、停車中に構えてください。');
+            return this.refuse('notParked', has(v) ? '計画は停車中にセットしてください。' : '車速が読めていません。接続して記録を始めてから、停車中にセットしてください。');
         }
         this.set({
             phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null, follow: null,
             sent: { intake: null, exhaust: null },
-            message: `計画を構えました（${plan.steps.length} 段）。「次へ」で段 1 へ進みます。`,
+            message: `計画をセットしました（${plan.steps.length} ステップ）。「次へ」でステップ 1 へ進みます。`,
         });
         return { ok: true, message: this.s.message };
     }
@@ -556,31 +556,31 @@ export class CamTestController {
     private armFollow(plan: CamPlan): Outcome {
         const spec = plan.follow;
         if (!spec || !spec.cells.length || plan.steps.some(st => st.intake !== null || st.exhaust !== null || !spec.offsets[st.stage ?? 0])) {
-            return this.refuse('noFollow', 'この計画には、なぞる写し（変えるセルと段ごとの角度）がありません。');
+            return this.refuse('noFollow', 'この計画には、試験用マップ（変えるセルと、ステップごとの角度）がありません。');
         }
         if (!this.idlePassed) {
             return this.refuse('idleTestFirst', '走行の計画の前に、アイドルでの最初の確認（受理・戻り・ログ中の解除・抜いたとき）を済ませてください。');
         }
         if (!this.d.quickRelease?.()) {
-            return this.refuse('releaseSlow', `アイドルでの確認で、保持をやめてからカムがマップに戻るまでが ${(this.o.followReleaseMaxMs / 1000).toFixed(1)} 秒以内だった車だけが、走行の試験に進めます。`
-                + 'この車では、まだ確かめていないか、それより長くかかりました。踏み具合が動いたときに、カムが前の角度に残る時間が長すぎるためです。');
+            return this.refuse('releaseSlow', `アイドルでの確認で、指令を解除してからカムがマップの角度に戻るまでが ${(this.o.followReleaseMaxMs / 1000).toFixed(1)} 秒以内だった車だけが、走行の試験に進めます。`
+                + 'この車では、まだ確かめていないか、それより長くかかりました。アクセルが動いたときに、カムが前の角度に残る時間が長すぎるためです。');
         }
         const changes = plan.steps.some(st => (st.stage ?? 0) > 0);
         if (changes && !this.d.followChecked?.()) {
-            return this.refuse('followCheckFirst', '角度を変える段の前に、「なぞりの確認」の走行を一度済ませてください。角度は変えずに、車のマップをアプリがなぞるだけの走行です。');
+            return this.refuse('followCheckFirst', '角度を変えるステップの前に、「カム追従の確認」の走行を一度済ませてください。角度は変えずに、アプリが車のマップの角度を指令し、カムが追従するかを確かめるだけの走行です。');
         }
         const window = this.checkFollow(plan, spec);
         if (window) return window;
         const v = this.latest?.vehicleSpeed;
         if (!has(v) || v > this.o.parkedMaxKmh) {
-            return this.refuse('notParked', has(v) ? '計画は停車中に構えてください。' : '車速が読めていません。接続して記録を始めてから、停車中に構えてください。');
+            return this.refuse('notParked', has(v) ? '計画は停車中にセットしてください。' : '車速が読めていません。接続して記録を始めてから、停車中にセットしてください。');
         }
         this.fPrev = null; this.fSteady = 0; this.fEngagement = 0; this.fRelease = null; this.fStats = { followed: 0, tracked: 0 }; this.fTick = null;
         this.set({
             phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null,
             sent: { intake: null, exhaust: null },
             follow: { cam: spec.cam, engagements: 0, lastLetGo: null, letGoes: 0, worstReturnMs: null },
-            message: `計画を構えました（${plan.steps.length} 段、${spec.cells.length} か所）。「次へ」で段 1 へ進みます。`,
+            message: `計画をセットしました（${plan.steps.length} ステップ、${spec.cells.length} か所）。「次へ」でステップ 1 へ進みます。`,
         });
         return { ok: true, message: this.s.message };
     }
@@ -593,7 +593,7 @@ export class CamTestController {
             const where = `${c.rpm.toLocaleString('en-US')} rpm・RO ${c.ro} の${ja}`;
             const map = this.d.mapTarget?.({ rpm: c.rpm, rawLoad: c.ro })?.[cam];
             if (!has(map)) {
-                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてから構えてください。');
+                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてからセットしてください。');
             }
             let prevA = map;
             let prevPct = { min: 0, max: 0 };
@@ -608,15 +608,15 @@ export class CamTestController {
                 const e = c.expected[Math.min(k, c.expected.length - 1)] ?? null;
                 const moved = Math.abs(a - map) > 0.75;
                 if (!e && Math.abs(a - prevA) > this.o.maxStepDegNoSim + 0.5) {
-                    return this.refuse('stepTooLarge', `${where}は、前の段から ${Math.abs(a - prevA).toFixed(0)} 度動きます。シミュレーションの無い段は、一度に ${this.o.maxStepDegNoSim} 度までです。`);
+                    return this.refuse('stepTooLarge', `${where}は、前のステップから ${Math.abs(a - prevA).toFixed(0)} 度動きます。シミュレーションの無いステップでは、一度に ${this.o.maxStepDegNoSim} 度までです。`);
                 }
                 if (e && moved) {
                     const change = Math.max(Math.abs(e.max - prevPct.max), Math.abs(e.min - prevPct.min));
                     if (change > this.o.maxStepPct) {
-                        return this.refuse('stepTooLarge', `${where} ${a}° は、シミュレーションでは前の段から空気が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度の段を出してもらってください。`);
+                        return this.refuse('stepTooLarge', `${where} ${a}° は、シミュレーションでは前のステップから空気量が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度のステップを出してもらってください。`);
                     }
                     if (e.max > this.o.maxTotalPct) {
-                        return this.refuse('totalTooLarge', `${where} ${a}° は、シミュレーションではマップの角度より空気が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
+                        return this.refuse('totalTooLarge', `${where} ${a}° は、シミュレーションではマップの角度より空気量が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
                     }
                 }
                 if (e) prevPct = e;
@@ -646,23 +646,23 @@ export class CamTestController {
         const prevDeg: Record<Cam, number | null> = { intake: null, exhaust: null };
         for (const st of plan.steps) {
             if (plan.kind === 'drive' && !st.at) {
-                return this.refuse('noPoint', `段 ${st.n} に、試す回転数と RO がありません。走行の計画は、段ごとに試す所を決めてください。`);
+                return this.refuse('noPoint', `ステップ ${st.n} に、試す回転数と RO がありません。走行の計画は、ステップごとに、試す回転数と RO を決めてください。`);
             }
             const map = st.at ? this.d.mapTarget?.({ rpm: st.at.rpm, rawLoad: st.at.ro }) ?? null : this.mapHere();
             if (!map) {
-                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてから構えてください。');
+                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてからセットしてください。');
             }
             let moved = false;
             for (const cam of CAMS) {
                 const a = st[cam];
                 if (a === null) continue;
                 if (Math.abs(a - map[cam]) > this.o.windowDeg + WINDOW_EPS) {
-                    return this.refuse('outsideWindow', `段 ${st.n} の${ja(cam)} ${a}° は、車のマップの角度（${map[cam].toFixed(1)}°）から ${this.o.windowDeg} 度より離れています。`);
+                    return this.refuse('outsideWindow', `ステップ ${st.n} の${ja(cam)} ${a}° は、車のマップの角度（${map[cam].toFixed(1)}°）から ${this.o.windowDeg} 度より離れています。`);
                 }
                 const from = prevDeg[cam] ?? map[cam];
                 if (Math.abs(a - map[cam]) > 0.75) moved = true;
                 if (!st.expectedPct && Math.abs(a - from) > this.o.maxStepDegNoSim + 0.5) {
-                    return this.refuse('stepTooLarge', `段 ${st.n} の${ja(cam)}は、前の段から ${Math.abs(a - from).toFixed(0)} 度動きます。シミュレーションの無い段は、一度に ${this.o.maxStepDegNoSim} 度までです。`);
+                    return this.refuse('stepTooLarge', `ステップ ${st.n} の${ja(cam)}は、前のステップから ${Math.abs(a - from).toFixed(0)} 度動きます。シミュレーションの無いステップでは、一度に ${this.o.maxStepDegNoSim} 度までです。`);
                 }
                 prevDeg[cam] = a;
             }
@@ -675,10 +675,10 @@ export class CamTestController {
                 if (moved) {
                     const change = Math.max(Math.abs(e.max - prevPct.max), Math.abs(e.min - prevPct.min));
                     if (change > this.o.maxStepPct) {
-                        return this.refuse('stepTooLarge', `段 ${st.n} は、シミュレーションでは前の段から空気が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度の段を出してもらってください。`);
+                        return this.refuse('stepTooLarge', `ステップ ${st.n} は、シミュレーションでは前のステップから空気量が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度のステップを出してもらってください。`);
                     }
                     if (e.max > this.o.maxTotalPct) {
-                        return this.refuse('totalTooLarge', `段 ${st.n} は、シミュレーションではマップの角度より空気が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
+                        return this.refuse('totalTooLarge', `ステップ ${st.n} は、シミュレーションではマップの角度より空気量が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
                     }
                 }
                 prevPct = e;
@@ -688,7 +688,7 @@ export class CamTestController {
                     const a = st[cam];
                     if (a === null || Math.abs(a - map[cam]) <= 0.75) continue;
                     if (!this.d.partLoadCompared?.(cam, st.at.rpm)) {
-                        return this.refuse('partLoadFirst', `段 ${st.n} は全開の段です。全開で試す前に、近い回転数（${st.at.rpm.toLocaleString('en-US')} rpm の前後 300 rpm）の部分負荷で、${ja(cam)}を動かして比べ終えてください。順番は部分負荷が先、全開が最後です。`);
+                        return this.refuse('partLoadFirst', `ステップ ${st.n} は全開のステップです。全開で試す前に、近い回転数（${st.at.rpm.toLocaleString('en-US')} rpm の前後 300 rpm）の部分負荷で、${ja(cam)}を動かして比べ終えてください。順番は部分負荷が先、全開が最後です。`);
                     }
                 }
             }
@@ -707,8 +707,8 @@ export class CamTestController {
             return this.refuse('cold', `水温が ${this.o.minCoolantC} °C に届いていません。`, false);
         }
         const cam = [...this.readings].reverse().find(r => has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St));
-        if (!cam) return this.refuse('noCams', '両方のカムの実角が読めていません。VANOS の記録で始めてください。', false);
-        if (now - cam.atMs > this.o.freshMs) return this.refuse('staleCams', 'カムの実角が古くなっています。', false);
+        if (!cam) return this.refuse('noCams', '両方の実際のカム角が読めていません。VANOS の記録で始めてください。', false);
+        if (now - cam.atMs > this.o.freshMs) return this.refuse('staleCams', 'カム角の読みが古くなっています。', false);
         if (!has(s.rawLoad) || s.rawLoad > st.moveMaxRo) {
             return this.refuse('loadTooHigh', `角度を動かすのは RO ${st.moveMaxRo} % 以下のときだけです。アクセルを戻してください。`, false);
         }
@@ -722,22 +722,22 @@ export class CamTestController {
     async next(n: number): Promise<Outcome> {
         const plan = this.s.plan;
         if (this.s.phase === 'stopped' || this.s.phase === 'stopping' || this.s.phase === 'mapFollow') {
-            return this.refuse('stopped', '止めたあとです。続けるには計画を構え直してください。', false);
+            return this.refuse('stopped', '止めたあとです。続けるには計画をセットし直してください。', false);
         }
-        if (!plan || this.s.phase === 'idle') return this.refuse('noPlan', '構えた計画がありません。', false);
-        if (this.s.phase === 'moving') return this.refuse('busy', `段 ${this.s.step} へ動いている途中です。`, false);
-        if (this.s.phase === 'releasing') return this.refuse('busy', 'カムを DME に返している途中です。戻ったのを確かめてから、もう一度言ってください。', false);
+        if (!plan || this.s.phase === 'idle') return this.refuse('noPlan', 'セットした計画がありません。', false);
+        if (this.s.phase === 'moving') return this.refuse('busy', `ステップ ${this.s.step} へ動いている途中です。`, false);
+        if (this.s.phase === 'releasing') return this.refuse('busy', 'カムを DME の制御に戻している途中です。戻ったのを確かめてから、もう一度言ってください。', false);
         if (n !== this.s.step + 1) {
-            return this.refuse('wrongStep', `いまは段 ${this.s.step} です。次は段 ${this.s.step + 1} で、段 ${n} ではありません。`, false);
+            return this.refuse('wrongStep', `いまはステップ ${this.s.step} です。次はステップ ${this.s.step + 1} で、ステップ ${n} ではありません。`, false);
         }
         const st = plan.steps[n - 1];
-        if (!st) return this.refuse('planEnd', '計画の最後の段まで来ています。', false);
+        if (!st) return this.refuse('planEnd', '計画の最後のステップまで来ています。', false);
         if (plan.kind === 'follow') return this.nextStage(n, st);
         const g = this.gate(st);
         if (!g.ok) return g;
 
         const epoch = this.epoch;
-        this.set({ phase: 'moving', step: n, command: null, message: `段 ${n} へ動かしています…` });
+        this.set({ phase: 'moving', step: n, command: null, message: `ステップ ${n} へ動かしています…` });
         try {
             this.startKeepAlive();          // hold the session before anything is commanded
             const ramps = CAMS.map(cam => {
@@ -767,7 +767,7 @@ export class CamTestController {
             const command: AcceptedCommand = {
                 seq: ++this.seq, intake: st.intake, exhaust: st.exhaust, acceptedAtMs: this.d.now(),
             };
-            this.set({ command, message: `段 ${n} の角度を送りました。届くのを待っています…` });
+            this.set({ command, message: `ステップ ${n} の角度を送りました。届くのを待っています…` });
             const deadline = command.acceptedAtMs + this.o.arrivalTimeoutMs;
             while (this.d.now() < deadline) {
                 if (epoch !== this.epoch) return { ok: false, message: this.s.message };
@@ -796,15 +796,15 @@ export class CamTestController {
         // The app must be seeing both cams now, as for any step: a stage does not begin blind.
         const seen = [...this.readings].reverse().find(r => has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St));
         const newest = this.readings.at(-1);
-        if (!seen || !newest || seen !== newest) return this.refuse('noCams', '両方のカムの実角が読めていません。VANOS の記録で始めてください。', false);
-        if (this.d.now() - seen.atMs > this.o.freshMs) return this.refuse('staleCams', 'カムの実角が古くなっています。', false);
+        if (!seen || !newest || seen !== newest) return this.refuse('noCams', '両方の実際のカム角が読めていません。VANOS の記録で始めてください。', false);
+        if (this.d.now() - seen.atMs > this.o.freshMs) return this.refuse('staleCams', 'カム角の読みが古くなっています。', false);
         // The first gap after a stage change is the stage's own step, not "cannot be followed".
         this.fTrack = { caughtUp: false, samples: 0, allowed: catchUpAllowance(this.o.maxStepDegNoSim, this.o.follow) };
         const b = this.s.plan!.follow!.box;
         const range = `${Math.round(b.rpmMin).toLocaleString('en-US')}〜${Math.round(b.rpmMax).toLocaleString('en-US')} rpm`;
         this.set({
             step: n, phase: this.s.phase === 'armed' ? 'waiting' : this.s.phase,
-            message: `段 ${n}${st.label ? `（${st.label}）` : ''}です。${range} の範囲を一定の踏み具合で通る間、アプリが写しをなぞります。`,
+            message: `ステップ ${n}${st.label ? `（${st.label}）` : ''}です。${range} の範囲をアクセル一定で通る間、アプリがカムを試験用マップの角度に追従させます。`,
         });
         return { ok: true, message: this.s.message };
     }
@@ -898,7 +898,7 @@ export class CamTestController {
                 this.fLastHeldMs = null;
                 this.fSteady = 0;
                 const f = this.s.follow!;
-                this.set({ phase: 'following', follow: { ...f, engagements: f.engagements + 1 }, message: `段 ${st.n}：写しをなぞっています。` });
+                this.set({ phase: 'following', follow: { ...f, engagements: f.engagements + 1 }, message: `ステップ ${st.n}：カムを試験用マップの角度に追従させています。` });
                 this.startKeepAlive();          // hold the session before anything is commanded
                 void this.sendFollow(cam, nextCommand(cam, ist, copy, fo), true);
             }
@@ -964,7 +964,7 @@ export class CamTestController {
         const f = this.s.follow!;
         this.set({
             phase: 'releasing', command: null, follow: { ...f, lastLetGo: { reason, returnMs: null } },
-            message: `${LET_GO_WORDS[reason]}。保持をやめて、カムを DME に返しています…`,
+            message: `${LET_GO_WORDS[reason]}。指令を解除して、カムを DME の制御に戻しています…`,
         });
         if (this.d.quickRelease?.() === 'diagnosticEnded' && this.d.link.endDiagnosticMode) {
             void this.d.link.endDiagnosticMode().catch(() => { /* the wait below decides */ });
@@ -1007,7 +1007,7 @@ export class CamTestController {
             this.set({
                 phase: 'waiting', sent: { intake: null, exhaust: null },
                 follow: { ...f, lastLetGo: { reason: rel.reason, returnMs }, letGoes: f.letGoes + 1, worstReturnMs: Math.max(f.worstReturnMs ?? 0, returnMs) },
-                message: `${LET_GO_WORDS[rel.reason]}。カムは DME のマップに戻りました（${(returnMs / 1000).toFixed(1)} 秒）。段 ${st?.n ?? this.s.step} のまま、次に一定の踏み具合で範囲を通るのを待っています。`,
+                message: `${LET_GO_WORDS[rel.reason]}。カムは DME のマップに戻りました（${(returnMs / 1000).toFixed(1)} 秒）。ステップ ${st?.n ?? this.s.step} のまま、次にアクセル一定で範囲を通るのを待っています。`,
             });
             return;
         }
@@ -1061,7 +1061,7 @@ export class CamTestController {
             this.set({
                 phase: 'stopped', stopReason: reason, command: null, releasedBy: null,
                 sent: { intake: null, exhaust: null },
-                message: `${why}。${ended ? '診断モードを終えて保持を外しました' : '診断モードを終えられませんでした'}。`
+                message: `${why}。${ended ? '診断モードを終えて指令を解除しました' : '診断モードを終えられませんでした'}。`
                     + '記録が無いので、戻ったことは確かめていません。VANOS の記録をもう一度始めて、カムが DME のマップの角度にあることを見てください。',
             });
             return this.state;
@@ -1072,7 +1072,7 @@ export class CamTestController {
             this.set({
                 phase: 'stopped', stopReason: reason, command: null, releasedBy: null,
                 sent: { intake: null, exhaust: null },
-                message: `${why}。通信が途絶えると DME は保持をやめますが、ここからは戻ったことを確かめられません。`
+                message: `${why}。通信が途絶えると DME は指令を解除しますが、ここからは戻ったことを確かめられません。`
                     + 'つなぎ直して、カムが DME のマップの角度にあることを見てください。',
             });
             return this.state;
@@ -1113,9 +1113,9 @@ export class CamTestController {
         }
         this.startFollow();
         // What the samples after the stop showed: still held, let go but not back yet, or nothing.
-        const seen = v.problem === 'stillOverridden' ? '保持が外れませんでした'
-            : v.problem === 'notAtMap' ? '保持は外れましたが、実角がマップの角度に戻りきっていません'
-                : '保持が外れたかどうかを確かめられませんでした（カムの値が読めていません）';
+        const seen = v.problem === 'stillOverridden' ? '指令が解除されませんでした'
+            : v.problem === 'notAtMap' ? '指令は解除されましたが、実際のカム角がマップの角度に戻りきっていません'
+                : '指令が解除されたかどうかを確かめられませんでした（カムの値が読めていません）';
         this.set({
             phase: 'mapFollow', releasedBy: null,
             message: `${why}。${seen}。カムが DME のマップと同じ角度になるよう、マップの角度を送り続けています。`
@@ -1130,7 +1130,7 @@ export class CamTestController {
         this.stopInterrupt = null;
         this.set({
             phase: 'stopped', command: null, releasedBy: null, sent: { intake: null, exhaust: null },
-            message: `${why}。戻るのを確かめている途中で、${cut}。通信が途絶えると DME は保持をやめますが、戻ったことは確かめられていません。`
+            message: `${why}。戻るのを確かめている途中で、${cut}。通信が途絶えると DME は指令を解除しますが、戻ったことは確かめられていません。`
                 + 'つなぎ直して記録を始め、カムが DME のマップの角度にあることを見てください。',
         });
         return this.state;
@@ -1222,15 +1222,15 @@ export class CamTestController {
 
     private arrivedWords(st: CamStep): string {
         const part = (cam: Cam) => (st[cam] === null ? `${cam === 'intake' ? '吸気' : '排気'}はマップのまま` : `${cam === 'intake' ? '吸気' : '排気'} ${st[cam]}°`);
-        return `段 ${st.n} に届きました（${part('intake')}、${part('exhaust')}）。${st.label ?? ''}`.trim();
+        return `ステップ ${st.n} に届きました（${part('intake')}、${part('exhaust')}）。${st.label ?? ''}`.trim();
     }
 
     private arrivalWhy(v: CamVerdict): string {
         switch (v.problem) {
             case 'missing': return '片方のカムが読めていませんでした';
             case 'notLatched': return 'VANOS の準備（EVAN1_ST bit 3）が立っていませんでした';
-            case 'notOverridden': return 'DME が指令に切り替えていませんでした（状態の bit 2 が立たない）';
-            case 'notTracking': return '実角が指令の角度に来ませんでした';
+            case 'notOverridden': return 'DME が指令の角度に切り替えていませんでした（状態の bit 2 が立たない）';
+            case 'notTracking': return '実際のカム角が指令の角度に届きませんでした';
             case 'otherMoving': return 'マップのままのカムが目標から離れていました';
             default: return '指令のあとのサンプルが来ませんでした';
         }

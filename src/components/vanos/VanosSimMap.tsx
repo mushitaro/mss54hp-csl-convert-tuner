@@ -42,7 +42,7 @@ const TEXT = {
         name: { intake: '吸気', exhaust: '排気', overlap: 'オーバーラップ', ve: 'VE' } as Record<Layer, string>,
         view: { base: 'BASE', sim: 'SIMULATION', change: 'CHANGE' } as Record<SimView, string>,
         cells: (n: number) => `変わるセル ${n}`,
-        noteCamBase: (n: string) => `${n}の VANOS マップ（車の BIN、16 × 16）。角度は表示値（吸気 70 + 実角、排気 128 − 実角）。`,
+        noteCamBase: (n: string) => `${n}の VANOS マップ（車の BIN、16 × 16）。角度は表示値（吸気 70 + 実際の角度、排気 128 − 実際の角度）。`,
         noteCamSim: (n: string) => `${n}のマップを、シミュレーションの軸で描く。比べる BASE は、車のマップをこの軸の上で DME の読み方で読んだ値。`,
         noteOverlap: '260 − 吸気 − 排気（表示値）。両方の弁が開いている長さ。二つのマップを DME の読み方で読み、kf_rf_soll と同じ格子に置いた。',
         noteVeBase: '車の BIN の kf_rf_soll（20 × 24）。',
@@ -51,7 +51,7 @@ const TEXT = {
         sel: 'CELL',
         base: 'BASE', simv: 'シミュレーション', change: '変化', same: '変わらない', notComputed: '計算していない — BASE のまま',
         baseOnAxis: 'BASE（車のマップをこの軸の上で）',
-        limits: '計算が言っていないこと',
+        limits: 'この計算では分からないこと',
     },
 } as const;
 

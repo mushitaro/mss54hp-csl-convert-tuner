@@ -77,10 +77,10 @@ export function banksAgree(s: Pick<StepRatio, 'bankRatios'>): boolean | null {
 
 export function writeGate(step: StepRatio, all: readonly StepRatio[], tableNow: string, sim: GateSim | null): WriteGate {
     if (step.pull) return no('全開の加速から読んだ値は、シミュレーションと比べるだけで、書き込みには使いません（この読み方を実車で確かめるまで）');
-    if (!step.table) return no('どの表の上で測った段か記録が無いので、書き込みには使いません');
-    if (step.table !== tableNow) return no('この段は、車がいま持っている表とは別の表の上で測ったものです');
-    if (step.ratio === null || step.rpm === null || step.ro === null) return no(step.missing ?? '空気の比がまだ出ていません');
-    if (step.intake === null && step.exhaust === null) return no('マップと同じ角度の段なので、書くものがありません');
+    if (!step.table) return no('どの表で測ったステップかの記録が無いので、書き込みには使いません');
+    if (step.table !== tableNow) return no('このステップは、車にいま入っている表とは別の表で測ったものです');
+    if (step.ratio === null || step.rpm === null || step.ro === null) return no(step.missing ?? '空気量の比がまだ出ていません');
+    if (step.intake === null && step.exhaust === null) return no('マップと同じ角度のステップなので、書くものがありません');
 
     const group = runsOf(step, all);
     const runs = group.map(r => r.pct);
@@ -89,7 +89,7 @@ export function writeGate(step: StepRatio, all: readonly StepRatio[], tableNow: 
     }
     const agree = group.map(r => r.banks);
     if (agree.some(a => a === null)) return no('左右のバンクの λ 積分器が両方そろっていない回があります。両方そろった記録で比べてから書けます', runs.length);
-    if (agree.some(a => a === false)) return no('左右のバンクで、空気の増減の向きが逆になった回があります。書かずに、もう一度比べてください', runs.length);
+    if (agree.some(a => a === false)) return no('左右のバンクで、空気量の増減の向きが逆になった回があります。書かずに、もう一度比べてください', runs.length);
 
     const mean = runs.reduce((a, b) => a + b, 0) / runs.length;
     const ratio = 1 + mean / 100;
@@ -100,12 +100,12 @@ export function writeGate(step: StepRatio, all: readonly StepRatio[], tableNow: 
         && (step.pass ? Math.abs(r.rpm - step.rpm!) <= 1 && Math.abs(r.ro - step.ro!) <= 0.1
             : Math.abs(r.rpm - step.rpm!) <= 2 * WRITE_GATE.rpm && Math.abs(r.ro - step.ro!) <= Math.max(WRITE_GATE.ro, r.ro >= 85 ? 100 : 0))) : undefined;
     if (row && row.models.length) {
-        if (row.split) return no('二つのモデルで、空気が増えるか減るかの向きが割れている所です。書かずに、測る点として残します', runs.length);
+        if (row.split) return no('二つのモデルで、空気量が増えるか減るかが食い違う所です。書かずに、測る点として残します', runs.length);
         if (row.between || row.models.some(m => mayWrite(m.grade, m.estimatePct, true))) return ok;
         const words = [...new Set(row.models.map(m => VERDICT_WORDS[m.grade.verdict].ja))].join('・');
-        return no(`シミュレーションと比べた結果が「${words}」です。書けるのは、合ったとき、車の方が同じ向きに大きかったとき、二つのモデルの間に入ったときです`, runs.length);
+        return no(`シミュレーションと比べた結果が「${words}」です。書けるのは、合ったとき、実車の方が同じ向きに大きかったとき、二つのモデルの間に入ったときです`, runs.length);
     }
-    if (row && row.missing === REFERENCE_STEP_WORDS) return no('マップと同じ角度の段なので、書くものがありません', runs.length);
+    if (row && row.missing === REFERENCE_STEP_WORDS) return no('マップと同じ角度のステップなので、書くものがありません', runs.length);
 
     // No simulation for these angles: the car's own ratio, when the runs agree with each other.
     const g = grade(mean, runs);

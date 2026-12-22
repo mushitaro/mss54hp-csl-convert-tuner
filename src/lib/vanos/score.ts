@@ -119,7 +119,7 @@ function nearestFill(est: Pick<VanosEstimate, 'fill'>, rpm: number, ro: number) 
 const ANGLE_TOL = 0.75;
 
 /** A step that commanded the map's own angles: what the other steps are measured against. */
-export const REFERENCE_STEP_WORDS = 'マップと同じ角度を指令した段（比べる元。比は 1 に近いはず）';
+export const REFERENCE_STEP_WORDS = 'マップと同じ角度を指令したステップ（比べる基準。比は 1 に近いはず）';
 
 /** Group step 1's held steps by cell and angles and grade each group against the estimate. */
 export function scoreSteps(est: Pick<VanosEstimate, 'fill'> | null, steps: StepRatio[], opts = SCORE_DEFAULTS): ScoreRow[] {
@@ -192,7 +192,7 @@ export function summaryLine(rows: ScoreRow[]): string {
         return Math.abs(hi - lo) < 0.05 ? `${f(lo)} %` : `${f(lo)}〜${f(hi)} %`;
     };
     const span = Math.min(...rpms) === Math.max(...rpms) ? `${rpms[0]} 回転` : `${Math.min(...rpms)}〜${Math.max(...rpms)} 回転`;
-    return `カム角の試験：${span}で、空気は ${range(car)} 変わりました。` + (est.length ? `シミュレーションは ${range(est)} でした。` : '比べられるシミュレーションはありません。');
+    return `カム角の試験：${span}で、空気量は ${range(car)} 変わりました。` + (est.length ? `シミュレーションは ${range(est)} でした。` : '比べられるシミュレーションはありません。');
 }
 
 export const VERDICT_WORDS: Record<Verdict, { ja: string; en: string }> = {

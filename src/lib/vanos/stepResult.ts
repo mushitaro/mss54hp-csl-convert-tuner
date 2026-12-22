@@ -112,8 +112,8 @@ export interface PassVisit { ratio: number; samples: number; bankRatios?: number
 /** Which way the air went on a pull: more, less, or not told (the range includes zero). */
 export type PullDirection = 'more' | 'less' | null;
 export const PULL_WORDS: Record<'more' | 'less' | 'unknown', { ja: string; en: string }> = {
-    more: { ja: '空気が増えた', en: 'more air' },
-    less: { ja: '空気が減った', en: 'less air' },
+    more: { ja: '空気量が増えた', en: 'more air' },
+    less: { ja: '空気量が減った', en: 'less air' },
     unknown: { ja: '増えたか減ったか分からない', en: 'too small to tell' },
 };
 
@@ -242,20 +242,20 @@ function pullResult(out: StepRatio, point: Point, free: StepSample[], inWindow: 
     if (r.value !== null) { out.ratio = r.value; return out; }
     const rpm = Math.round(point.rpm).toLocaleString('en-US');
     const slower = 'もっとゆっくり回転が上がるギアで、もっと低い回転数から全開にすると決まる';
-    const range = loPct !== null && hiPct !== null ? `空気の変化は ${signed(loPct)} 〜 ${signed(hiPct)} % の間` : '';
+    const range = loPct !== null && hiPct !== null ? `空気量の変化は ${signed(loPct)} 〜 ${signed(hiPct)} % の間` : '';
     if (r.base.n === 0) out.missing = `マップの角度のままの全開の加速が ${rpm} rpm を通っていない（先に、マップの角度で同じ加速をする）`;
     else if (r.base.lo === null || r.base.hi === null) {
         const way = r.base.lo === null && r.base.hi !== null ? '下がり続けていた（全開の燃料の表が濃い）' : r.base.hi === null && r.base.lo !== null ? '上がり続けていた（全開の燃料の表が薄い）' : '向きを変えていない';
-        out.missing = `マップの角度の加速で、${rpm} rpm のあたりで λ 積分器が${way}ので、比べる元が決まらない。先に VE モードで全開の表を合わせるか、${slower}`;
+        out.missing = `マップの角度の加速で、${rpm} rpm のあたりで λ 積分器が${way}ので、比べる基準が決まらない。先に VE モードで全開の表を合わせるか、${slower}`;
     }
-    else if (r.held.n === 0) out.missing = `この段の全開の加速が ${rpm} rpm を通っていない`;
-    else if (r.noValue === 'fewPulls') out.missing = `全開の加速：${range}。値にするには、マップの角度で ${PULL_RANGE_DEFAULTS.minPulls} 本、この段で ${PULL_RANGE_DEFAULTS.minPulls} 本の加速が要る（いまはマップの角度 ${r.base.pulls} 本、この段 ${r.held.pulls} 本）`;
+    else if (r.held.n === 0) out.missing = `このステップの全開の加速が ${rpm} rpm を通っていない`;
+    else if (r.noValue === 'fewPulls') out.missing = `全開の加速：${range}。値にするには、マップの角度で ${PULL_RANGE_DEFAULTS.minPulls} 本、このステップで ${PULL_RANGE_DEFAULTS.minPulls} 本の加速が要る（いまはマップの角度 ${r.base.pulls} 本、このステップ ${r.held.pulls} 本）`;
     else if (r.noValue === 'fewBounds') out.missing = `全開の加速：${range}。${rpm} rpm のあたりで読めたサンプルが少ないので、値にはしない。同じ加速を足す`;
-    else if (r.noValue === 'banksApart') out.missing = `全開の加速：二つのバンクの読みが ${Math.round(PULL_RANGE_DEFAULTS.bankGap * 100)} ポイントより離れているので、値にはしない（${range}）`;
-    else if (loPct !== null && hiPct !== null) out.missing = `全開の加速：${range}（幅が ${Math.round(PULL_RANGE_DEFAULTS.maxWidth * 100)} ポイントを超えるので、値にはしない）。同じ加速を足すか、${slower}`;
-    else if (loPct !== null) out.missing = `全開の加速：空気の変化は ${signed(loPct)} % 以上（上は分からない。λ 積分器が ${rpm} rpm を過ぎても上がり続けていた）。${slower}`;
-    else if (hiPct !== null) out.missing = `全開の加速：空気の変化は ${signed(hiPct)} % 以下（下は分からない。λ 積分器が ${rpm} rpm を過ぎても下がり続けていた）。${slower}`;
-    else out.missing = `この段の加速では、${rpm} rpm のあたりで λ 積分器から空気の変化を読み取れなかった（読みが食い違うか、向きを変えた所が無い）`;
+    else if (r.noValue === 'banksApart') out.missing = `全開の加速：二つのバンクの値が ${Math.round(PULL_RANGE_DEFAULTS.bankGap * 100)} ポイントより離れているので、値にはしない（${range}）`;
+    else if (loPct !== null && hiPct !== null) out.missing = `全開の加速：${range}（範囲の広さが ${Math.round(PULL_RANGE_DEFAULTS.maxWidth * 100)} ポイントを超えるので、値にはしない）。同じ加速を足すか、${slower}`;
+    else if (loPct !== null) out.missing = `全開の加速：空気量の変化は ${signed(loPct)} % 以上（上は分からない。λ 積分器が ${rpm} rpm を過ぎても上がり続けていた）。${slower}`;
+    else if (hiPct !== null) out.missing = `全開の加速：空気量の変化は ${signed(hiPct)} % 以下（下は分からない。λ 積分器が ${rpm} rpm を過ぎても下がり続けていた）。${slower}`;
+    else out.missing = `このステップの加速では、${rpm} rpm のあたりで λ 積分器から空気量の変化を読み取れなかった（読んだ値が食い違うか、向きを変えた所が無い）`;
     return out;
 }
 
@@ -282,15 +282,15 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
             const full = !!point && point.ro >= o.fullLoadRo;
             const rpm = point ? Math.round(point.rpm).toLocaleString('en-US') : '';
             if (full) {
-                out.missing = `全開で ${rpm} rpm に、λ 積分器が向きを変えてからの記録が足りない（${held.length} 回。${o.minSamples} 回要る）。回転数をもっと長く保つ`;
+                out.missing = `全開で ${rpm} rpm に、λ 積分器が向きを変えてからの記録が足りない（${held.length} 回。${o.minSamples} 回要る）。この回転数のあたりを、もっとゆっくり通る`;
             } else {
                 // One unbroken stretch at the point long enough for a turn means the hold was too
                 // short for the integrator; none means the engine did not stay at the point.
                 const longest = Math.max(0, ...stretches.map(x => x.n));
                 out.missing = !point || inWindow.length < o.minSamples
-                    ? `この段で、カムが指令の角度にある間の記録が足りない（${inWindow.length} 回。${o.minSamples} 回要る）。段をもっと長く保つ`
+                    ? `このステップで、カムが指令の角度にある間の記録が足りない（${inWindow.length} 回。${o.minSamples} 回要る）。このステップの記録をもっと長くとる`
                     : longest >= o.minSamples
-                        ? `${rpm} rpm、RO ${point.ro.toFixed(0)} で、λ 積分器が向きを変えてからの記録が足りない（${held.length} 回。${o.minSamples} 回要る）。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、段をもっと長く保つ`
+                        ? `${rpm} rpm、RO ${point.ro.toFixed(0)} で、λ 積分器が向きを変えてからの記録が足りない（${held.length} 回。${o.minSamples} 回要る）。積分器は 1 秒に約 ${Math.round(o.integratorPerS * 100)} % しか動かないので、このステップの記録をもっと長くとる`
                         : `${rpm} rpm、RO ${point.ro.toFixed(0)} に続けていた記録が足りない（${longest} 回。${o.minSamples} 回要る）。回転数か開度が動いた`;
             }
             return out;
@@ -298,7 +298,7 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
         const rpms = held.map(s => s.rpm);
         out.rpm = mean(rpms);
         out.ro = mean(held.map(s => s.ro));
-        if (Math.max(...rpms) - Math.min(...rpms) > o.maxRpmSpread) { out.missing = '段の間に回転数が動いた（一つの点で測れていない）'; return out; }
+        if (Math.max(...rpms) - Math.min(...rpms) > o.maxRpmSpread) { out.missing = 'ステップの間に回転数が動いた（一つの点で測れていない）'; return out; }
         const base = atPoint(free, point!, -Infinity, o);
         out.baseN = base.length;
         if (base.length < o.minSamples) { out.missing = `同じ回転数と開度を、マップの角度のままで走った記録が足りない（${base.length} 回。${o.minSamples} 回要る）。この表を書いたあとの記録だけを使う`; return out; }

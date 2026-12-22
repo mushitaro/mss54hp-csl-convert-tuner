@@ -136,7 +136,7 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
             const cell = nearestVanosCell(img, cam, step.rpm, step.ro, axesFor(img, cam, active));
             add.push({
                 id: `${cam}:${cell.row}:${cell.col}`, cam, row: cell.row, col: cell.col, degKw: deg, table: fp,
-                ratio: gate.ratio, why: `カム角を比べた段 ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %、${gate.runs} 回の平均）`,
+                ratio: gate.ratio, why: `カム角を比べたステップ ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %、${gate.runs} 回の平均）`,
             });
         }
         setRestore(null);
@@ -158,7 +158,7 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
         if (!snap) return target === 'beforeTest' ? 'この車の「試験の前」がまだ記録されていない' : 'この車の「一つ前」がまだ無い（VANOS の書き込みがまだ無い）';
         const cur = new Uint8Array(source);
         const tgt = withTables(cur, snap);
-        if (!tgt) return '記録が壊れている（読み戻した表が記録の指紋と合わない）';
+        if (!tgt) return '記録が壊れている（読み戻した表が記録のハッシュと合わない）';
         const p = restorePlan(cur, tgt, target === 'beforeTest' ? '試験の前に戻す' : '一つ前に戻す');
         // The three tables are written back whole. Whatever else was written into them since (a VE
         // correction of kf_rf_soll) goes back with them, and the person has to know before arming.
