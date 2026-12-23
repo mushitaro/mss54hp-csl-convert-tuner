@@ -338,7 +338,7 @@ console.log('\n[who reads an estimate of version 2: the three VANOS tabs, the pa
     // Look-only readers (the layers, the tabs' shared state) and the page; none of them writes. The
     // write is CHANGE's (useVanosChange), which takes only the breakpoints through the page.
     const allowed = ['src/components/vanos/shared.tsx', 'src/components/vanos/VanosFieldTest.tsx', 'src/components/vanos/VanosDifference.tsx',
-        'src/components/vanos/VanosSimMap.tsx', 'src/hooks/useVanosTabs.ts', 'src/lib/vanos/simLayers.ts', 'src/app/page.tsx', 'src/lib/vanos/notebookEstimate.ts'];
+        'src/components/vanos/VanosSimMap.tsx', 'src/components/vanos/fieldTestCells.ts', 'src/components/vanos/flowStandIn.ts', 'src/hooks/useVanosTabs.ts', 'src/lib/vanos/simLayers.ts', 'src/app/page.tsx', 'src/lib/vanos/notebookEstimate.ts'];
     check('only the VANOS tabs, the page and the notebook reader import it', importers.every(f => allowed.includes(f)), importers.join(', '));
     check('the single VANOS panel is gone (three tabs)', !existsSync('src/components/VanosPanel.tsx') && !existsSync('src/components/VanosStudy.tsx'));
     check('the study of version 1 is gone (one format)', !existsSync('src/lib/vanos/study.ts') && !existsSync('src/lib/vanos/vanos_study.schema.json'));
