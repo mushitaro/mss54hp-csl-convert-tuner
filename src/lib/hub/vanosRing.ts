@@ -31,7 +31,7 @@ interface Facts {
     unsaved: boolean;
     /** DIFFERENCE has something to write. */
     canWrite: boolean;
-    /** The car holds the last VANOS write; its adaptations are still the old map's, or were reset. */
+    /** A write just reached the car; its adaptations are still the old map's, or were reset. */
     written: 'learned' | 'reset' | null;
     /** DIFFERENCE shows a result of this session's own drive. */
     hasResult: boolean;
@@ -59,7 +59,8 @@ export function vanosRing(f: Facts): VanosRing {
     if (f.tab === 'vanosdiff') {
         if (f.unsaved) return ring('SAVE', 'save');
         // After a write: clear what the DME learned on the old map, then drive.
-        if (f.written && !f.hasResult) return f.written === 'learned' ? ring('RESET', 'reset') : ring('LOG', 'log');
+        if (f.written === 'learned' && (!f.hasResult || !f.canWrite)) return ring('RESET', 'reset');
+        if (f.written && !f.hasResult) return ring('LOG', 'log');
         return ring('WRITE', 'write', { disabled: !f.canWrite });
     }
     switch (f.screen) {

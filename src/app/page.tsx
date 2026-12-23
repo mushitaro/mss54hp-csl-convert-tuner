@@ -5137,6 +5137,7 @@ export default function Home() {
       sessionId: () => activeSessionId,
       loadRuns: vanosLoadRuns,
       checkAfterWrite: () => vanosChange.checkAfterWrite,
+      afterWrite: () => vanosDiff.written,
       setToday: (today) => { vanosTabs.setToday(today); },
       // CHANGE, asked the way the DIFFERENCE screen asks it (VanosDifference: the write rule with the
       // simulation's cells), so the voice's write data is the screen's.
@@ -6117,14 +6118,17 @@ export default function Home() {
 
   /** FIELD TEST and DIFFERENCE have a ring of their own: one word, the step that is next, and no
    *  wings beside it (owner, 2026-12-23). Null on every other tab. */
+  const vanosWrittenAt = vanosDiff.writtenAt ? Date.parse(vanosDiff.writtenAt)
+    : vanosRunLength === 0 && !currentSession?.hasLog ? parentSession?.flashHistory?.findLast(f => f.tuned)?.at ?? null : null;
   const vanosRingState = logProcess === 'VANOS' && (activeTab === 'vanostest' || activeTab === 'vanosdiff')
     ? vanosRing({
       tab: activeTab, connected: vanosConnected, recording: vanosRecording, screen: vanosView.screen,
       asking: !!vanosFlow.prepared, unsaved: vanosRunUnsaved,
       canWrite: writeChangesCar || vanosDiff.writable > 0 || vanosDiff.screen === 'after',
-      written: !vanosDiff.writtenAt ? null
-        : currentSession?.adaptationResets?.some(x => x.at > Date.parse(vanosDiff.writtenAt!)) ? 'reset' : 'learned',
-      hasResult: vanosDiff.screen === 'after' || vanosDiff.cells.length > 0,
+      // The ALPHA-N correction asks for the same reset: its session starts from the one that wrote it.
+      written: vanosWrittenAt === null ? null
+        : currentSession?.adaptationResets?.some(x => x.at > vanosWrittenAt) ? 'reset' : 'learned',
+      hasResult: vanosDiff.screen === 'after' || (vanosDiff.cells.length > 0 && vanosDiff.screen !== 'written' && vanosDiff.screen !== 'fewData'),
       toSend: vanosDiff.screen === 'versions' && !!syncLook && !syncLook.disabled && sync.pending.length > 0,
     })
     : null;

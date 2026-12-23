@@ -124,7 +124,9 @@ export async function prepareWrite(w: WritePrepBridge | null, change: () => Vano
         return {
             prepared: true, what, cam, cells, tableCells: plan.cells.length,
             said: `${CAM_JA[cam]} ${picked.length} セルと、同じ範囲の ALPHA-N を用意しました。${PRESS}`
-                + (others.length ? `${others.map(x => CAM_JA[x]).join('と')}カムにも書き込めるセルがあります。こちらは、次の書き込みで用意します。` : ''),
+                // The other cam's results were measured on the tables this write replaces: the write
+                // rule does not take them afterwards (writeGate: measured on another table).
+                + (others.length ? `${others.map(x => CAM_JA[x]).join('と')}カムにも測定の結果がありますが、一緒には書き込めません。${others.map(x => CAM_JA[x]).join('と')}カムは、この書き込みのあとに、もう一度測定してから書き込みます。` : ''),
             wrote: false,
         };
     }

@@ -9,10 +9,17 @@
  *     air change after the write = corrected kf_rf_soll ÷ kf_rf_soll before the write − 1
  *
  * It is a number only where the record after the write corrected that kf_rf_soll cell; a cell the
- * driving did not reach has none, and is not filled in from what the write assumed. Pure.
+ * driving did not reach has none, and is not filled in from what the write assumed.
+ *
+ * A write that also replaced the map's breakpoints (the simulation's axis rebuild; the first write
+ * of a car usually is one) re-laid every cell, so "the cell before" is no cell of the old map. The
+ * angle before is then the old map read at the new point, the way the rebuild itself reads it
+ * (change.ts `rebuildOnAxes`: bilinear, whole degrees). A point where the new map holds exactly
+ * that was only re-laid; one that differs is what the write changed (found by the screens,
+ * 2026-12-23: with the rebuild on, the first write showed no result at all). Pure.
  */
-import { readRfAxes, readRfGrid, readVanosAxes } from './change';
-import { readVanosMap } from './vanosMaps';
+import { readRfAxes, readRfGrid, readVanosAxes, rebuildOnAxes } from './change';
+import { readVanosMap, VANOS_MAP_LAYOUT } from './vanosMaps';
 
 type Cam = 'intake' | 'exhaust';
 
@@ -63,10 +70,13 @@ export function afterWriteResult(
         const a = readVanosMap(before, cam), b = readVanosMap(now, cam);
         if (!a || !b) continue;
         const ax = readVanosAxes(now, cam);
-        // A write that moved the axes re-laid the whole map: its cells are not one cell's change.
-        if (ax.rpm.some((v, i) => v !== a.rpm[i]) || ax.ro.some((v, i) => Math.abs(v - a.load[i]) > 1e-9)) continue;
+        // The old map on the breakpoints the car has now: its own cells when the axes did not move.
+        const L = VANOS_MAP_LAYOUT[cam];
+        const rawY = Array.from({ length: L.n }, (_, i) => (now[L.y + 2 * i] << 8) | now[L.y + 2 * i + 1]);
+        const laid = rebuildOnAxes(before, cam, ax.rpm, rawY);
+        if (!laid) continue;
         b.values.forEach((line, row) => line.forEach((to, col) => {
-            const from = a.values[row][col];
+            const from = laid[row * L.n + col];
             if (to === from) return;
             const rpm = ax.rpm[col], ro = ax.ro[row];
             const r = nearest(rfAx.ro, ro), c = nearest(rfAx.rpm, rpm);

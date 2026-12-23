@@ -4,8 +4,9 @@ import { useCallback, useMemo, useState } from 'react';
 import type { VanosChange } from '@/hooks/useVanosChange';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import { onMapOf, type CamChoice } from '@/components/vanos/fieldTestCells';
-import { afterWrite, compareVersions, resultCells, versionBefore, type AfterWrite, type ChangeChoice, type ResultCell, type Versions } from '@/components/vanos/differenceCells';
+import { afterView, compareVersions, resultCells, simChange, versionBefore, type AfterView, type ChangeChoice, type ResultCell, type Versions } from '@/components/vanos/differenceCells';
 import type { VEMap } from '@/lib/types';
+import { afterWriteResult, type AfterWrite } from '@/lib/vanos/afterWrite';
 import type { Cam } from '@/lib/vanos/camCommand';
 import { tablesFingerprint, withTables, type VanosRow } from '@/lib/vanos/change';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
@@ -48,7 +49,9 @@ export interface DifferenceView {
     showPlan: (on: boolean) => void;
     /** When this car's VANOS tables were last written, while it still holds that write. */
     writtenAt: string | null;
-    after: AfterWrite | null;
+    after: AfterView | null;
+    /** The same, cell by cell, with the ones the drive did not reach: what the assistant reads. */
+    written: AfterWrite | null;
     versions: Versions | null;
     /** From the versions to the cells, and back. */
     showCells: (on: boolean) => void;
@@ -87,12 +90,15 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
         const last = history.at(-1);
         return binary && last?.after === tablesFingerprint(new Uint8Array(binary)) ? last : null;
     }, [binary, history]);
-    const after = useMemo(() => {
-        if (!est || !binary || !written || !corrected) return null;
+    const result = useMemo(() => {
+        if (!est || !binary || !written) return null;
         const now = new Uint8Array(binary);
         const before = withTables(now, written);
-        return before ? afterWrite(est, before, now, corrected, accepted) : null;
+        return before && afterWriteResult(before, now,
+            corrected && accepted && { grid: corrected.data, measured: (r, c) => !!accepted[r]?.[c] },
+            (cam, rpm, ro, from, to) => simChange(est, cam, rpm, ro, from, to));
     }, [est, binary, written, corrected, accepted]);
+    const after = useMemo(() => (est && result ? afterView(est, result) : null), [est, result]);
 
     const prepare = useCallback(() => {
         if (choice !== 'full' && takeWriteCells(list, choice)) setArmed(true);
@@ -119,6 +125,6 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     return {
         screen, cells, writable, choice, setChoice, open,
         setOpen: c => setOpenAt(c && { cam: c.cam, rpm: c.rpm, ro: c.ro }),
-        planChoice, setPlanChoice, showPlan: setPlanOn, writtenAt: written?.at ?? null, after, versions, showCells, prepare, inWrite,
+        planChoice, setPlanChoice, showPlan: setPlanOn, writtenAt: written?.at ?? null, after, written: result, versions, showCells, prepare, inWrite,
     };
 }

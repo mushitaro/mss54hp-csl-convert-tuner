@@ -1,4 +1,4 @@
-import type { VEMap } from '@/lib/types';
+import type { AfterWrite } from '@/lib/vanos/afterWrite';
 import type { Cam } from '@/lib/vanos/camCommand';
 import { readRfAxes, readRfGrid, readVanosAxes, type ChangePlan, type ChangeTable, type VanosAxes } from '@/lib/vanos/change';
 import { degKwToDisplay, displayToDegKw } from '@/lib/vanos/estimate';
@@ -178,34 +178,41 @@ export function blockOf(t: TableChange): { rows: number[]; cols: number[] } {
 
 // ---- after a write -----------------------------------------------------------------------------
 
-export interface AfterCell { cam: Cam; rpm: number; ro: number; airPct: number; simPct: number | null }
-export interface AfterWrite { cells: AfterCell[]; meanPct: number; simPct: number | null }
+export interface AfterView {
+    /** The written cells the drive after the write gave a value. */
+    cells: { cam: Cam; rpm: number; ro: number; airPct: number }[];
+    meanPct: number;
+    simPct: number | null;
+}
 
-/**
- * The air at each cell the write changed: the ALPHA-N table corrected from the drive after it, over
- * the table before the write. Only where the drive gave the table a value (`accepted`).
- */
-export function afterWrite(est: VanosEstimateV2, before: Uint8Array, now: Uint8Array, corrected: VEMap | null, accepted: boolean[][] | null): AfterWrite | null {
-    if (!corrected || !accepted) return null;
-    const rf = readRfAxes(before);
-    // The same bilinear reading the DME makes of a map; the values here are air, not degrees.
-    const air = (rpm: number[], load: number[], values: number[][], r: number, l: number) => vanosMapTarget({ cam: 'intake', rpm, load, values }, r, l);
-    const near = (xs: readonly number[], v: number) => xs.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(xs[b] - v) ? i : b), 0);
-    const grid = readRfGrid(before);
-    const cells = est.test.cells.flatMap((c): AfterCell[] => {
-        const was = readVanosMap(before, c.cam), is = readVanosMap(now, c.cam);
-        if (!was || !is) return [];
-        const from = vanosMapTarget(was, c.rpm, c.ro), to = vanosMapTarget(is, c.rpm, c.ro);
-        if (Math.abs(to - from) < 1) return [];
-        if (!accepted[near(corrected.yAxis, c.ro)]?.[near(corrected.xAxis, c.rpm)]) return [];
-        const old = air(rf.rpm, rf.ro, grid, c.rpm, c.ro);
-        if (!(old > 0)) return [];
-        const angle = degKwToDisplay(c.cam, to);
-        const at = c.steps.filter(s => s.expected).sort((a, b) => Math.abs(a.angle_display - angle) - Math.abs(b.angle_display - angle))[0]?.expected;
-        return [{ cam: c.cam, rpm: c.rpm, ro: c.ro, airPct: (air(corrected.xAxis, corrected.yAxis, corrected.data, c.rpm, c.ro) / old - 1) * 100, simPct: at ? (at.min_pct + at.max_pct) / 2 : null }];
+/** The simulation's air change when a cam goes from one angle to another at a cell, %. Its test steps
+ *  are against the car's own angle; between two of them the line, outside them nothing. */
+export function simChange(est: VanosEstimateV2, cam: Cam, rpm: number, ro: number, fromKw: number, toKw: number): number | null {
+    const cell = est.test.cells.find(c => c.cam === cam && sameCell(c, { rpm, ro }));
+    if (!cell) return null;
+    const line = [{ at: cell.car_angles[cam], pct: 0 }, ...cell.steps.flatMap(s => (s.role === 'test' && s.expected ? [{ at: s.angle_display, pct: (s.expected.min_pct + s.expected.max_pct) / 2 }] : []))]
+        .sort((a, b) => a.at - b.at);
+    const read = (kw: number) => {
+        const v = degKwToDisplay(cam, kw), end = line.length - 1;
+        if (v < line[0].at - 1 || v > line[end].at + 1) return null;
+        const i = Math.min(Math.max(line.findIndex(p => p.at >= v), 1), end);
+        if (end === 0) return line[0].pct;
+        const a = line[i - 1], b = line[i];
+        return b.at === a.at ? a.pct : a.pct + Math.min(1, Math.max(0, (v - a.at) / (b.at - a.at))) * (b.pct - a.pct);
+    };
+    const from = read(fromKw), to = read(toKw);
+    return from === null || to === null ? null : ((1 + to / 100) / (1 + from / 100) - 1) * 100;
+}
+
+/** afterWrite.ts's result as the screen shows it; null while the drive reached none of the cells. */
+export function afterView(est: VanosEstimateV2, r: AfterWrite): AfterView | null {
+    const cells = r.cells.flatMap(c => {
+        if (c.airPct === null) return [];
+        // The map's breakpoint (RO 10.9985) under the simulation's name for it (RO 11).
+        const at = est.test.cells.find(x => x.cam === c.cam && sameCell(x, c)) ?? c;
+        return [{ cam: c.cam, rpm: at.rpm, ro: at.ro, airPct: c.airPct }];
     });
-    if (!cells.length) return null;
-    return { cells, meanPct: mean(cells.map(c => c.airPct))!, simPct: mean(cells.flatMap(c => (c.simPct === null ? [] : [c.simPct]))) };
+    return cells.length ? { cells, meanPct: r.meanAirPct ?? mean(cells.map(c => c.airPct))!, simPct: r.meanSimPct } : null;
 }
 
 // ---- two versions of the simulation --------------------------------------------------------------

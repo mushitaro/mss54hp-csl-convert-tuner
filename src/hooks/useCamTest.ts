@@ -28,7 +28,7 @@ import { camStateOf, type Cam } from '@/lib/vanos/camCommand';
 import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
 import { tablesFingerprint } from '@/lib/vanos/change';
 import { stepRatios, STEP_RESULT_DEFAULTS, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
-import { passResults, stepVisits, PASS_RESULT_DEFAULTS, type PassSample } from '@/lib/vanos/passResult';
+import { passResults, referenceVisits, stepVisits, PASS_RESULT_DEFAULTS, type PassSample } from '@/lib/vanos/passResult';
 import { cellAngle } from '@/lib/vanos/follow';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 
@@ -376,6 +376,7 @@ class CamTestHost {
         // it (which stretch, which stage, whether the cam was at the copy, which cell it counts for).
         const tick = this.controller.followTick;
         if (tick?.following) {
+            this.noteFollowed(tick.cam, tick.stage, tick.step);
             const now = performance.now();
             if (this.lastFollowAt !== null && now - this.lastFollowAt < 3000) this.followPeriods.push(now - this.lastFollowAt);
             this.lastFollowAt = now;
@@ -420,9 +421,51 @@ class CamTestHost {
             && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null
             && Math.abs(r[cam]! - vanosMapTarget(map, r.rpm, r.ro)) > 0.75);
     }
-    /** Held and pulled steps (stepResult.ts), then the part-load results read by visits (passResult.ts). */
+    /**
+     * Every (cell, changed angle) the app has followed a test map at, by the tables the car held:
+     * a place a stage was driven for and never counted at has no sample to make a result of, and
+     * would be missing from the results without a word (found 2026-12-23, when a simulated drive
+     * left one angle of one place with no counted sample: the table showed the place's other angle
+     * and nothing for this one).
+     */
+    private followed = new Map<string, { table: string | null; cam: Cam; rpm: number; ro: number; angle: number; step: number }>();
+    private followedAt = '';
+    private noteFollowed(cam: Cam, stage: number, step: number) {
+        const at = `${this.planSeq}:${stage}:${this.table}`;
+        if (at === this.followedAt) return;
+        this.followedAt = at;
+        for (const c of this.controller.state.plan?.follow?.cells ?? []) {
+            const angle = cellAngle(c, stage);
+            if (Math.abs(angle - c.car) <= PASS_RESULT_DEFAULTS.angleDeg) continue;
+            const k = `${this.table}|${cam}|${c.rpm}|${c.ro}|${Math.round(angle * 10) / 10}`;
+            if (!this.followed.has(k)) this.followed.set(k, { table: this.table, cam, rpm: c.rpm, ro: c.ro, angle, step });
+        }
+    }
+    /** Held and pulled steps (stepResult.ts), then the part-load results read by visits (passResult.ts),
+     *  then a row for each followed angle of a place that no sample was counted for. */
     results(): StepRatio[] {
-        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now()), ...passResults(this.counted())];
+        const samples = this.counted();
+        const passes = passResults(samples);
+        const none: StepRatio[] = [];
+        if (this.followed.size) {
+            const need = PASS_RESULT_DEFAULTS.minVisits;
+            const refs = referenceVisits(samples);
+            for (const f of this.followed.values()) {
+                if (passes.some(r => r.pass?.cam === f.cam && (r.table ?? null) === f.table && r.rpm === f.rpm && r.ro === f.ro && Math.abs((r[f.cam] ?? NaN) - f.angle) < 0.06)) continue;
+                const base = refs.find(r => r.cam === f.cam && r.table === f.table && r.rpm === f.rpm && r.ro === f.ro)?.visits ?? 0;
+                const where = `${Math.round(f.rpm).toLocaleString('en-US')} rpm・RO ${f.ro}`;
+                none.push({
+                    n: f.step, intake: f.cam === 'intake' ? f.angle : null, exhaust: f.cam === 'exhaust' ? f.angle : null,
+                    rpm: f.rpm, ro: f.ro, heldN: 0, baseN: 0, ratio: null,
+                    missing: base < need
+                        ? `${where} を、車のマップの角度のまま（基準のステップ）で通ったのが ${base} 回です。${need} 回そろうと比べられます`
+                        : `${where} を、この角度で通ったのが 0 回です。${need} 回そろうと比べられます`,
+                    ...(f.table ? { table: f.table } : {}),
+                    pass: { cam: f.cam, cell: { rpm: f.rpm, ro: f.ro }, visits: [], baseVisits: base },
+                });
+            }
+        }
+        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now()), ...passes, ...none];
     }
     /** The samples taken while following, for a screen that shows the visits so far. */
     passSamples(): readonly PassSample[] { return this.counted(); }

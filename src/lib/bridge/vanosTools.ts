@@ -46,6 +46,7 @@ import type { VanosMap } from '@/lib/vanos/vanosMaps';
 import { egtNotice } from '@/lib/vanos/baseline';
 import { STOP_LIMITS } from '@/lib/vanos/camCommand';
 import type { TodaysChecks } from '@/lib/vanos/checks';
+import type { AfterWrite } from '@/lib/vanos/afterWrite';
 import type { FlowStep } from '@/lib/vanos/flowStep';
 import { mismatchWords } from '@/lib/vanos/match';
 import type { IdleRecord, UndoneStretch } from '@/hooks/useCamTest';
@@ -81,6 +82,8 @@ export interface VanosBridge {
     maps?(): { intake: VanosMap; exhaust: VanosMap } | null;
     /** The points the last VANOS write asked to drive to (useVanosChange `checkAfterWrite`, D12). */
     checkAfterWrite?(): { at: string; points: CheckPoint[] } | null;
+    /** What that write did to the air, as DIFFERENCE shows it (useVanosDifference `written`). */
+    afterWrite?(): AfterWrite | null;
     /** Hands step 0's list of today's checks to the tabs, as the FIELD TEST screen does when it is
      *  open (useVanosTabs `setToday`): the voice can then go on without that screen being shown. */
     setToday?(today: TodaysChecks | null): void;
@@ -158,6 +161,7 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
         result: cam ? summaryLine(scoreSteps(v.gradeCells(), cam.stepResults())) : null,
         ...flowOf(v),
         ...afterWriteOf(v),
+        ...airAfterWriteOf(v),
     };
 }
 
@@ -231,6 +235,20 @@ function afterWriteOf(v: VanosBridge): Record<string, unknown> {
             writtenAt: w.at,
             why: CHECK_WHY,
             points: w.points.map(p => ({ rpm: p.rpm, ro: p.ro, share: p.share, ...(p.before !== undefined ? { lambdaBefore: p.before } : {}) })),
+        },
+    };
+}
+
+/** The air after the last write, the numbers DIFFERENCE shows. Absent without a write on this car. */
+function airAfterWriteOf(v: VanosBridge): Record<string, unknown> {
+    const w = v.afterWrite?.() ?? null;
+    if (!w?.cells.length) return {};
+    const read = w.cells.filter(c => c.airPct !== null);
+    return {
+        airAfterWrite: {
+            cellsWritten: w.cells.length, cellsRead: read.length,
+            ...(w.meanAirPct === null ? {} : { meanPct: r1(w.meanAirPct), simulationMeanPct: r1(w.meanSimPct!), overCells: w.compared }),
+            cells: read.slice(0, 12).map(c => ({ cam: c.cam, rpm: c.rpm, ro: r1(c.ro), pct: r1(c.airPct!), ...(c.simPct === null ? {} : { simulationPct: r1(c.simPct) }) })),
         },
     };
 }

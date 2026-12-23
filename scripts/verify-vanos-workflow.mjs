@@ -379,15 +379,17 @@ check('2.8', '抜けている間、画面は「止まった」と言い、戻っ
 const stopAfterPull = await voice.stop();
 check('2.8b', '抜けている間に AI が「止めて」と言われても、確かめていないものを「マップに戻った」と言わない', stopAfterPull.backOnTheMap === false,
     `backOnTheMap: ${stopAfterPull.backOnTheMap}、「${stopAfterPull.said}」`);
+check('2.8c', '抜けている間も、記録は終わらない（アプリが自分で接続し直そうとしている）。確認は、挿し直されるのを待っている', !!page.recording && page.connected && page.flow.unplug === 'replug' && !page.flow.last?.message?.includes('完了していません'),
+    `記録 ${page.recording ? '続いている' : '終わった'}、確認の状態 ${page.flow.unplug}`);
 car.linkUp = true;                         // the cable is back in; the driver says so
 const reCable = await voice.call('tuner_connect');
-await clock.advance(9000);
+await clock.advance(12000);
 {
     const stA = await voice.call('tuner_status');
     const f = stA.vanos?.flow;
     const rec = page.cam.idle;
-    check('2.9', '挿し直して「挿した」と言うと、AI が接続し直し、アプリが記録を始めて、指令が解除されカムが元の角度にあることを確かめる。結果は AI が読める',
-        reCable.connected === true && rec?.unplug?.released === true && f?.parkedTest?.cablePulled?.dmeLetGo === true && f.last?.ok === true && /確認は合格/.test(f.last.said) && !!page.recording,
+    check('2.9', '挿し直すと、続いていた記録にサンプルが戻り、アプリが、指令が解除されカムが元の角度にあることを確かめる。「挿した」で AI が接続を頼んでも、もう接続していると答えるだけ。結果は AI が読める',
+        reCable.connected !== true && page.linkResumes === 1 && rec?.unplug?.released === true && f?.parkedTest?.cablePulled?.dmeLetGo === true && f.last?.ok === true && /確認は合格/.test(f.last.said) && !!page.recording,
         `「${f?.last?.said}」（抜いてから見るまで ${r1(rec?.unplug?.seconds)} 秒）`);
     check('2.10', 'これで停車中の動作テストが済み、走行のテストに進める。走行中に指令を解除する方法は、合格した方法（診断モードを終える）',
         page.cam.idlePassed && page.cam.controller.idleTestPassed && page.cam.quickRelease === 'diagnosticEnded' && f?.step === 'followCheck' && clearedCount(car) === 1,
@@ -435,6 +437,25 @@ await clock.advance(9000);
     w.page.dispose();
 }
 {
+    // The cable stays out for longer than the record keeps trying (a minute): the record ends, the
+    // link is gone, and the check waits for the connect.
+    const w = world({ sessionId: 'sim-long-pull' });
+    await withEstimate(w.page);
+    const t1 = await sayYes(w, { what: 'parked_test' });
+    const c1 = await sayYes(w, { what: 'cable_check' });
+    w.page.linkLost();
+    await clock.advance(70000);
+    const waiting = !w.page.recording && !w.page.connected && w.page.flow.unplug === 'replug';
+    w.car.linkUp = true;
+    const re = await w.voice.call('tuner_connect');
+    await clock.advance(12000);
+    const stA = await w.voice.call('tuner_status');
+    check('2.9b', 'ケーブルを 1 分より長く抜いたままにすると、記録は終わるが、確認は待ち続ける。挿し直して「挿した」と言うと、AI が接続し直し、アプリが記録を始めて判定する',
+        t1.start?.passed === true && c1.start?.started === true && waiting && re.connected === true && w.page.cam.idle?.unplug?.released === true && stA.vanos?.flow?.last?.ok === true && !!w.page.recording,
+        `待っていた：${waiting}、接続：${re.connected}、「${stA.vanos?.flow?.last?.said}」`);
+    w.page.dispose?.();
+}
+{
     // A car whose DME keeps the command when nothing reaches it any more.
     const w = world({ sessionTimeoutMs: 1e12, sessionId: 'sim-holds-on' });
     await withEstimate(w.page);
@@ -451,7 +472,7 @@ await clock.advance(9000);
     check('2.13', 'ケーブルを抜いても DME が指令を解除しない車：アプリは挿し直したあとにそれを見つけ、診断モードを終えて指令を解除し、この車では走行のテストに進めないと言う',
         t1.start?.passed === true && c1.start?.started === true && stillHeld && w.page.cam.idle?.unplug?.released === false && w.page.cam.unplugFailed && !w.page.cam.idlePassed
         && stA.vanos?.flow?.last?.ok === false && /進めません/.test(stA.vanos.flow.last.said) && !w.car.overridden('intake') && road.prepared === false && /進めません/.test(road.said),
-        `抜いて 5 秒後も指令中：${stillHeld}。「${stA.vanos?.flow?.last?.said}」`);
+        `抜いて 5 秒後も指令中：${stillHeld}。「${stA.vanos?.flow?.last?.said}」／走行のテストの準備：「${road.said}」／記録 ${JSON.stringify(w.page.cam.idle?.unplug)}、不合格の印 ${w.page.cam.unplugFailed}、いまも指令中 ${w.car.overridden('intake')}`);
     w.page.dispose();
 }
 {
@@ -935,21 +956,20 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     // The link comes back: the record is started again, the car is stopped, and the plan can be armed anew.
     await w.dr.lift(2);
     await w.dr.park(1);
+    const kept = !!w.page.recording && w.page.connected;
     w.car.linkUp = true;
-    const relinked = await w.voice.call('tuner_connect');
-    w.page.startRecord();
-    await w.dr.park(4);
+    await w.dr.park(8);
     const s3 = w.page.cam.controller.state;
     const st3 = await w.voice.call('tuner_status');
-    check('4.12a', '接続し直して記録を始めると、届いたサンプルで、指令が解除されカムがマップの角度に戻っていることを確かめ、画面と AI にそう言う（切れた時点では「確かめていない」のまま）',
-        relinked.connected === true && s3.seenLater === 'back' && /戻っていることを確かめました/.test(s3.message) && st3.vanos?.camTest?.backOnTheMap === true && st3.vanos.camTest.seenAfterReconnect === 'back',
+    check('4.12a', '接続が戻ると、続いていた記録にサンプルが戻り、そのサンプルで、指令が解除されカムがマップの角度に戻っていることを確かめ、画面と AI にそう言う（切れた時点では「確かめていない」のまま）',
+        kept && w.page.linkResumes === 1 && !!w.page.recording && s3.seenLater === 'back' && /戻っていることを確かめました/.test(s3.message) && st3.vanos?.camTest?.backOnTheMap === true && st3.vanos.camTest.seenAfterReconnect === 'back',
         s3.message);
     const first = w.page.tabs.order.find(o => o.today.offered && o.cell.cam === 'intake' && o.cell.ro < 85);
     w.page.tabs.takePlan(first.index); await w.page.rerender();
     const again = await armOnScreen(w.page, w.page.tabs.draft.plan);
     const nx2 = await w.voice.next();
     const ok = await untilFollowing(w);
-    check('4.12b', '…接続が戻ったら、記録を始め直し、停車してセットし直すと、またステップ 1 から進めて、次の加速で追従する', again.ok && nx2.out.sent === true && ok,
+    check('4.12b', '…接続が戻ったら、停車してセットし直すと、またステップ 1 から進めて、次の加速で追従する', again.ok && nx2.out.sent === true && ok,
         `セットし直し：${again.message}／次へ：${nx2.out.sent ? '進んだ' : nx2.out.refused}／いま ${phaseOf(w)}`);
     await w.voice.stop();
     stopOff(w);
@@ -1072,7 +1092,7 @@ const valued = passRows.filter(h => h.ratio !== null);
 const short = passRows.filter(h => h.ratio === null);
 check('5.1', '二つの計画が角度を変えた所（セルと角度の組）すべてに結果の行があり、行は「値」か「通ったのが何回で足りないか」のどちらかを言う。値が出るのは、その角度でも車のマップの角度でも、別々に 3 回以上通った所だけ',
     planned.length > 0 && planned.every(p => !!rowFor(p)) && valued.length >= 6 && valued.every(h => h.pass.visits.length >= 3 && h.pass.baseVisits >= 3) && short.every(h => /\d+ 回/.test(h.missing ?? '') && (h.pass.visits.length < 3 || h.pass.baseVisits < 3)),
-    `角度を変えた所 ${planned.length}、行 ${passRows.length}、値が出た ${valued.length}（${valued.map(h => `${idAt(h.pass.cam, h.pass.cell.rpm, h.pass.cell.ro)} ${angleOf(h)}°：${h.pass.visits.length} 回／基準 ${h.pass.baseVisits} 回`).join('、')}）`);
+    `角度を変えた所 ${planned.length}、行 ${passRows.length}${planned.filter(p => !rowFor(p)).map(p => `、行が無い：${p.cam} ${p.rpm}/${p.ro} ${p.angle}°`).join('')}、値が出た ${valued.length}（${valued.map(h => `${idAt(h.pass.cam, h.pass.cell.rpm, h.pass.cell.ro)} ${angleOf(h)}°：${h.pass.visits.length} 回／基準 ${h.pass.baseVisits} 回`).join('、')}）`);
 note('5.1', `値にならなかった所：${short.map(h => `${idAt(h.pass.cam, h.pass.cell.rpm, h.pass.cell.ro)}（${h.pass.cell.rpm}/${h.pass.cell.ro}）${angleOf(h)}°「${h.missing}」`).join('／') || 'なし'}`);
 const table5 = valued.map(h => ({ h, id: idAt(h.pass.cam, h.pass.cell.rpm, h.pass.cell.ro), t: truthWhereCounted(h, counted5), centre: truthPct(h.pass.cam, angleOf(h), h.pass.cell.rpm, h.pass.cell.ro) }));
 const offBy = (r) => (r.t === null ? Infinity : Math.abs((r.h.ratio - 1) * 100 - r.t.pct));
@@ -1086,9 +1106,11 @@ note('5.2', `値は「その所」の平均で、格子の点そのものの値�
     const at31 = valued.filter(h => h.pass.cam === 'intake' && h.pass.cell.rpm === 3100);
     const ros = [...new Set(at31.map(h => h.pass.cell.ro))].sort((a, b) => a - b);
     const off = counted5.filter(x => x.cam === 'intake' && x.cell.rpm === 3100 && Math.abs(x.ro - x.cell.ro) > 7.5);
+    // A row for each of the three openings; how many of them reached three passes is the drive's.
+    const rowRos = [...new Set(passRows.filter(h => h.pass.cam === 'intake' && h.pass.cell.rpm === 3100).map(h => h.pass.cell.ro))];
     check('5.2b', '同じ回転数で開度の違う所（3,100 rpm の RO 20・30・45）は別々の結果になり、ある開度のサンプルが別の開度の所に数えられない',
-        ros.length === 3 && off.length === 0 && passRows.every(h => CELLS.some(c => c.cam === h.pass.cam && c.rpm === h.pass.cell.rpm && c.ro === h.pass.cell.ro)),
-        `3,100 rpm で値が出た開度：${ros.join('、')}。数えたサンプルの開度と所の開度の差の最大 ${r1(Math.max(0, ...counted5.map(x => Math.abs(x.ro - x.cell.ro))))}`);
+        rowRos.length === 3 && ros.length >= 2 && off.length === 0 && passRows.every(h => CELLS.some(c => c.cam === h.pass.cam && c.rpm === h.pass.cell.rpm && c.ro === h.pass.cell.ro)),
+        `3,100 rpm で結果の行がある開度：${rowRos.sort((x, y) => x - y).join('、')}、そのうち値が出た開度：${ros.join('、')}。数えたサンプルの開度と所の開度の差の最大 ${r1(Math.max(0, ...counted5.map(x => Math.abs(x.ro - x.cell.ro))))}`);
 }
 // D13: a full-load acceleration is read as a range (src/lib/vanos/pullRange.ts). What it says must be
 // true of the car: a value's range holds the truth, "at least" is not above it, "at most" not below.
@@ -1229,8 +1251,10 @@ const flashes0 = flashesNow();
         const want = 1 + v.reduce((a, x) => a + x.w * (x.ratio - 1), 0);
         return !cell || Math.abs(cell.after / cell.before - want) <= 0.002;
     });
-    check('6.0j', '隣り合うセルを一度に書ける：間にある kf_rf_soll のセルは、届く割合で二つの比を足し合わせた値になる（比が少しでも違うと断っていたのを直した）',
-        !!planV && planV.refused.length === 0 && (rows.length < 2 || shared.length > 0) && sumOk,
+    // Whether today's cells happen to be neighbours is the drive's; the sum itself is fixed by
+    // verify:vanos-change (two neighbouring cells of one cam).
+    check('6.0j', '用意したセルを一度に書ける。二つのセルの両方から届く kf_rf_soll のセルがあれば、届く割合で二つの比を足し合わせた値になる（比が少しでも違うと断っていたのを直した）',
+        !!planV && planV.refused.length === 0 && sumOk,
         `${rows.length} セル、両方から届く kf_rf_soll のセル ${shared.length} 個、断り ${planV?.refused.length ?? '—'} 件`);
     const dry = await page.write({ confirm: false });
     check('6.0k', '声で用意したデータは、書き込む前の照合を通る（ここでは押さない。車には何も送っていない）', dry.written === false && dry.check?.ok === true && flashesNow() === flashes0, `照合 ${dry.check?.ok}`);

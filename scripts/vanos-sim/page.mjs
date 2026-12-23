@@ -29,6 +29,10 @@ import { BinaryParser } from '../../src/lib/binary-engine/parser.ts';
 import { readEgtTables } from '../../src/lib/ve-calculator/egtTables.ts';
 import { readRfPtKorrCurves } from '../../src/lib/ve-calculator/chargeTemp.ts';
 import { VECalculator } from '../../src/lib/ve-calculator/calculator.ts';
+import { LIVE_RECONNECT_POLICY } from '../../src/lib/dme-link/liveSupervisor.ts';
+
+/** The record's own reconnect, with the app's numbers. */
+const LINK_RETRY_MS = LIVE_RECONNECT_POLICY.delaysMs, LINK_BUDGET_MS = LIVE_RECONNECT_POLICY.budgetMs;
 
 const ab = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
 export const sha = (u8) => createHash('sha256').update(u8).digest('hex');
@@ -130,9 +134,19 @@ export class SimPage {
     /** VanosCamTest.tsx: the button that clears the VANOS adaptations. It cannot run while not
      *  connected or while a record is running (the button is off then). */
     async clearVanos() { if (!this.connected || !this.car.linkUp || this.recording) return null; return this.car.clearVanosAdaptations(); }
-    /** page.tsx link event 'lost': the controller is told, then the record ends with the failure and
-     *  the link is torn down (finishLog). */
-    linkLost() { this.car.linkUp = false; this.cam.onLinkLost(); this.stopRecord('link lost'); this.connected = false; this.schedule(); }
+    /**
+     * The cable is gone. page.tsx link event 'lost': the controller is told. A running record does
+     * NOT end: liveSupervisor reconnects in place (waits 0.5, 1, 2, 3, 3… s between tries) for up
+     * to a minute, and the page stays connected ('tuning') all that time. Only when that minute is
+     * spent does the record end with the failure and the link get torn down (finishLog).
+     */
+    linkLost() {
+        this.car.linkUp = false;
+        this.cam.onLinkLost();
+        if (this.recording) this.gap = { since: this.clock.now, tries: 0, next: this.clock.now + LINK_RETRY_MS[0] };
+        else this.connected = false;
+        this.schedule();
+    }
     /** The cable is back in, and a person pressed CONNECTION (the voice way is `tuner_connect`). */
     async reconnect() { this.car.linkUp = true; return this.connect(); }
     get change() { return this.changeHost.value; }
@@ -193,13 +207,25 @@ export class SimPage {
     }
     /** page: the poll loop ended. `failure` null when someone stopped it. */
     stopRecord(failure = null) {
-        this.car.polling = false;
+        this.car.polling = false; this.gap = null;
         if (this.recording) { this.runs.push(this.recording); this.recording = null; }
         this.cam.onRecordEnd(failure);
         this.schedule();
     }
     poll() {
         if (!this.car.polling) return;
+        if (this.gap) {
+            const g = this.gap, now = this.clock.now;
+            if (now < g.next) return;
+            if (this.car.linkUp && !this.car.awaitsKeyCycle) { this.gap = null; this.linkResumes = (this.linkResumes ?? 0) + 1; }
+            else {
+                g.tries++;
+                const wait = LINK_RETRY_MS[Math.min(g.tries, LINK_RETRY_MS.length - 1)];
+                if (now - g.since + wait > LINK_BUDGET_MS) { this.gap = null; this.stopRecord('link lost'); this.connected = false; return; }
+                g.next = now + wait;
+                return;
+            }
+        }
         const s = this.car.measure();
         if (!s) return;
         this.recording?.push(s);
