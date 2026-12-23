@@ -105,12 +105,15 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
         };
     }, [cells, list]);
 
+    // What was measured before the write stays in memory as long as the page does. It is about the map
+    // the write replaced, so it gives way to what the write did, unless a cell of it can still be written.
+    const past = !!written && !list.some(c => c.ok) && !held.some(r => r.table === written.after);
     const screen: DifferenceScreen = !binary ? 'bin'
         : planOn && plan ? 'plan'
-            : after && !cells.length ? 'after'
+            : after && (past || !cells.length) ? 'after'
                 : !est ? 'simulation'
                     : versions && wide && !cellsOn ? 'versions'
-                        : cells.length ? 'cells' : written ? (driven ? 'fewData' : 'written') : 'nothing';
+                        : cells.length && !past ? 'cells' : written ? (driven ? 'fewData' : 'written') : 'nothing';
     const open = openAt ? cells.find(c => onMapOf(choice, c) && c.cam === openAt.cam && c.rpm === openAt.rpm && c.ro === openAt.ro) ?? null : null;
 
     return {
