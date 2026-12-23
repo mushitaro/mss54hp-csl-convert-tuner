@@ -1,7 +1,8 @@
 /**
  * The TUNER page, as far as the VANOS work goes: the page's own hooks (useCamTest, useVanosChange,
- * useVanosTabs) run in hook hosts, wired the way `src/app/page.tsx` wires them, around one simulated
- * car. What page.tsx does in its own body (the live loop, the record, the run loader, the bridge
+ * useVanosTabs, useVanosFlow) run in hook hosts, wired the way `src/app/page.tsx` wires them, around
+ * one simulated car. When one hook's state changes, all four render again with what the page holds
+ * then, as a React page does. What page.tsx does in its own body (the live loop, the record, the run loader, the bridge
  * facade, the write handler) is mirrored here line for line from page.tsx and says where from.
  */
 import { createHash } from 'node:crypto';
@@ -9,6 +10,8 @@ import { HookHost } from './react-shim.mjs';
 import { useCamTest } from '../../src/hooks/useCamTest.ts';
 import { useVanosChange } from '../../src/hooks/useVanosChange.ts';
 import { useVanosTabs } from '../../src/hooks/useVanosTabs.ts';
+import { useVanosFlow } from '../../src/hooks/useVanosFlow.ts';
+import { chainVin } from '../../src/lib/vanos/match.ts';
 import { sessionEstimates, carriedEstimates } from '../../src/lib/vanos/notebookEstimate.ts';
 import { bridgeHandlers } from '../../src/lib/bridge/tools.ts';
 import { buildImageReport } from '../../src/lib/binary-engine/buildImage.ts';
@@ -26,6 +29,11 @@ import { BinaryParser } from '../../src/lib/binary-engine/parser.ts';
 import { readEgtTables } from '../../src/lib/ve-calculator/egtTables.ts';
 import { readRfPtKorrCurves } from '../../src/lib/ve-calculator/chargeTemp.ts';
 import { VECalculator } from '../../src/lib/ve-calculator/calculator.ts';
+import { proposalAxes } from '../../src/lib/vanos/estimateV2.ts';
+import { LIVE_RECONNECT_POLICY } from '../../src/lib/dme-link/liveSupervisor.ts';
+
+/** The record's own reconnect, with the app's numbers. */
+const LINK_RETRY_MS = LIVE_RECONNECT_POLICY.delaysMs, LINK_BUDGET_MS = LIVE_RECONNECT_POLICY.budgetMs;
 
 const ab = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
 export const sha = (u8) => createHash('sha256').update(u8).digest('hex');
@@ -36,7 +44,8 @@ export class SimPage {
         this.clock = clock;
         this.binaryBuffer = ab(base);          // the session's BASE
         this.carImage = null;                  // what the car holds when this session wrote (setCarImage)
-        this.session = { id: sessionId, seq: 1001, status: 'draft', process: 'VANOS' };
+        // The session's BASE was read from this car's DME, which said its VIN (session-db `baseOrigin`).
+        this.session = { id: sessionId, seq: 1001, status: 'draft', process: 'VANOS', baseOrigin: { kind: 'dme', vin: car.vin } };
         this.sessions = [this.session];
         this.notebook = [];                    // entries of the open session
         this.estimates = [];
@@ -44,18 +53,30 @@ export class SimPage {
         this.recording = null;                 // the run being recorded
         this.marks = [];
         this.activeTab = 'vanostest';
+        // The link as the page holds it (useDmeLink `state`): connected or not. The car's own
+        // `linkUp` is the cable; `cableAllowed` is whether this page was ever allowed on it (WebUSB).
+        this.connected = true;
+        this.cableAllowed = true;
+        /** What START TUNE would ask for first (page.tsx missingPatches); the mock BASE has them. */
+        this.missingPatches = [];
+        /** The manifest's WOT TH switch (page.tsx applyWotDisable); null = as the car image has it. */
+        this.wantWotDisable = null;
+        this.shown = [];
 
-        const onMark = (text) => { this.marks.push({ t: clock.now, text }); };
+        this.onMark = (text) => { this.marks.push({ t: clock.now, text }); };
+        this.camLink = car.camLink;
         // page.tsx: useCamTest(dmeLink.camLink, carImage ?? binaryBuffer, mark, vanosCarKey)
         this.camHost = new HookHost((link, bin, mark, key) => useCamTest(link, bin, mark, key));
-        this.camHost.render(car.camLink, this.carImage ?? this.binaryBuffer, onMark, this.carKey);
         // page.tsx: useVanosChange(carImage ?? binaryBuffer, vanosCarKey)
         this.changeHost = new HookHost((src, key) => useVanosChange(src, key));
-        this.changeHost.render(this.carImage ?? this.binaryBuffer, this.carKey);
         this.tabsHost = new HookHost((args) => useVanosTabs(args));
-        this.renderTabs();
+        // page.tsx: useVanosFlow({ camTest, tabs, hasBin, connected, record, clearVanos })
+        this.flowHost = new HookHost((args) => useVanosFlow(args));
+        // One page: a state change in any hook renders them all again (React renders the component).
+        for (const h of [this.camHost, this.changeHost, this.tabsHost, this.flowHost]) h.schedule = () => this.schedule();
+        this.renderAll();
 
-        // The live loop: the engine ticks every 50 ms; the record polls four times a second.
+        // The live loop: the engine ticks every 50 ms; the record hands over a sample every 0.43 s.
         this.loops = [
             setInterval(() => car.tick(50), 50),
             setInterval(() => this.poll(), car.o.samplePeriodMs),
@@ -76,17 +97,59 @@ export class SimPage {
         return node?.id ?? null;
     }
     get cam() { return this.camHost.value; }
+    get flow() { return this.flowHost.value; }
+    /** page.tsx vanosSessionVin / vanosVin: the DME's VIN while connected, and the chain's. One
+     *  object while neither changes, as the page's useMemo keeps it. */
+    get vin() {
+        const carVin = this.connected ? this.car.vin : null, session = chainVin(this.sessions, this.session.id);
+        if (!this._vin || this._vin.car !== carVin || this._vin.session !== session) this._vin = { car: carVin, session };
+        return this._vin;
+    }
+    /** page.tsx startRefusal, the lines a VANOS record can meet. */
+    startRefusal() {
+        if (this.recording) return 'A log is already recording.';
+        if (!this.connected) return 'The cable link is not connected. Connecting is done by a person on the screen (CONNECTION).';
+        if (this.missingPatches.length) return `START TUNE would ask first, because ${this.missingPatches.join(', ')} is not in the car. Write it, or start from the screen.`;
+        return null;
+    }
+    /** page.tsx connectRefusal / connect (the cable by voice: only one this page was allowed on). */
+    async connectRefusal() {
+        if (this.connected) return 'Already connected.';
+        if (!this.cableAllowed) return 'No cable this page was allowed on is on the USB bus. Choosing a cable is done once on the screen, with CONNECTION, parked.';
+        return null;
+    }
+    async connect() {
+        if (!this.car.linkUp || this.car.awaitsKeyCycle) return 'The cable did not answer.';
+        this.connected = true;
+        await this.rerender();
+        return null;
+    }
     /** VanosDifference.tsx: what CHANGE is given to ask the write rule with. */
     gateSim() { return this.tabs.testFill ? { fill: this.tabs.testFill, steps: this.tabs.stepsVsSim() } : null; }
     /** VanosChange.tsx: the results CHANGE lists, each with what the write rule says. */
     offers() { const all = this.cam.stepResults(); const sim = this.gateSim(); return this.change.usable(all).map(step => ({ step, gate: this.change.gateOf(step, all, sim) })); }
+    /** DIFFERENCE: the one list of what the next write takes (useVanosChange `writeCells`). */
+    writeCells() { return this.change.writeCells(this.cam.stepResults(), this.gateSim()); }
     /** VanosChange.tsx: the Add button of one listed result. */
     add(step) { return this.change.addFromStep(step, this.cam.stepResults(), this.gateSim()); }
     /** VanosCamTest.tsx: the button that clears the VANOS adaptations. It cannot run while not
      *  connected or while a record is running (the button is off then). */
-    async clearVanos() { if (!this.car.linkUp || this.recording) return null; return this.car.clearVanosAdaptations(); }
-    /** page.tsx link event 'lost': the controller is told, then the record ends with the failure. */
-    linkLost() { this.car.linkUp = false; this.cam.onLinkLost(); this.stopRecord('link lost'); }
+    async clearVanos() { if (!this.connected || !this.car.linkUp || this.recording) return null; return this.car.clearVanosAdaptations(); }
+    /**
+     * The cable is gone. page.tsx link event 'lost': the controller is told. A running record does
+     * NOT end: liveSupervisor reconnects in place (waits 0.5, 1, 2, 3, 3… s between tries) for up
+     * to a minute, and the page stays connected ('tuning') all that time. Only when that minute is
+     * spent does the record end with the failure and the link get torn down (finishLog).
+     */
+    linkLost() {
+        this.car.linkUp = false;
+        this.cam.onLinkLost();
+        if (this.recording) this.gap = { since: this.clock.now, tries: 0, next: this.clock.now + LINK_RETRY_MS[0] };
+        else this.connected = false;
+        this.schedule();
+    }
+    /** The cable is back in, and a person pressed CONNECTION (the voice way is `tuner_connect`). */
+    async reconnect() { this.car.linkUp = true; return this.connect(); }
     get change() { return this.changeHost.value; }
     get tabs() { return this.tabsHost.value; }
     get carSha() { return sha(new Uint8Array(this.carImage ?? this.binaryBuffer)); }
@@ -103,12 +166,36 @@ export class SimPage {
         this.tabsHost.render({
             binary: this.carImage ?? this.binaryBuffer, estimates: this.estimates, carSha256: this.carSha, camTest: this.cam,
             active: ['vanosmap', 'vanostest', 'vanosdiff'].includes(this.activeTab), earlierTables: this.earlierTables,
+            sessionBase: this.binaryBuffer, vin: this.vin,
         });
     }
-    async rerender() {
-        this.camHost.render(this.car.camLink, this.carImage ?? this.binaryBuffer, this.camHost.args[2], this.carKey);
+    renderFlow() {
+        this.flowHost.render({
+            camTest: this.cam, tabs: this.tabs, hasBin: !!(this.carImage ?? this.binaryBuffer), connected: this.connected,
+            record: { running: !!this.recording, refusal: () => this.startRefusal(), start: () => { this.startRecord(); } },
+            // page.tsx: dmeLink.state === 'connected' ? dmeLink.resetVanosAdaptations : null (not while a record runs)
+            clearVanos: this.connected && !this.recording ? () => this.car.clearVanosAdaptations() : null,
+        });
+    }
+    /** One render of the page: every hook, in the page's order, with what the page holds now. */
+    renderAll() {
+        if (this.dead) return;
+        this.camHost.render(this.camLink, this.carImage ?? this.binaryBuffer, this.onMark, this.carKey);
         this.changeHost.render(this.carImage ?? this.binaryBuffer, this.carKey);
         this.renderTabs();
+        this.renderFlow();
+        // page.tsx: the breakpoints the simulation puts the maps on are offered to CHANGE, which
+        // writes them with the values (on by default). Not from a simulation that is not this car's.
+        const est = this.tabs.matches === false ? null : this.tabs.sim?.estimate ?? null;
+        this.change.offerAxes(est ? proposalAxes(est) : null);
+    }
+    schedule() {
+        if (this.dirty || this.dead) return;
+        this.dirty = true;
+        queueMicrotask(() => { this.dirty = false; this.renderAll(); });
+    }
+    async rerender() {
+        this.renderAll();
         await this.clock.flush();
     }
 
@@ -119,15 +206,31 @@ export class SimPage {
     }
 
     // ── The record ───────────────────────────────────────────────────────────────────────────────
-    startRecord() { this.recording = []; this.car.polling = true; this.recordFailure = null; }
+    startRecord() {
+        if (!this.connected) throw new Error('START with the link not connected: the page offers CONNECTION then, not a record');
+        this.recording = []; this.car.polling = true; this.recordFailure = null; this.schedule();
+    }
     /** page: the poll loop ended. `failure` null when someone stopped it. */
     stopRecord(failure = null) {
-        this.car.polling = false;
+        this.car.polling = false; this.gap = null;
         if (this.recording) { this.runs.push(this.recording); this.recording = null; }
         this.cam.onRecordEnd(failure);
+        this.schedule();
     }
     poll() {
         if (!this.car.polling) return;
+        if (this.gap) {
+            const g = this.gap, now = this.clock.now;
+            if (now < g.next) return;
+            if (this.car.linkUp && !this.car.awaitsKeyCycle) { this.gap = null; this.linkResumes = (this.linkResumes ?? 0) + 1; }
+            else {
+                g.tries++;
+                const wait = LINK_RETRY_MS[Math.min(g.tries, LINK_RETRY_MS.length - 1)];
+                if (now - g.since + wait > LINK_BUDGET_MS) { this.gap = null; this.stopRecord('link lost'); this.connected = false; return; }
+                g.next = now + wait;
+                return;
+            }
+        }
         const s = this.car.measure();
         if (!s) return;
         this.recording?.push(s);
@@ -148,7 +251,7 @@ export class SimPage {
             ...(marks[r.run] !== undefined ? { excluded: marks[r.run] } : {}),
         }));
         const baseline = buildBaseline(runs, axes);
-        const today = this.tabs.fill ? todaysChecks(this.tabs.fill, baseline, axes) : null;
+        const today = this.tabs.fill ? todaysChecks(this.tabs.fill, baseline, axes, { maps: this.cam.maps }) : null;   // VanosBaseline.tsx, as written there
         this.tabs.setToday(today);
         await this.rerender();
         return { baseline, today };
@@ -171,7 +274,27 @@ export class SimPage {
         // eslint-disable-next-line @typescript-eslint/no-this-alias -- the facade's methods are called detached, as the bridge calls them
         const page = this;
         return {
-            status: () => ({ connected: page.car.linkUp, recording: !!page.recording, session: page.session.seq }),
+            status: () => ({ connected: page.connected, recording: !!page.recording, session: page.session.seq }),
+            connectRefusal: () => page.connectRefusal(),
+            connect: () => page.connect(),
+            // page.tsx writePrep, as written there (the ALPHA-N correction is not derived here: this
+            // page builds with newMap null, so there is never one to switch on).
+            writePrep: () => ({
+                patches: () => {
+                    const p = readLogicPatches(page.carImage ?? page.binaryBuffer);
+                    return [
+                        { id: 'patch', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch, inCar: p.applyPatch, needed: page.missingPatches.length > 0 },
+                        { id: 'wot_th', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyWotDisable, inCar: p.applyWotDisable, needed: !p.applyWotDisable },
+                    ];
+                },
+                setPatchOn: (id) => { if (id === 'wot_th') page.wantWotDisable = true; },
+                alphaN: () => null,
+                setAlphaNOn: () => {},
+                showWrite: () => { page.shown.push('dash'); },
+                resetRefusal: () => (page.recording ? 'A log is recording. The adaptations are reset with the record stopped.'
+                    : !page.connected ? 'Not connected. After a write: key off, 10 s, key on, then tuner_connect.' : null),
+                resetAdaptations: () => page.car.clearTuneAdaptations().catch(() => null),
+            }),
             // page.tsx 4870-4886, as written there
             vanos: () => (page.session.process === 'VANOS' ? {
                 simulation: () => {
@@ -180,12 +303,24 @@ export class SimPage {
                 },
                 checkCells: () => page.tabs.fill,
                 gradeCells: () => page.tabs.testFill,
+                maps: () => page.cam.maps,
                 sessionId: () => page.session.id,
                 loadRuns: () => page.loadRuns(),
                 checkAfterWrite: () => page.change.checkAfterWrite,
+                setToday: (today) => { page.tabs.setToday(today); },
+                change: () => ({
+                    list: () => page.writeCells(),
+                    take: (cam) => page.change.takeWriteCells(page.writeCells(), cam),
+                    plan: () => page.change.plan,
+                    armable: () => page.change.armable,
+                    armed: () => page.change.armed,
+                    setArmed: (on) => { page.change.setArmed(on); },
+                }),
+                flow: () => page.flow.live,
                 cam: () => ({
                     state: () => page.cam.controller.state,
                     stepResults: () => page.tabs.stepsVsSim(),
+                    followProgress: () => page.cam.followProgress(),
                     next: (n) => page.cam.controller.next(n),
                     stop: () => page.cam.controller.stop('operator'),
                 }),
@@ -197,7 +332,7 @@ export class SimPage {
     toggles(image) {
         const p = readLogicPatches(ab(image));
         return {
-            applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable, applyTankVentDisable: p.applyTankVentDisable,
+            applyPatch: p.applyPatch, applyWotDisable: this.wantWotDisable ?? p.applyWotDisable, applyTankVentDisable: p.applyTankVentDisable,
             applyRfKorrHold: !!p.applyRfKorrHold, writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
         };
     }
@@ -239,6 +374,9 @@ export class SimPage {
             const before = vanosPlan.checkAt.length ? withBefore(vanosPlan.checkAt, checkSamples(await this.loadRuns(), readExcluded(this.session.id))) : undefined;
             this.change.recordWrite(carBefore, built.buffer, before);
         }
+        // page.tsx: the post-write notice (key OFF, 10 s, ON), then `dmeLink.disconnect()`.
+        if (this.recording) this.stopRecord();
+        this.connected = false;
         await this.rerender();
         return { written: true, readbackSame: same, claimsTune, check, bytes: new Uint8Array(built.buffer), carBefore: new Uint8Array(carBefore) };
     }
@@ -249,7 +387,9 @@ export class SimPage {
     async next() {
         const parent = this.session;
         const base = new Uint8Array(this.carImage ?? this.binaryBuffer);
-        const child = { id: `${parent.id.replace(/-n\d+$/, '')}-n${parent.seq + 1}`, seq: parent.seq + 1, status: 'draft', process: 'VANOS', parentSessionId: parent.id };
+        // NEXT's BASE is the session's own car image, not a read from the DME: `baseOrigin` names
+        // the session it came from, and the VIN is found up the chain (match.ts chainVin).
+        const child = { id: `${parent.id.replace(/-n\d+$/, '')}-n${parent.seq + 1}`, seq: parent.seq + 1, status: 'draft', process: 'VANOS', parentSessionId: parent.id, baseOrigin: { kind: 'session' } };
         const carried = carriedEstimates(this.notebook, child.id, sha(base), Date.now(), sha(new Uint8Array(this.binaryBuffer)));
         this.sessions.push(child);
         this.session = child;
@@ -265,9 +405,11 @@ export class SimPage {
 
     /** The tab closed / the app went away: the page unmounts, its timers stop, polling stops. */
     kill() {
+        this.dead = true;
         this.camHost.unmount();
         this.changeHost.unmount();
         this.tabsHost.unmount();
+        this.flowHost.unmount();
         for (const h of this.loops.splice(1)) clearInterval(h);   // the engine keeps running
         this.car.polling = false;
     }

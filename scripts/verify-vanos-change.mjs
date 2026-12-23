@@ -23,6 +23,7 @@ import {
 import { stepRatios } from '../src/lib/vanos/stepResult.ts';
 import { checkLine, readCheckPoints, withBefore } from '../src/lib/vanos/checkAt.ts';
 import { readVanosMap, vanosMapTarget } from '../src/lib/vanos/vanosMaps.ts';
+import { afterWriteResult } from '../src/lib/vanos/afterWrite.ts';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -286,6 +287,34 @@ console.log('\n[a VANOS map\'s axis written with its values: 7,000 rpm out, 3,50
     const ap2 = planChange(base, input);
     check('rows on the new axis carry the axis into the plan', ap2.refused.length === 0 && ap2.axes.length === 1 && ap2.rfSeed !== null);
 
+    // What that write did to the air, read afterwards (afterWrite.ts): the one cell the write
+    // changed, its angle before read off the old map at the new point, and nothing for the cells
+    // the rebuild only laid on the new breakpoints.
+    {
+        const was = rebuilt[ROW * 16 + c35];
+        const rfB = readRfGrid(base), rfA2 = readRfAxes(base);
+        const nearI = (axis, v) => axis.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(axis[best] - v) ? i : best), 0);
+        const rr = nearI(rfA2.ro, imap.load[ROW]), cc = nearI(rfA2.rpm, 3500);
+        const grid = rfB.map(line => line.slice());
+        grid[rr][cc] = rfB[rr][cc] * 1.032;
+        const aw = afterWriteResult(base, B2, { grid, measured: (r, c) => r === rr && c === cc }, (cam, rpm, ro, from, to) => (cam === 'intake' && rpm === 3500 && from === was && to === want ? 3.5 : null));
+        check('after a write that also moved the axis: the result is the one changed cell, from the old map read at 3,500 rpm to the written angle',
+            was !== want && aw.cells.length === 1 && aw.cells[0].cam === 'intake' && aw.cells[0].rpm === 3500 && aw.cells[0].from === was && aw.cells[0].to === want,
+            JSON.stringify(aw.cells.slice(0, 3)));
+        check('...its air change is the corrected kf_rf_soll over the one before the write, beside the simulation\'s', Math.abs(aw.cells[0]?.airPct - 3.2) < 1e-6 && aw.cells[0]?.simPct === 3.5
+            && aw.compared === 1 && Math.abs(aw.meanAirPct - 3.2) < 1e-6 && aw.meanSimPct === 3.5, `${aw.meanAirPct} / ${aw.meanSimPct}`);
+        const notDriven = afterWriteResult(base, B2, { grid, measured: () => false }, () => 3.5);
+        check('...and a cell the driving since has not corrected has no measured number, and no mean is made of it', notDriven.cells.length === 1 && notDriven.cells[0].airPct === null && notDriven.compared === 0 && notDriven.meanAirPct === null);
+        const onlyAxis = planChange(base, { vanos: [], rf: [], axes: [{ cam: 'intake', x: newX, why: 'v3' }] });
+        const { buffer: bAx } = buildWith(MOCK, onlyAxis);
+        check('a write that only laid the map on new breakpoints changed no cell', afterWriteResult(base, u8(bAx), null, () => null).cells.length === 0);
+        // The same with the axes as they were.
+        const plain = planChange(base, { vanos: [{ cam: 'intake', row: ROW, col: 3, degKw: imap.values[ROW][3] + 4, why: '' }], rf: [] });
+        const { buffer: bP } = buildWith(MOCK, plain);
+        const awP = afterWriteResult(base, u8(bP), null, () => null);
+        check('a write on the axes as they were: the one cell, from its own old angle', awP.cells.length === 1 && awP.cells[0].from === imap.values[ROW][3] && awP.cells[0].to === imap.values[ROW][3] + 4 && awP.cells[0].rpm === oldX[3] && awP.cells[0].airPct === null);
+    }
+
     // Back to "before the test": axis and values together, byte for byte.
     const back = restorePlan(B2, base, 'before the test');
     check('restoring across a moved axis: nothing refused', back.refused.length === 0, JSON.stringify(back.refused));
@@ -398,7 +427,26 @@ console.log('\n[rows to a plan: the ratio reaches every cell, and disagreements 
     const p = planChange(base, input);
     check('...and plan without refusals', p.refused.length === 0 && p.rfSeed !== null, JSON.stringify(p.refused[0]));
     const bad = rowsToInput(base, [rows[0], { ...rows[1], ratio: 0.97 }]);
-    check('two cells giving one rf cell different ratios: refused, naming it', bad.refused.some(r => r.what.startsWith('kf_rf_soll[')));
+    check('intake and exhaust, measured apart, giving one rf cell different ratios: refused, naming it', bad.refused.some(r => r.what.startsWith('kf_rf_soll[') && /吸気と排気の両方/.test(r.why)));
+    // Two neighbouring cells of one cam with different measured ratios (they are never equal on a
+    // car): written together, the rf cells between them take both shares (2026-12-23).
+    const two = [
+        { id: 'c', cam: 'intake', row: 10, col: 9, degKw: 30, ratio: 1.04, why: 'cell c' },
+        { id: 'd', cam: 'intake', row: 10, col: 10, degKw: 28, ratio: 1.02, why: 'cell d' },
+    ];
+    const both = rowsToInput(base, two);
+    const rc = reachedRfCells(base, 'intake', 10, 9), rd = reachedRfCells(base, 'intake', 10, 10);
+    const shared = rc.filter(x => rd.some(y => y.row === x.row && y.col === x.col));
+    const sumOk = shared.every(x => {
+        const y = rd.find(z => z.row === x.row && z.col === x.col);
+        const got = both.input.rf.find(z => z.row === x.row && z.col === x.col)?.ratio;
+        return x.weight + y.weight <= 1 + 1e-9 && Math.abs(got - (1 + x.weight * 0.04 + y.weight * 0.02)) < 1e-9;
+    });
+    check('two neighbouring cells of one cam with different ratios: not refused; a shared rf cell is 1 + Σ weight × (ratio − 1)', both.refused.length === 0 && shared.length > 0 && sumOk
+        && planChange(base, both.input).refused.length === 0, `${shared.length} shared rf cells`);
+    const alone = rowsToInput(base, [two[0]]).input.rf;
+    check('...and an rf cell only one of them reaches is as it was for that cell alone', rc.filter(x => !rd.some(y => y.row === x.row && y.col === x.col))
+        .every(x => Math.abs(both.input.rf.find(z => z.row === x.row && z.col === x.col).ratio - alone.find(z => z.row === x.row && z.col === x.col).ratio) < 1e-12));
     const noRatio = rowsToInput(base, [{ ...rows[0], ratio: null }]);
     check('a row without a ratio: refused', noRatio.refused.length === 1 && noRatio.input.rf.length === 0);
 }

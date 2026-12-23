@@ -13,8 +13,13 @@
  *
  * Two forms, as in §3.5:
  *
- *   - **hold** (part load): stay in the cell while the angle moves a few degrees. One setting needs
- *     about 40 VE-usable samples; at this driver's VE-usable samples per pass, that is N passes.
+ *   - **pass** (part load, design 0.13): drive through the range with a steady pedal while the app
+ *     follows a copy of the map; a cell's result is read by the separate times the car came through
+ *     it, three per setting, as VE mode counts visits. Nothing is held: the opening cannot be held
+ *     on the road (the owner, 2026-12-22), and until then this form was "hold the cell for about 40
+ *     samples", which no recorded drive ever did (the longest stay was 1.7 s). A cell counts as
+ *     reachable only where the recorded drive went through it steadily enough to be followed: the
+ *     drive is replayed through the follow rules (follow.ts `replayFollow`), on the test's own grid.
  *   - **pull** (full load, RO ≥ 85 %): one gear across a 300 rpm band around the breakpoint, the
  *     angle fixed before the acceleration. It is read from the λ integrator as a range
  *     (pullRange.ts, D13), and the integrator moves only about 5 % a second: in 3rd (~490 rpm/s)
@@ -29,28 +34,41 @@
  */
 
 import type { FillCell, VanosEstimate } from './estimate';
-import type { Baseline, BaselineCell, BaselinePoint } from './baseline';
-import { nearestIndex, type Gearing, type MapAxes, type Pull, E46_M3_SMG2 } from './drivenRegion';
+import type { Baseline, BaselinePoint } from './baseline';
+import { type Gearing, type MapAxes, type Pull, E46_M3_SMG2 } from './drivenRegion';
 import { PULL_RANGE_DEFAULTS } from './pullRange';
+import { FOLLOW_DEFAULTS, inBox, inCellPlace, offsetAt, replayFollow, type FollowOptions, type FollowSpec } from './follow';
+import type { Cam } from './camCommand';
+import { vanosMapTarget, type VanosMap } from './vanosMaps';
+import { displayToDegKw } from './estimate';
 
 export interface CheckOptions {
-    partLoadSamplesPerSetting: number;
+    /** Part load: separate visits one setting needs (passResult.ts `minVisits`). */
+    passVisitsPerSetting: number;
+    /** A visit is this many followable samples in a row or more (passResult.ts `minVisitSamples`). */
+    minVisitSamples: number;
+    /** The car's two VANOS maps, when the image is read: the copy a recorded drive is replayed
+     *  against. Without them only the opening's steadiness is asked. */
+    maps?: { intake: VanosMap; exhaust: VanosMap } | null;
+    follow: FollowOptions;
     /** Full-load accelerations one setting needs (pullRange.ts `minPulls`). */
     pullsPerSetting: number;
     bandRpm: number;
     fullLoadRo: number;
     maxPullRpmPerS: number;
     gearing: Gearing;
-    /** A part-load point that is not on kf_rf_soll's breakpoints counts the samples this near it:
-     *  the window a held step is measured in (stepResult.ts rpmBand, roBand). */
+    /** A grid with one line only reaches this far to each side of it. */
     nearRpm: number;
     nearRo: number;
-    /** Two samples of one run further apart than this are two stays, s (drivenRegion maxGapS). */
+    /** Two samples of one run further apart than this are two visits, s (drivenRegion maxGapS). */
     maxGapS: number;
 }
 
 export const CHECK_DEFAULTS: CheckOptions = {
-    partLoadSamplesPerSetting: 40,
+    passVisitsPerSetting: 3,
+    minVisitSamples: 2,
+    maps: null,
+    follow: FOLLOW_DEFAULTS,
     pullsPerSetting: PULL_RANGE_DEFAULTS.minPulls,
     bandRpm: 300,
     fullLoadRo: 85,
@@ -99,22 +117,24 @@ export function cellEffects(estimate: Pick<VanosEstimate, 'fill'>): CellEffect[]
 
 export type NotPossibleReason =
     | 'notDriven'        // no sample in the cell, or no full-load pull across the band
+    | 'notSteady'        // part load: driven through, never steadily enough for the app to follow
     | 'noUsable'         // the cell was passed through, and TUNER kept none of it
     | 'pullsTooFast';    // full-load pulls crossed the band, every one faster than the plan allows
 
 export interface PossibleCheck {
     cell: CellEffect;
-    form: 'hold' | 'pull';
-    /** hold: passes per setting. pull: pulls per setting, in `gear`. */
+    form: 'pass' | 'pull';
+    /** pass: separate visits per setting. pull: pulls per setting, in `gear`. */
     perSetting: number;
     /** perSetting × the settings the cell visits. */
     total: number;
     /** pull only: the gear and its full-load rate. */
     gear?: number;
     rpmPerS?: number;
-    /** hold only: VE-usable samples per pass seen so far, and the longest stay, s. */
-    usablePerPass?: number;
-    longestStayS?: number;
+    /** pass only: how often the recorded driving came through the cell in a way the app could have
+     *  followed, and the samples of those visits. */
+    visitsSeen?: number;
+    samplesSeen?: number;
 }
 
 export interface NotPossibleCheck {
@@ -154,19 +174,100 @@ function crosses(p: Pull, lo: number, hi: number): boolean {
     return p.fullLoad !== null && p.fullLoad.startRpm <= lo && p.fullLoad.endRpm >= hi;
 }
 
-/** The stays near a point that is not on the breakpoints: counted as drivenRegion counts a cell. */
-function visitNear(points: readonly BaselinePoint[], at: { rpm: number; ro: number }, o: CheckOptions) {
-    let samples = 0, usable = 0, passes = 0, longestStayS = 0, start = 0;
-    let prev: BaselinePoint | null = null;
-    for (const p of points) {
-        if (Math.abs(p.rpm - at.rpm) > o.nearRpm || Math.abs(p.ro - at.ro) > o.nearRo) { prev = null; continue; }
-        samples++;
-        if (p.usable) usable++;
-        if (!prev || prev.run !== p.run || p.t - prev.t > o.maxGapS) { passes++; start = p.t; }
-        longestStayS = Math.max(longestStayS, p.t - start);
-        prev = p;
+/** The nearest line of an axis, or -1 when `v` is further out than half a spacing beyond its ends. */
+function gridIndex(axis: readonly number[], v: number, lone: number): number {
+    if (!axis.length) return -1;
+    const last = axis.length - 1;
+    const below = axis.length > 1 ? (axis[1] - axis[0]) / 2 : lone;
+    const above = axis.length > 1 ? (axis[last] - axis[last - 1]) / 2 : lone;
+    if (v < axis[0] - below || v > axis[last] + above) return -1;
+    let best = 0;
+    for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i] - v) < Math.abs(axis[best] - v)) best = i;
+    return best;
+}
+
+interface PassCount { driven: number; steady: number; usable: number; visits: number }
+
+/**
+ * The recorded drive, counted on the test's own part-load grid (the simulation's cells), the way
+ * the follow form will count it: each sample goes to the nearest grid point, and counts only where
+ * the app could have been following — steady pedal, the copy within reach (`replayFollow`, once per
+ * cam; a cell asks it of the cams the simulation moves there).
+ */
+function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[], o: CheckOptions): Map<string, PassCount> {
+    const part = cells.filter(c => c.ro < o.fullLoadRo);
+    const uniq = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
+    const rpmAxis = uniq(part.map(c => c.rpm)), roAxis = uniq(part.map(c => c.ro));
+    const where = (p: { rpm: number; ro: number }) => {
+        if (p.ro >= o.fullLoadRo) return null;
+        const col = gridIndex(rpmAxis, p.rpm, o.nearRpm), row = gridIndex(roAxis, p.ro, o.nearRo);
+        return row < 0 || col < 0 ? null : `${rpmAxis[col]}:${roAxis[row]}`;
+    };
+    const at = points.map(where);
+    // The copy the test will follow: the car's map with every cell at its largest change (the last
+    // stage of the plan, the hardest to follow), and each cell's own place on it (follow.ts
+    // `inCellPlace`). Until 2026-12-22 the drive was replayed against the car's map alone and a
+    // sample counted anywhere around its grid point: a cell standing alone among unchanged ones was
+    // listed as possible, and the test then counted nothing there — its change is a narrow peak
+    // the engine crosses in a second, steeper than 2 degrees a command can follow in a low gear.
+    const farthest = (c: FillCell, cam: Cam) => {
+        const car = displayToDegKw(cam, c.angles.stock[cam]);
+        const all = [...c.angles.steps, c.angles.proposal].map(a => displayToDegKw(cam, a[cam]));
+        return { car, to: all.reduce((far, a) => (Math.abs(a - car) > Math.abs(far - car) ? a : far), car) };
+    };
+    const moves = (c: FillCell, cam: Cam) => { const f = farthest(c, cam); return Math.abs(f.to - f.car) >= 0.75; };
+    const specOf = (cam: Cam): FollowSpec | null => {
+        const map = o.maps?.[cam];
+        const moved = part.filter(c => moves(c, cam));
+        if (!map || !moved.length) return null;
+        const around = (axis: number[], own: readonly number[], pad: number, cap = Infinity) => {
+            const lo = own.filter(x => x < axis[0] - 1e-6), hi = own.filter(x => x > axis.at(-1)! + 1e-6);
+            return uniq([lo.length ? Math.max(...lo) : Math.max(0, axis[0] - pad), ...axis, Math.min(cap, hi.length ? Math.min(...hi) : axis.at(-1)! + pad)]);
+        };
+        const rpm = around(rpmAxis, map.rpm, 200), ro = around(roAxis, map.load, 10, o.fullLoadRo);
+        const cells = moved.map(c => {
+            const f = farthest(c, cam);
+            return { rpm: c.rpm, ro: c.ro, row: ro.indexOf(c.ro), col: rpm.indexOf(c.rpm), car: f.car, angles: [f.car, f.to], expected: [] };
+        });
+        const offsets = [0, 1].map(k => { const g = ro.map(() => rpm.map(() => 0)); if (k) for (const c of cells) g[c.row][c.col] = c.angles[1] - c.car; return g; });
+        // The range the app commands in: the changed cells and one grid point around them (as followPlanFor).
+        const rows = cells.map(c => c.row), cols = cells.map(c => c.col);
+        const box = { rpmMin: rpm[Math.max(0, Math.min(...cols) - 1)], rpmMax: rpm[Math.min(rpm.length - 1, Math.max(...cols) + 1)],
+            roMin: ro[Math.max(0, Math.min(...rows) - 1)], roMax: ro[Math.min(ro.length - 1, Math.max(...rows) + 1)] };
+        return { cam, grid: { rpm, ro }, offsets, box, cells };
+    };
+    const specs = { intake: specOf('intake'), exhaust: specOf('exhaust') };
+    const replay = (cam: Cam) => replayFollow(points, cam, {
+        copyAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, p.ro) + (specs[cam] ? offsetAt(specs[cam]!, 1, p.rpm, p.ro) : 0) : 0),
+        mapAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, p.ro) : 0),
+        inside: p => (specs[cam] ? inBox(specs[cam]!, p.rpm, p.ro) : where(p) !== null),
+    }, o.follow).map(r => r.tracking);
+    const ok = { intake: replay('intake'), exhaust: replay('exhaust') };
+    const out = new Map<string, PassCount>();
+    for (const c of part) {
+        const key = `${c.rpm}:${c.ro}`;
+        const cams = (['intake', 'exhaust'] as const).filter(cam => moves(c, cam));
+        const own = cams.map(cam => ({ spec: specs[cam], cell: specs[cam]?.cells.find(x => x.rpm === c.rpm && x.ro === c.ro) }));
+        const inPlace = (p: BaselinePoint) => own.every(x => !x.spec || !x.cell || inCellPlace(x.spec, x.cell, p.rpm, p.ro, o.follow));
+        const need = cams.length ? cams : (['intake', 'exhaust'] as const);
+        const n: PassCount = { driven: 0, steady: 0, usable: 0, visits: 0 };
+        let run = 0;
+        let prev: BaselinePoint | null = null;
+        const close = () => { if (run >= o.minVisitSamples) n.visits++; run = 0; };
+        points.forEach((p, i) => {
+            if (at[i] !== key) return;
+            n.driven++;
+            if (!need.every(cam => ok[cam][i]) || !inPlace(p)) return;
+            n.steady++;
+            if (p.usable) n.usable++;
+            if (prev && (prev.run !== p.run || p.t - prev.t > o.maxGapS)) close();
+            run++;
+            prev = p;
+        });
+        close();
+        out.set(key, n);
     }
-    return { samples, usable, passes, longestStayS };
+    return out;
 }
 
 export function todaysChecks(
@@ -175,8 +276,7 @@ export function todaysChecks(
     const o: CheckOptions = { ...CHECK_DEFAULTS, ...options };
     const period = baseline.samplePeriodS;
     const pulls = baseline.region?.pulls ?? [];
-    const byCell = new Map<string, BaselineCell>();
-    for (const c of baseline.cells) byCell.set(`${c.row}:${c.col}`, c);
+    const counts = passCounts(baseline.points, estimate.fill.cells, o);
 
     const possible: PossibleCheck[] = [];
     const notPossible: NotPossibleCheck[] = [];
@@ -213,22 +313,15 @@ export function todaysChecks(
             notPossible.push({ cell, reason: 'notDriven' });
             continue;
         }
-        // A point on kf_rf_soll's breakpoints is the cell BASELINE's grid counts. The simulation also
-        // computes points between them (the first real file: 3,300 / 3,500 / 3,700 rpm, between the
-        // 3,100 and 3,900 columns; until 2026-12-21 those were refused as "another table", which left
-        // most of that file out of today's checks): such a point counts the samples near it.
-        const row = nearestIndex(axes.ro, cell.ro);
-        const col = nearestIndex(axes.rpm, cell.rpm);
-        const onAxis = row >= 0 && col >= 0 && Math.abs(axes.rpm[col] - cell.rpm) <= 1 && Math.abs(axes.ro[row] - cell.ro) <= 0.02;
-        const c = onAxis ? byCell.get(`${row}:${col}`) : visitNear(baseline.points, cell, o);
-        if (!c || c.samples === 0) { notPossible.push({ cell, reason: 'notDriven' }); continue; }
+        // Part load: counted on the test's own grid, by the visits the app could have followed.
+        // (Until 2026-12-22: kf_rf_soll's cell, or ±150 rpm and ±2 RO around a point between its
+        // breakpoints, and "40 samples per setting" held in the cell.)
+        const c = counts.get(`${cell.rpm}:${cell.ro}`);
+        if (!c || c.driven === 0) { notPossible.push({ cell, reason: 'notDriven' }); continue; }
+        if (c.visits === 0) { notPossible.push({ cell, reason: 'notSteady' }); continue; }
         if (c.usable === 0) { notPossible.push({ cell, reason: 'noUsable' }); continue; }
-        const usablePerPass = c.usable / Math.max(1, c.passes);
-        const perSetting = Math.ceil(o.partLoadSamplesPerSetting / usablePerPass);
-        possible.push({
-            cell, form: 'hold', perSetting, total: perSetting * cell.settings,
-            usablePerPass, longestStayS: c.longestStayS,
-        });
+        const perSetting = o.passVisitsPerSetting;
+        possible.push({ cell, form: 'pass', perSetting, total: perSetting * cell.settings, visitsSeen: c.visits, samplesSeen: c.steady });
     }
 
     // Biggest effect first; between equal effects, the one that needs less driving.

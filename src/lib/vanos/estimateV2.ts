@@ -27,6 +27,7 @@ import { checkTable, displayToDegKw, type Cam, type FillCell, type TableBytes, t
 import { CAM_CONTROLLER_DEFAULTS, type CamControllerOptions, type CamStep, type CamPlan } from './camController';
 import type { NotPossibleReason, TodaysChecks } from './checks';
 import type { StepRatio } from './stepResult';
+import type { FollowCell, FollowSpec } from './follow';
 
 export const ESTIMATE_V2_SCHEMA_ID = 'vanos-estimate/2';
 
@@ -229,19 +230,19 @@ export function planFor(est: VanosEstimateV2, cell: TestCell, limits: Pick<CamCo
         const kw = displayToDegKw(cam, st.angle_display);
         const pct = st.expected ? { min: st.expected.min_pct, max: st.expected.max_pct } : st.role === 'reference' ? { min: 0, max: 0 } : null;
         if (st.role === 'reference') cut = false;
-        else if (cut) { leftOut.push(`${where} ${st.angle_display}：前の段を外したので、この段も入れていません。`); continue; }
+        else if (cut) { leftOut.push(`${where} ${st.angle_display}：前のステップを外したので、このステップも入れていません。`); continue; }
         if (Math.abs(kw - mapKw) > limits.windowDeg) {
             leftOut.push(`${where} ${st.angle_display}：車のマップの角度から ${limits.windowDeg} 度より離れています。そこまでの角度を書いて合わせてから、続きを試します。`);
             cut = true; continue;
         }
         if (pct && pct.max > limits.maxTotalPct) {
-            leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
+            leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気量が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
             cut = true; continue;
         }
         if (pct && st.role === 'test') {
             const change = Math.max(Math.abs(pct.max - prev.max), Math.abs(pct.min - prev.min));
             if (change > limits.maxStepPct) {
-                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前の段から空気が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度の段を、PC の計算に出してもらう必要があります。`);
+                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前のステップから空気量が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度のステップを、PC の計算に出してもらう必要があります。`);
                 cut = true; continue;
             }
         }
@@ -258,9 +259,118 @@ export function planFor(est: VanosEstimateV2, cell: TestCell, limits: Pick<CamCo
     return { kind: 'drive', steps, ...(leftOut.length ? { leftOut } : {}) };
 }
 
+type PlanLimits = Pick<CamControllerOptions, 'windowDeg' | 'maxStepPct' | 'maxTotalPct'>;
+
+/** One breakpoint outside `v` on an axis, or `fallback` when the axis has none there. */
+const outside = (axis: readonly number[], v: number, side: -1 | 1, fallback: number) => {
+    const xs = side < 0 ? axis.filter(x => x < v - 1e-6) : axis.filter(x => x > v + 1e-6);
+    return xs.length ? (side < 0 ? Math.max(...xs) : Math.min(...xs)) : fallback;
+};
+
+/**
+ * Part load as one plan per cam (design 0.13 §3.5, D14): every part-load test cell of `cam` that
+ * today's driving reaches, as a copy of the car's map the app follows while the driver passes
+ * through the range with a steady pedal (follow.ts). Nothing in it asks for the opening to be held.
+ *
+ *   stage 0      the car's own map (the reference), first and last
+ *   stage k      every cell at its k-th test angle of the file — 5 degrees a stage, as the desk
+ *                made them; a cell with fewer angles stays at its last one
+ *
+ * The angles and the simulated air are the file's, cell by cell; the app makes neither. A cell's
+ * angle the limits do not allow is left out with the ones after it, and named (`leftOut`), as
+ * `planFor` does. The grid is the simulation's results grid at part load with one of the car's
+ * breakpoints around it, so the offset is 0 at every cell that is not changed and outside.
+ *
+ * `referenceOnly` gives the first road run: the same range, no angle changed.
+ * `carMap` gives the angle of the car's own map at a point (°KW), for a car whose VANOS map is no
+ * longer the one the file was computed on.
+ */
+export function followPlanFor(
+    est: VanosEstimateV2, cam: Cam, offered: readonly TestCell[],
+    opts: { limits?: PlanLimits; referenceOnly?: boolean; fullLoadRo?: number; carMap?: (rpm: number, ro: number) => number | null | undefined } = {},
+): CamPlan {
+    const limits = opts.limits ?? CAM_CONTROLLER_DEFAULTS;
+    const fullLoadRo = opts.fullLoadRo ?? TEST_MATCH.fullLoadRo;
+    const pc = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
+    const leftOut: string[] = [];
+    type Draft = Omit<FollowCell, 'row' | 'col'>;
+    const drafts: Draft[] = [];
+    for (const cell of offered) {
+        if (cell.cam !== cam || cell.ro >= fullLoadRo) continue;
+        // What the changes are measured from is the angle the car's own map gives at the cell NOW
+        // (`carMap`). Until a VANOS write that is the file's `car_angles`; after one, the file's test
+        // angles stay what they are (they are what the desk computed), and a cell written to one of
+        // them has no change left at that stage: it is on the car's map there, a reference.
+        const mapKw = opts.carMap?.(cell.rpm, cell.ro) ?? displayToDegKw(cam, cell.car_angles[cam]);
+        const where = `${cell.rpm.toLocaleString('en-US')} rpm · RO ${cell.ro} · ${JA[cam]}`;
+        const d: Draft = { rpm: cell.rpm, ro: cell.ro, car: mapKw, angles: [mapKw], expected: [{ min: 0, max: 0 }] };
+        let prev = { min: 0, max: 0 };
+        let seenTest = false;
+        for (const st of cell.steps) {
+            if (st.role === 'reference') { if (seenTest) break; continue; }
+            seenTest = true;
+            const kw = displayToDegKw(cam, st.angle_display);
+            const pct = st.expected ? { min: st.expected.min_pct, max: st.expected.max_pct } : null;
+            if (Math.abs(kw - mapKw) > limits.windowDeg + 0.05) {
+                leftOut.push(`${where} ${st.angle_display}：車のマップの角度から ${limits.windowDeg} 度より離れています。そこまでの角度を書いて合わせてから、続きを試します。`);
+                break;
+            }
+            if (pct && pct.max > limits.maxTotalPct) {
+                leftOut.push(`${where} ${st.angle_display}：シミュレーションでは空気量が最大 ${pc(pct.max)} % 増えます。表を変えずに試すのは +${limits.maxTotalPct} % までです。そこまでの角度を書いて合わせてから、続きを試します。`);
+                break;
+            }
+            if (pct) {
+                const change = Math.max(Math.abs(pct.max - prev.max), Math.abs(pct.min - prev.min));
+                if (change > limits.maxStepPct) {
+                    leftOut.push(`${where} ${st.angle_display}：シミュレーションでは前のステップから空気量が ${pc(change)} % 変わります。一度に動かすのは ${limits.maxStepPct} % までです。間の角度のステップを、PC の計算に出してもらう必要があります。`);
+                    break;
+                }
+                prev = pct;
+            }
+            d.angles.push(kw);
+            d.expected.push(pct);
+        }
+        if (d.angles.length > 1 || opts.referenceOnly) drafts.push(d);
+    }
+
+    // The grid: the results grid at part load, the cells' own points, and one breakpoint around.
+    const uniq = (xs: number[]) => [...new Set(xs.map(x => Math.round(x * 1000) / 1000))].sort((a, b) => a - b);
+    const car = est.maps[cam].car;
+    const rpm0 = uniq([...est.results.rpm, ...drafts.map(d => d.rpm)]);
+    const ro0 = uniq([...est.results.rows.map(r => r.ro).filter(r => r < fullLoadRo), ...drafts.map(d => d.ro)]);
+    const rpm = rpm0.length ? uniq([outside(car.x_axis, rpm0[0], -1, Math.max(0, rpm0[0] - 200)), ...rpm0, outside(car.x_axis, rpm0.at(-1)!, 1, rpm0.at(-1)! + 200)]) : [];
+    const ro = ro0.length ? uniq([outside(car.y_axis, ro0[0], -1, Math.max(0, ro0[0] / 2)), ...ro0, Math.min(fullLoadRo, outside(car.y_axis, ro0.at(-1)!, 1, ro0.at(-1)! + 10))]) : [];
+    const at = (axis: number[], v: number) => axis.findIndex(x => Math.abs(x - v) < 1e-3);
+    const cells: FollowCell[] = drafts.map(d => ({ ...d, row: at(ro, d.ro), col: at(rpm, d.rpm) }));
+    // Every stage's change is in the spec even when the plan only follows the car's map (the first
+    // road run): a cell's place is the same at every stage (follow.ts), so a visit counted there
+    // is a reference visit for the stages that come later.
+    const stages = Math.max(0, ...cells.map(c => c.angles.length - 1));
+    const offsets = Array.from({ length: stages + 1 }, (_, k) => {
+        const g = ro.map(() => rpm.map(() => 0));
+        for (const c of cells) g[c.row][c.col] = c.angles[Math.min(k, c.angles.length - 1)] - c.car;
+        return g;
+    });
+    const rows = cells.map(c => c.row), cols = cells.map(c => c.col);
+    const box = cells.length
+        ? { rpmMin: rpm[Math.max(0, Math.min(...cols) - 1)], rpmMax: rpm[Math.min(rpm.length - 1, Math.max(...cols) + 1)],
+            roMin: ro[Math.max(0, Math.min(...rows) - 1)], roMax: ro[Math.min(ro.length - 1, Math.max(...rows) + 1)] }
+        : { rpmMin: 0, rpmMax: 0, roMin: 0, roMax: 0 };
+    const follow: FollowSpec = { cam, grid: { rpm, ro }, offsets, box, cells };
+    const step = (n: number, stage: number, label: string): CamStep => ({ n, intake: null, exhaust: null, moveMaxRo: 100, stage, label });
+    const steps: CamStep[] = opts.referenceOnly
+        ? [step(1, 0, `${JA[cam]}・走行中の動作テスト（カム角は変更しない）`)]
+        : [
+            step(1, 0, `${JA[cam]}・基準（車のマップのまま）`),
+            ...Array.from({ length: stages }, (_, i) => step(i + 2, i + 1, `${JA[cam]}・変えた角度 ${i + 1}／${stages}`)),
+            step(stages + 2, 0, `${JA[cam]}・基準に戻す`),
+        ];
+    return { kind: 'follow', steps, follow, ...(leftOut.length ? { leftOut } : {}) };
+}
+
 /** Whether a test cell of the file is offered as a plan today, and why not when it is not. */
 export type TestCellToday =
-    | { offered: true; form: 'hold' | 'pull'; gear: number | null }
+    | { offered: true; form: 'pass' | 'pull'; gear: number | null }
     | { offered: false; why: 'noBaseline' | 'notInResults' | NotPossibleReason; proposedGear: number | null };
 
 export interface OrderedTestCell { index: number; cell: TestCell; today: TestCellToday }
@@ -306,16 +416,25 @@ export interface StepComparison {
     verdict: StepVerdict;
 }
 
-/** How near a held step has to be to a test cell to count for it. RO: a fifth of the cell's (at
- *  least 2 points, as RESULT's nearestFill), or full load for a full-load cell. */
-export const TEST_MATCH = { rpm: 150, angleDeg: 0.75, fullLoadRo: 85 };
-const roMatches = (cellRo: number, ro: number | null) => ro !== null
-    && (cellRo >= TEST_MATCH.fullLoadRo ? ro >= TEST_MATCH.fullLoadRo : Math.abs(ro - cellRo) <= Math.max(2, cellRo * 0.2));
+/**
+ * How near a result has to be to a test cell to count for it.
+ *
+ * A part-load result is a cell's by identity: it was counted on the test's own grid for that cell
+ * (passResult.ts) and says which. One held by hand at a point (a plan made in the editor) counts
+ * within the window a held step is measured in, ±2 RO. Until 2026-12-22 the RO window was a fifth of
+ * the cell's opening, so a result at RO 25 was shown for the cell at RO 30, which had not been
+ * tested (screen check of 2026-12-21). Full load: a full-load cell takes a full-load result.
+ */
+export const TEST_MATCH = { rpm: 150, ro: 2, angleDeg: 0.75, fullLoadRo: 85 };
+const matchesCell = (cell: TestCell, h: StepRatio) => {
+    if (h.pass) return h.pass.cam === cell.cam && Math.abs(h.pass.cell.rpm - cell.rpm) <= 1 && Math.abs(h.pass.cell.ro - cell.ro) <= 0.1;
+    if (h.rpm === null || h.ro === null || Math.abs(h.rpm - cell.rpm) > TEST_MATCH.rpm) return false;
+    return cell.ro >= TEST_MATCH.fullLoadRo ? h.ro >= TEST_MATCH.fullLoadRo : Math.abs(h.ro - cell.ro) <= TEST_MATCH.ro;
+};
 
 /**
- * The test steps against what step 1 held: a held step counts for a test step when its rpm is within
- * ±150 of the cell, its RO is the cell's, the cell's cam is at the step's angle and the other cam is
- * on the map. The
+ * The test steps against what the car measured: a result counts for a test step when it is the
+ * cell's (`TEST_MATCH`), the cell's cam is at the step's angle and the other cam is on the map. The
  * reference steps get no verdict — they are what the others are measured against.
  */
 export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): StepComparison[] {
@@ -328,9 +447,10 @@ export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): S
             const runs = held
                 // The cell's RO too: a part-load cell and a full-load cell at the same rpm, cam and
                 // angle are two tests (verify:vanos-workflow 5.4).
-                .filter(h => h.ratio !== null && h.rpm !== null && h[other] === null && h[cell.cam] !== null
-                    && Math.abs(h.rpm - cell.rpm) <= TEST_MATCH.rpm && roMatches(cell.ro, h.ro) && Math.abs(h[cell.cam]! - kw) <= TEST_MATCH.angleDeg)
-                .map(h => (h.ratio! - 1) * 100);
+                .filter(h => h.ratio !== null && h[other] === null && h[cell.cam] !== null
+                    && matchesCell(cell, h) && Math.abs(h[cell.cam]! - kw) <= TEST_MATCH.angleDeg)
+                // A part-load result carries one value per visit; a held or pulled step is one run.
+                .flatMap(h => (h.pass ? h.pass.visits.map(v => (v.ratio - 1) * 100) : [(h.ratio! - 1) * 100]));
             const meanPct = runs.length ? runs.reduce((a, b) => a + b, 0) / runs.length : null;
             let verdict: StepVerdict;
             if (!st.expected) verdict = 'noExpectation';

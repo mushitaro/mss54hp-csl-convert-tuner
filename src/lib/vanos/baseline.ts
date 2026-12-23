@@ -71,6 +71,8 @@ export interface TieredSample extends RegionSample {
     reasons: ModelReason[];
     /** The lambda feedback (mean of the two banks' integrators), when the sample carries both. */
     lambda?: number;
+    /** The exhaust temperature the DME read, °C, when the sample carries it. */
+    egt?: number;
 }
 
 /**
@@ -108,7 +110,8 @@ export function tierRun(
 
         const lambda = p.stft1 !== undefined && p.stft2 !== undefined ? (p.stft1 + p.stft2) / 2 : undefined;
         const base: RegionSample = { t, rpm: p.rpm, ro: loadOf(p), speed: p.vehicleSpeed ?? 0, usable: kept.has(p.time) };
-        if (!base.usable) return { ...base, model: false, reasons: [], lambda };
+        const egt = typeof p.exhaustTemp === 'number' && Number.isFinite(p.exhaustTemp) ? p.exhaustTemp : undefined;
+        if (!base.usable) return { ...base, model: false, reasons: [], lambda, egt };
 
         const k = kept.get(p.time)!;
         const reasons: ModelReason[] = [];
@@ -123,7 +126,7 @@ export function tierRun(
         if (!fresh(tankVentAt)) reasons.push('tankVentMissing');
         else if ((tankVent ?? 0) > 0) reasons.push('tankVentOpen');
         if (!fresh(freezeAt)) reasons.push('lambdaFreezeMissing');
-        return { ...base, model: reasons.length === 0, reasons, lambda };
+        return { ...base, model: reasons.length === 0, reasons, lambda, egt };
     });
 }
 
@@ -167,6 +170,35 @@ export interface Baseline {
     /** Every sample of the runs that are in, in order: where the car was, and whether TUNER kept it.
      *  For a point of the simulation that is not on kf_rf_soll's breakpoints (checks.ts). */
     points: BaselinePoint[];
+    /** The highest exhaust temperature in the runs that are in — the driving before any angle is
+     *  changed — and how many samples carried one. What the fixed stop limit is read against
+     *  (`egtNotice`). */
+    exhaustTemp: { maxC: number | null; samples: number };
+}
+
+/**
+ * How close ordinary driving already comes to the temperature a test stops at.
+ *
+ * The limit is fixed in the app (camCommand `STOP_LIMITS.egtMaxC`); nobody sets it before a test
+ * (owner, 2026-12-23: 「なぜ排気温度の上限をきめるのですか？」). Its number has no written basis yet, so
+ * what the car reads with nothing changed is put next to it: a drive that already comes within
+ * `EGT_NEAR_C` of the limit will be stopped often once an angle adds air, and that is said before a
+ * test rather than found out during it. A notice, not a refusal.
+ */
+export const EGT_NEAR_C = 50;
+export function egtNotice(seen: Baseline['exhaustTemp'], limitC: number): { maxC: number | null; limitC: number; near: boolean; words: string } {
+    const { maxC, samples } = seen;
+    if (maxC === null) {
+        return { maxC, limitC, near: false, words: `これまでの走行データに、排気温度がありません。測定中は ${limitC} ℃ を超えると中止します。` };
+    }
+    const max = Math.round(maxC);
+    const near = maxC >= limitC - EGT_NEAR_C;
+    const words = maxC > limitC
+        ? `カム角を変える前の走行で、排気温度が最高 ${max} ℃ でした（${samples} サンプル）。測定を中止する温度の ${limitC} ℃ を、すでに超えています。このままでは、測定を始めてもすぐに中止します。`
+        : near
+            ? `カム角を変える前の走行で、排気温度は最高 ${max} ℃ でした（${samples} サンプル）。測定を中止する温度の ${limitC} ℃ まで ${Math.round(limitC - maxC)} ℃ です。空気量が増えると、測定中に中止が続くかもしれません。`
+            : `カム角を変える前の走行で、排気温度は最高 ${max} ℃ でした（${samples} サンプル）。測定中は ${limitC} ℃ を超えると中止します。`;
+    return { maxC, limitC, near, words };
 }
 
 export interface BaselinePoint { run: number; t: number; rpm: number; ro: number; usable: boolean }
@@ -193,11 +225,13 @@ export function buildBaseline(runs: readonly BaselineRun[], axes: MapAxes, optio
     const gaps: number[] = [];
     let passed = 0, veUsable = 0, modelN = 0;
     const points: BaselinePoint[] = [];
+    let egtMax: number | null = null, egtN = 0;
     for (const r of inRuns) {
         for (let i = 0; i < r.samples.length; i++) {
             const s = r.samples[i];
             if (Number.isFinite(s.rpm) && Number.isFinite(s.ro)) points.push({ run: r.run, t: s.t, rpm: s.rpm, ro: s.ro, usable: s.usable });
             if (i > 0) { const d = s.t - r.samples[i - 1].t; if (d > 0) gaps.push(d); }
+            if (s.egt !== undefined) { egtN++; if (egtMax === null || s.egt > egtMax) egtMax = s.egt; }
             const row = nearestIndex(axes.ro, s.ro);
             const col = nearestIndex(axes.rpm, s.rpm);
             if (row < 0 || col < 0) continue;
@@ -230,6 +264,7 @@ export function buildBaseline(runs: readonly BaselineRun[], axes: MapAxes, optio
         included: inRuns.map(r => r.run),
         excluded: runs.filter(r => r.excluded !== undefined).map(r => ({ run: r.run, reason: r.excluded! })),
         points,
+        exhaustTemp: { maxC: egtMax, samples: egtN },
     };
 }
 

@@ -128,6 +128,17 @@ function judgeReturnSample(r: CamReading, tol: CamTolerances): CamProblem | null
     return null;
 }
 
+/** What one sample is short of for "the cams are where `cmd` says" (null: nothing). The follow form
+ *  asks it sample by sample: its command moves with the map, so there is no one moment to arrive at. */
+export function camProblem(r: CamReading, cmd: AcceptedCommand, tol: Partial<CamTolerances> = {}): CamProblem | null {
+    return judgeArrivalSample(r, cmd, { ...CAM_TOLERANCES, ...tol });
+}
+
+/** Both status bytes are in the sample and neither cam's DS2 override bit is up: the DME has the cams. */
+export function overrideGone(r: CamReading): boolean {
+    return has(r.evan1St) && has(r.avan1St) && !bit(r.evan1St, VANOS_ST_DS2_OVERRIDE) && !bit(r.avan1St, VANOS_ST_DS2_OVERRIDE);
+}
+
 function verdict(readings: readonly CamReading[], afterMs: number, need: number, judge: (r: CamReading) => CamProblem | null): CamVerdict {
     const after = readings.filter(r => r.atMs > afterMs).sort((a, b) => a.atMs - b.atMs);
     let run = 0;
@@ -201,7 +212,14 @@ export type StopReason =
     | 'overrideLost'
     /** The engine speed left the range the step is for (design §3.5: the angle is held only there). */
     | 'rpmLimit'
-    | 'linkLost' | 'recordEnded' | 'arrivalTimeout' | 'refused' | 'exception' | 'operator';
+    /** Part load, following the copy: the hold was let go (not a stop) and the cam was not seen back
+     *  on the map in time. From there it is a stop, by the ladder. */
+    | 'notReleased'
+    | 'noSamples'
+    | 'linkLost' | 'recordEnded' | 'arrivalTimeout' | 'refused' | 'exception' | 'operator'
+    /** The parked test's own end: the app moved the cam, saw it arrive, and lets go to time the
+     *  return (useVanosFlow). Nobody pressed anything, so it is not said as 'operator'. */
+    | 'testEnd';
 
 /** The sample fields the stop conditions read. */
 export interface StopSample extends CamReading {

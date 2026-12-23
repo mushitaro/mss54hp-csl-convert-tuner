@@ -321,6 +321,14 @@ console.log('\n[a child made for an earlier version takes the newer one its pare
     check('...and nothing is carried twice', missedEstimates([plan, v3, v4, v5], [...made, ...missed], childId, car, 30).length === 0);
     check('the same file sent again under a new entry is not carried again',
         missedEstimates([v5, est('e5b', 5)], missed, childId, car, 40).length === 0);
+    {
+        // Two writes in a row: the grandchild's BASE is neither the simulation's nor its parent's.
+        const second = 'e'.repeat(64);
+        const grand = carriedEstimates(made, 'grandchild', second, 70, car);
+        check('an estimate carried into a session goes on into the next one, whatever the BIN has become (one chain is one car)',
+            grand.length === made.filter(e => e.body.kind === 'estimate').length && grand.every(e => e.body.carriedFrom));
+        check('...but one the parent merely held on other bytes does not', carriedEstimates([est('e9', 9, { base: 'd'.repeat(64) })], 'grandchild', second, 80, car).length === 0);
+    }
     check('an estimate on another car image stays behind', missedEstimates([est('e6', 6, { base: 'd'.repeat(64) })], made, childId, car, 50).length === 0);
     check('a child with an empty notebook takes all on its car image', missedEstimates([v3, v4, v5], [], childId, car, 60).length === 3);
     const page = readFileSync('src/app/page.tsx', 'utf8');
@@ -335,10 +343,12 @@ console.log('\n[who reads an estimate of version 2: the three VANOS tabs, the pa
     const walk = d => { for (const f of readdirSync(d)) { const p = join(d, f); statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(f) && files.push(p); } };
     walk('src');
     const importers = files.filter(f => /from ['"][^'"]*(vanos\/estimateV2|vanos\/notebookEstimate)['"]/.test(readFileSync(f, 'utf8'))).map(f => f.replace(/\\/g, '/'));
-    // Look-only readers (the layers, the tabs' shared state) and the page; none of them writes. The
+    // Look-only readers (the layers, the tabs' shared state), the page, and the flow that makes a
+    // test's plan from the file's own steps (useVanosFlow, 2026-12-23); none of them writes. The
     // write is CHANGE's (useVanosChange), which takes only the breakpoints through the page.
     const allowed = ['src/components/vanos/shared.tsx', 'src/components/vanos/VanosFieldTest.tsx', 'src/components/vanos/VanosDifference.tsx',
-        'src/components/vanos/VanosSimMap.tsx', 'src/hooks/useVanosTabs.ts', 'src/lib/vanos/simLayers.ts', 'src/app/page.tsx', 'src/lib/vanos/notebookEstimate.ts'];
+        'src/components/vanos/VanosSimMap.tsx', 'src/components/vanos/fieldTestCells.ts', 'src/components/vanos/differenceCells.ts', 'src/components/vanos/differenceText.ts',
+        'src/hooks/useVanosDifference.ts', 'src/hooks/useVanosFieldTest.ts', 'src/hooks/useVanosTabs.ts', 'src/hooks/useVanosFlow.ts', 'src/lib/vanos/simLayers.ts', 'src/app/page.tsx', 'src/lib/vanos/notebookEstimate.ts'];
     check('only the VANOS tabs, the page and the notebook reader import it', importers.every(f => allowed.includes(f)), importers.join(', '));
     check('the single VANOS panel is gone (three tabs)', !existsSync('src/components/VanosPanel.tsx') && !existsSync('src/components/VanosStudy.tsx'));
     check('the study of version 1 is gone (one format)', !existsSync('src/lib/vanos/study.ts') && !existsSync('src/lib/vanos/vanos_study.schema.json'));

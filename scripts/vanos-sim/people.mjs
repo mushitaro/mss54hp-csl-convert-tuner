@@ -6,28 +6,83 @@
  * out only after reading it back and hearing yes. It never arms, picks an angle or writes — there is
  * no tool for that, and the harness checks there isn't.
  */
-import { speedIn } from './car.mjs';
+import { rng } from './car.mjs';
+import { REGION_DEFAULTS } from '../../src/lib/vanos/drivenRegion.ts';
 
-export function driver(car, clock) {
-    const set = (rpm, ro, gear) => { car.rpm = rpm; car.ro = ro; car.gear = gear; car.speed = speedIn(gear, rpm); };
+/**
+ * The driver. Feet and a gear lever: a pedal position, a brake, a gear — never an engine speed or an
+ * opening (the car makes those, car.mjs `drive`), and never an opening held (the owner, 2026-12-22:
+ * 「RO を固定するの不可能だよ」). A foot is not a clamp either: while it "stays", it wobbles by about
+ * one pedal point (the July 2026 drives: 1.1 at the median inside a steady stretch), and from one
+ * pass to the next it finds the same position to within a point or two.
+ */
+export function driver(car, clock, { seed = 11, footSd = 1.0, repeatSd = 1.5 } = {}) {
+    const r = rng(seed);
+    const g = REGION_DEFAULTS.gearing;
+    let wobble = 0;
+    /** 50 ms with the foot aiming at `pedal` (0 = off the pedal) and the brake at `brake` m/s². */
+    const step = async (pedal, brake = 0) => {
+        wobble += -wobble * (50 / 1500) + r.n() * footSd * Math.sqrt(2 * 50 / 1500);
+        car.pedal = pedal > 0 ? Math.min(117.5, Math.max(0, pedal + wobble)) : 0;
+        car.brake = brake;
+        await clock.advance(50);
+    };
     const d = {
-        async park(sec, rpm = 800) { set(rpm, 0.27, 0); car.speed = 0; await clock.advance(sec * 1000); },
-        async hold(rpm, ro, gear, sec) { set(rpm, ro, gear); await clock.advance(sec * 1000); },
-        /** A smooth change of rpm and opening over `sec`. */
-        async ramp(to, gear, sec) {
-            const from = { rpm: car.rpm, ro: car.ro };
-            const n = Math.max(1, Math.round(sec * 20));
-            for (let i = 1; i <= n; i++) { set(from.rpm + (to.rpm - from.rpm) * i / n, from.ro + (to.ro - from.ro) * i / n, gear); await clock.advance(50); }
+        /** Stop, neutral, idle for `sec`. */
+        async park(sec, rpm = 800) {
+            while (car.speed > 0.5) await step(0, 2.5);
+            car.gear = 0; car.speed = 0; car.idleRpm = rpm;
+            for (let t = 0; t < sec * 1000; t += 50) await step(0, 1);
+            car.brake = 0;
         },
-        /** Full load from `from` to `to` rpm at `rate` rpm/s, then lift. */
-        async pull(gear, from, to, rate, ro = 100) {
-            set(from, ro, gear);
-            while (car.rpm < to) { set(Math.min(to, car.rpm + rate * 0.05), ro, gear); await clock.advance(50); }
-            set(car.rpm, 8, gear);
-            await clock.advance(1000);
+        /** Change gear: off the pedal, clutch, the next gear. */
+        async shift(gear) {
+            for (let t = 0; t < 300; t += 50) await step(0);
+            car.gear = gear;
+            for (let t = 0; t < 200; t += 50) await step(0);
         },
-        /** Drive away from a stop to a cruise point. */
-        async away(rpm, ro, gear) { await d.ramp({ rpm: 1500, ro: 15 }, 1, 3); await d.ramp({ rpm, ro }, gear, 6); },
+        /** The foot goes to `pedal` in 0.4 s and stays until `until(car)` (or `maxS`). */
+        async press(pedal, until, maxS = 40) {
+            const from = car.pedal;
+            for (let t = 0; t < maxS * 1000 && !until(car); t += 50) await step(from + (pedal - from) * Math.min(1, t / 400));
+        },
+        async lift(sec) { for (let t = 0; t < sec * 1000; t += 50) await step(0); },
+        /** Brake until the engine is down to `rpm` in this gear. */
+        async slowTo(rpm, decel = 1.5) { while (car.rpm > rpm && car.speed > 5) await step(0, decel); car.brake = 0; },
+        /** From a stop up through the gears to `gear`, changing at 3,000 rpm. */
+        async away(gear, pedal = 58) {
+            for (let k = 1; k <= gear; k++) {
+                await d.shift(k);
+                if (k < gear) await d.press(pedal, c => c.rpm >= 3000, 30);
+            }
+        },
+        /** Keep a road speed for `sec` (a speed can be kept; the opening it takes is the car's business). */
+        async cruise(kmh, sec) {
+            let foot = car.pedal || 30;
+            for (let t = 0; t < sec * 1000; t += 50) { foot = Math.min(70, Math.max(0, foot + 0.15 * (kmh - car.speed))); await step(foot); }
+        },
+        /**
+         * One pass: in `gear`, get under `from` rpm, then the foot at `pedal` — the same position as
+         * well as a foot finds it again — and kept there until `to` rpm; then off the pedal.
+         */
+        async pass(gear, from, to, pedal) {
+            if (car.gear !== gear) { if (!car.gear) await d.away(gear); else await d.shift(gear); }
+            if (car.rpm > from) await d.slowTo(from - 60);
+            if (car.rpm < from - 250) await d.press(62, c => c.rpm >= from - 120, 40);
+            const foot = pedal + r.n() * repeatSd;
+            await d.press(foot, c => c.rpm >= to, 60);
+            await d.lift(1);
+            return { foot };
+        },
+        /** The pedal on the floor from `from` to `to` rpm in `gear`, then off. */
+        async floor(gear, from, to) {
+            if (car.gear !== gear) { if (!car.gear) await d.away(gear); else await d.shift(gear); }
+            if (car.rpm > from) await d.slowTo(from - 60);
+            if (car.rpm < from - 250) await d.press(62, c => c.rpm >= from - 120, 40);
+            await d.press(117.5, c => c.rpm >= to, 40);
+            await d.lift(1);
+        },
+        kmhAt(gear, rpm) { return rpm / 1000 * g.kmhPerKrpmAtRatio1 / g.ratios[gear - 1]; },
     };
     return d;
 }

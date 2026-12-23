@@ -100,15 +100,24 @@ export function fromEarlierTable(list: readonly SessionEstimate[], carSha256: st
 
 /**
  * NEXT carries a finished session's estimates into the child whose BASE is the parent's car image,
- * as the child's own entries pointing back (`carriedFrom`), as it carries the plan. Those computed on
- * the child's BASE, and — after a write, when the child's BASE is not the parent's — those computed
- * on the parent's BASE: the simulation of the table before the write, which the child compares
- * against (lib/vanos/earlier.ts; the owner's decision D11, 2026-12-21). An estimate on any other
- * bytes describes another car and stays behind.
+ * as the child's own entries pointing back (`carriedFrom`), as it carries the plan:
+ *
+ *   - those computed on the child's BASE;
+ *   - after a write, when the child's BASE is not the parent's, those computed on the parent's BASE:
+ *     the simulation of the table before the write, which the child compares against
+ *     (lib/vanos/earlier.ts; the owner's decision D11, 2026-12-21);
+ *   - those the parent itself was carried from an earlier session of this chain. A chain of NEXT is
+ *     one car, however many writes TUNER made on the way: without this, the second write in a row
+ *     (the VANOS cells, then the ALPHA-N correction) left the simulation behind and the session
+ *     after it had none, just when the desk is to compare the driving with it (found by the screens
+ *     on the practice DME, 2026-12-23). Whether its tables are still this car's is not decided
+ *     here: match.ts compares them, through the tables TUNER's own writes replaced.
+ *
+ * An estimate on any other bytes that the parent merely held describes another car and stays behind.
  */
 export function carriedEstimates(parent: readonly NotebookEntry[], childId: string, childBaseSha256: string, now: number, parentBaseSha256?: string | null): NotebookEntry[] {
     const on = new Set([childBaseSha256, ...(parentBaseSha256 ? [parentBaseSha256] : [])]);
-    return parent.filter(isEstimate).filter(e => on.has(e.body.base)).map((e, i) => ({
+    return parent.filter(isEstimate).filter(e => on.has(e.body.base) || !!e.body.carriedFrom).map((e, i) => ({
         id: crypto.randomUUID(), sessionId: childId, at: now + i, by: e.by,
         body: { ...e.body, attach: 'this' as const, carriedFrom: e.id },
     }));

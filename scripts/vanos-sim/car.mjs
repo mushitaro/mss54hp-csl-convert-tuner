@@ -15,6 +15,19 @@
  * `truth` is the real effect, deliberately different from the simulation file at some cells, so the
  * scoring has something to find.
  *
+ * The road (2026-12-22). Nobody sets the engine speed or the opening here: the driver has a pedal, a
+ * gear and a brake, and the car does the rest. Until then the driver "held 3,100 rpm at RO 30", which
+ * no car on a road does (the owner: 「RO を固定するの不可能だよ」): the longest stay within ±150 rpm
+ * and ±2 RO in the July 2026 drives is 1.7 s. What the car does with the pedal is what those drives
+ * show (`PEDAL_MAP`, `THROTTLE_RO`, `TORQUE_RO`):
+ *
+ *   - the DME's throttle target follows the pedal AND the engine speed, so with a steady foot the
+ *     opening (RO) rises as the engine speed rises;
+ *   - with the pedal on the floor the throttle is about 62 % (RO ≈ 45) up to 3,100 rpm and fully
+ *     open only from about 3,400 rpm;
+ *   - a few percent of opening is already half the torque, so the car accelerates at any opening
+ *     worth testing: 3rd gear gains about 240 rpm a second at RO 5 – 10.
+ *
  * The session: DS2 traffic of any kind keeps the diagnostic session (and the override) alive — the
  * keep-alive, a command, and the datalog's own polling while a record runs (`pollingHolds`). 2.5 s
  * without traffic ends it, and with it the override; ending the diagnostic mode ends it at once.
@@ -28,6 +41,57 @@ import { readRfPtKorrCurves, rfPtKorrFor } from '../../src/lib/ve-calculator/cha
 
 const RF_RPM = APP_CONFIG.MSS54HP.AXIS_RPM;
 const RF_RO = APP_CONFIG.MSS54HP.AXIS_LOAD;
+
+/**
+ * The pedal map as the July 2026 drives show it (medians of the samples with a steady pedal; the
+ * four logs, 4,500 samples). Throttle target, %, by pedal (PWG, 0 – 117.5) and engine speed. Above
+ * pedal 85 the map runs to `floor`, the pedal on the floor (105 or more), which has its own shape.
+ */
+export const PEDAL_MAP = {
+    rpm: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500],
+    pedal: [0, 15, 25, 35, 45, 55, 65, 85],
+    throttle: [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 1.1, 1.1, 3, 3, 3],
+        [0, 1.5, 4, 6.4, 7.5, 9, 10, 10],
+        [2.2, 5, 8, 10.1, 13.2, 17.2, 18.9, 21.2],
+        [4.6, 7.3, 11.9, 16.2, 20.7, 24.4, 28.6, 34.7],
+        [8, 10.4, 17, 26.5, 28, 46, 48, 50],
+        [15, 28.4, 50, 53.3, 58, 90, 98.6, 100],
+    ],
+    floorFrom: 105,
+    floor: { rpm: [1000, 1500, 2000, 2500, 2800, 3100, 3200, 3300, 3400, 3500], throttle: [30, 56, 75, 66, 62, 64, 83, 85, 97, 100] },
+};
+/** The opening (RO, aq_rel) the throttle gives; in the drives it depends on the throttle alone. */
+export const THROTTLE_RO = { throttle: [0, 2, 4.5, 7.5, 11, 15.5, 21.5, 30, 42.5, 60, 80, 95, 100], ro: [0.27, 1.3, 1.4, 2, 2.6, 4.2, 6.8, 11.4, 25.3, 45.2, 73.9, 97, 100] };
+/** Engine torque by opening, Nm, from the drives' own accelerations in 2nd to 4th gear (1,650 kg,
+ *  the drag below): closed it brakes, and RO 7.5 is already a third of full load. */
+export const TORQUE_RO = { ro: [0.3, 0.75, 1.5, 3.5, 7.5, 15, 30, 57, 77, 100], nm: [-35, -15, 30, 63, 95, 147, 175, 197, 265, 300] };
+export const ROAD = { massKg: 1650, rotating: 1.06, finalDrive: 3.62, driveline: 0.9, wheelM: 0.32, dragN: (v) => 0.5 * 1.2 * 0.65 * v * v + 180, idleRpm: 800, slipRpm: 1500 };
+
+function lerp(xs, ys, x) {
+    if (x <= xs[0]) return ys[0];
+    for (let i = 0; i < xs.length - 1; i++) if (x <= xs[i + 1]) return ys[i] + (ys[i + 1] - ys[i]) * (x - xs[i]) / (xs[i + 1] - xs[i]);
+    return ys[ys.length - 1];
+}
+/** The DME's throttle target for this pedal at this engine speed, %. */
+export function throttleFor(pedal, rpm) {
+    const M = PEDAL_MAP;
+    const floor = lerp(M.floor.rpm, M.floor.throttle, rpm);
+    if (pedal >= M.floorFrom) return floor;
+    const row = (i) => lerp(M.rpm, M.throttle[i], rpm);
+    const last = M.pedal.length - 1;
+    if (pedal >= M.pedal[last]) {
+        const a = row(last);
+        return a + (Math.max(a, floor) - a) * (pedal - M.pedal[last]) / (M.floorFrom - M.pedal[last]);
+    }
+    let i = 0;
+    while (M.pedal[i + 1] < pedal) i++;
+    const a = row(i), b = row(i + 1);
+    return a + (b - a) * (pedal - M.pedal[i]) / (M.pedal[i + 1] - M.pedal[i]);
+}
+export const roFor = (throttle) => lerp(THROTTLE_RO.throttle, THROTTLE_RO.ro, throttle);
 
 export function rng(seed) {
     let a = seed >>> 0;
@@ -102,9 +166,15 @@ export class SimCar {
      * RO's own noise is what the July 2026 drives show: at idle RO is about 0.27 and moves by 0.04
      * (it was 1.5 ± 0.25 here, which made the map's idle angles wander by degrees).
      * Until 2026-12-21 every value here was read at the instant of the hand over (review).
+     * A sample comes every 0.43 s (the July drives: median 0.426 s; it was 0.35 here until 2026-12-22).
      */
-    constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 350,
-        lanes = { stftLagMs: 300, engineLagMs: 200, camLagMs: 100, ignitionEvery: 8 }, integrator = INTEGRATOR, sensorDelayMs = 300 }) {
+    constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 430,
+        lanes = { stftLagMs: 300, engineLagMs: 200, camLagMs: 100, ignitionEvery: 8 }, integrator = INTEGRATOR, sensorDelayMs = 300, vin = 'SIMCAR00000000001' }) {
+        // What this car's DME says it is. Not a real number: the page compares it and shows it to nobody.
+        this.vin = vin;
+        // After a flash the DME answers no logon until the key was off and on again (assumed here:
+        // the app tells the owner to cycle the key and drops the link, page.tsx after a write).
+        this.awaitsKeyCycle = false;
         this.base = base.slice();
         this.baseMaps = { intake: readVanosMap(this.base, 'intake'), exhaust: readVanosMap(this.base, 'exhaust') };
         this.baseRf = readRfGrid(this.base);
@@ -112,8 +182,10 @@ export class SimCar {
         this.r = rng(seed);
         this.o = { sessionTimeoutMs, camRateDegS, pollingHolds, samplePeriodMs, lanes, integrator, sensorDelayMs };
         this.flash(base);
-        // Engine and road, set by the driver.
-        this.rpm = 800; this.ro = 0.27; this.speed = 0; this.gear = 0; this.coolant = 90;
+        // What the driver has: a pedal (PWG, 0 – 117.5), a gear (0 = neutral) and a brake (m/s²).
+        this.pedal = 0; this.gear = 0; this.brake = 0; this.idleRpm = ROAD.idleRpm;
+        // What the car makes of it (`drive`): nobody sets these.
+        this.rpm = ROAD.idleRpm; this.ro = 0.27; this.throttle = 0; this.speed = 0; this.coolant = 90;
         this.cam = { intake: this.target('intake'), exhaust: this.target('exhaust') };
         this.cmd = { intake: null, exhaust: null };
         this.stft = [1, 1];
@@ -136,6 +208,7 @@ export class SimCar {
 
     /** Key OFF and ON again: the diagnostic session and any override end, the integrators start from 1. */
     keyCycle() {
+        this.awaitsKeyCycle = false;
         this.cmd = { intake: null, exhaust: null };
         this.stft = [1, 1]; this.sawLean = [null, null]; this.delay = [];
         this.events.push({ t: this.t, what: 'key off / on' });
@@ -148,13 +221,21 @@ export class SimCar {
         return { fields: Object.entries(this.vanosAdapt).map(([name, value]) => ({ name, group: 'VANOS', value })) };
     }
 
+    /** The DS2 job behind RESET ADAPT: the mixture adaptations cleared and read back. The VANOS
+     *  adaptations are not among them (AdaptationResetDialog). */
+    async clearTuneAdaptations() {
+        if (!this.linkUp || this.awaitsKeyCycle) throw new Error('link lost');
+        this.events.push({ t: this.t, what: 'mixture adaptations reset' });
+        return { at: this.t, readings: ['ltft_add_1', 'ltft_add_2', 'ltft_mul_1', 'ltft_mul_2'].map(symbol => ({ symbol, label: symbol, unit: '', group: 'MIXTURE', value: 0, cleared: 0 })) };
+    }
+
     /** The bytes the DME now runs. */
     flash(bytes) {
         this.image = Uint8Array.from(bytes);
         this.maps = { intake: readVanosMap(this.image, 'intake'), exhaust: readVanosMap(this.image, 'exhaust') };
         this.rf = readRfGrid(this.image);
         this.curves = readRfPtKorrCurves(this.image.buffer.slice(this.image.byteOffset, this.image.byteOffset + this.image.byteLength));
-        this.events?.push({ t: this.t, what: 'flash' });
+        if (this.events) { this.events.push({ t: this.t, what: 'flash' }); this.awaitsKeyCycle = true; }
     }
     readback() { return this.image.slice(); }
 
@@ -196,8 +277,33 @@ export class SimCar {
     }
 
     // ── Physics ───────────────────────────────────────────────────────────────────────────────────
+    /** The road: pedal, gear and brake in; throttle, opening, speed and engine speed out. */
+    drive(dtMs) {
+        const dt = dtMs / 1000;
+        const R = ROAD, g = REGION_DEFAULTS.gearing;
+        const want = throttleFor(this.pedal, this.rpm);
+        this.throttle += (want - this.throttle) * (1 - Math.exp(-dtMs / 100));   // the throttle motors
+        this.ro = roFor(this.throttle);
+        const v = this.speed / 3.6;
+        if (!this.gear) {
+            // Out of gear: the engine idles, the car rolls.
+            this.rpm += (this.idleRpm - this.rpm) * (1 - Math.exp(-dtMs / 400));
+            const a = -(v > 0 ? R.dragN(v) / R.massKg : 0) - this.brake;
+            this.speed = Math.max(0, (v + a * dt) * 3.6);
+            return;
+        }
+        const ratio = g.ratios[this.gear - 1];
+        const torque = lerp(TORQUE_RO.ro, TORQUE_RO.nm, this.ro);
+        const force = torque * ratio * R.finalDrive * R.driveline / R.wheelM;
+        const a = (force - R.dragN(v)) / (R.massKg * R.rotating) - this.brake;
+        this.speed = Math.max(0, (v + a * dt) * 3.6);
+        const locked = this.speed / (g.kmhPerKrpmAtRatio1 / ratio) * 1000;
+        // Below the speed the gear can turn the engine at, the clutch slips (pulling away, stopping).
+        this.rpm = locked >= R.slipRpm ? locked : (this.pedal > 0 ? R.slipRpm : Math.max(this.idleRpm, locked));
+    }
     tick(dtMs) {
         this.t += dtMs;
+        this.drive(dtMs);
         if (this.linkUp && this.polling && this.o.pollingHolds) this.lastTraffic = this.t;
         if ((this.cmd.intake !== null || this.cmd.exhaust !== null) && !this.faults.overrideNeverDrops && this.t - this.lastTraffic > this.o.sessionTimeoutMs) {
             this.events.push({ t: this.t, what: 'override dropped (session timed out)' });
@@ -236,7 +342,7 @@ export class SimCar {
             v += (lean ? perS : -perS) * dtMs / 1000;
             this.stft[b] = Math.min(1.3, Math.max(0.7, v));
         }
-        this.past.push({ t: this.t, rpm: this.rpm, ro: this.ro, stft: [...this.stft], cam: { ...this.cam }, over: [this.overridden('intake'), this.overridden('exhaust')], soll: [this.target('intake'), this.target('exhaust')] });
+        this.past.push({ t: this.t, rpm: this.rpm, ro: this.ro, pedal: this.pedal, throttle: this.throttle, stft: [...this.stft], cam: { ...this.cam }, over: [this.overridden('intake'), this.overridden('exhaust')], soll: [this.target('intake'), this.target('exhaust')] });
         while (this.past.length > 1 && this.past[1].t <= this.t - 1000) this.past.shift();
     }
     /** The engine as it was `lagMs` ago (the newest state at or before then). */
@@ -244,7 +350,7 @@ export class SimCar {
         const at = this.t - lagMs;
         let hit = null;
         for (const p of this.past) { if (p.t <= at) hit = p; else break; }
-        return hit ?? this.past[0] ?? { t: this.t, rpm: this.rpm, ro: this.ro, stft: [...this.stft], cam: { ...this.cam }, over: [this.overridden('intake'), this.overridden('exhaust')], soll: [this.target('intake'), this.target('exhaust')] };
+        return hit ?? this.past[0] ?? { t: this.t, rpm: this.rpm, ro: this.ro, pedal: this.pedal, throttle: this.throttle, stft: [...this.stft], cam: { ...this.cam }, over: [this.overridden('intake'), this.overridden('exhaust')], soll: [this.target('intake'), this.target('exhaust')] };
     }
 
     /** One sample, as the live record hands it to the page. Null when nothing comes over the link. */
@@ -263,6 +369,8 @@ export class SimCar {
             stftAtS: trim.t / 1000,
             rpm: Math.round(eng.rpm + n() * 15),
             rawLoad: Math.max(0, +(eng.ro + n() * (0.03 + 0.008 * eng.ro)).toFixed(2)),
+            // The pedal, the throttle target and the throttle: one telegram with rpm and RO.
+            pwg1: +eng.pedal.toFixed(1), edkSoll: +throttleFor(eng.pedal, eng.rpm).toFixed(1), wdk1: +eng.throttle.toFixed(1),
             coolantTemp: this.coolant,
             vehicleSpeed: +this.speed.toFixed(1),
             gear: this.gear,
@@ -291,10 +399,4 @@ export class SimCar {
         if (s.avan1Ist === undefined) delete s.avan1Ist;
         return s;
     }
-}
-
-/** km/h at this rpm in this gear (the region code's gearing, so step 0 finds the gear back). */
-export function speedIn(gear, rpm) {
-    const g = REGION_DEFAULTS.gearing;
-    return gear ? (rpm / 1000) * g.kmhPerKrpmAtRatio1 / g.ratios[gear - 1] : 0;
 }

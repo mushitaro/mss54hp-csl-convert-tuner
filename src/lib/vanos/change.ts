@@ -545,32 +545,58 @@ export interface VanosRow {
     table?: string;
 }
 
-/** The plan's input from the rows: each VANOS cell, and the kf_rf_soll cells it reaches at its ratio. */
+/**
+ * The plan's input from the rows: each VANOS cell, and the kf_rf_soll cells it reaches.
+ *
+ * The measured ratio is the air at the VANOS breakpoint, where the cam moves by the whole change. A
+ * kf_rf_soll cell between breakpoints sees only `weight` of that change (the DME interpolates the cam
+ * target), so it takes that share of the ratio. Giving every reached cell the whole ratio left the
+ * fuel 7 % off half-way to the next breakpoint (workflow simulation, verify:vanos-workflow 7.4).
+ *
+ * Several cells of ONE cam written together reach the kf_rf_soll cells between them from both
+ * sides, each with its own share: the shares are added, ratio = 1 + Σ weight × (ratio − 1), which is
+ * the DME's own interpolation of the cam target (the weights of neighbouring breakpoints sum to at
+ * most 1). Until 2026-12-23 two rows reaching one cell with different ratios were refused; measured
+ * ratios are never equal, so no two neighbouring cells could be written in one go.
+ *
+ * Intake and exhaust reaching the same kf_rf_soll cell is different: each ratio was measured with
+ * the other cam on the car's map, and nothing measured the two changes together. That is refused,
+ * unless both rows come from one measurement that moved both cams (one ratio for the pair).
+ */
 export function rowsToInput(image: Uint8Array, rows: VanosRow[], axes: AxisInput[] = []): { input: ChangeInput; refused: ChangePlan['refused'] } {
     const refused: ChangePlan['refused'] = [];
-    // Per kf_rf_soll cell: the row's ratio and the largest share of a cam change that reaches it.
-    const rf = new Map<string, { row: number; col: number; ratio: number; weight: number; why: string }>();
+    interface Share { sum: number; weight: number; ratios: number[] }
+    const rf = new Map<string, { row: number; col: number; why: string; by: Partial<Record<CamName, Share>> }>();
     for (const r of rows) {
-        if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気の比が無い（カム角を指令して比べた結果か、シミュレーションの比を入れる）' }); continue; }
+        if (r.ratio === null) { refused.push({ what: `${r.cam} [${r.row}][${r.col}]`, why: '空気量の比が無い（カム角を指令して比べた結果か、シミュレーションの比を入れる）' }); continue; }
         for (const c of reachedRfCells(image, r.cam, r.row, r.col, axesFor(image, r.cam, axes))) {
             const key = `${c.row}:${c.col}`;
-            const had = rf.get(key);
-            if (had && Math.abs(had.ratio - r.ratio) > 1e-6) {
-                refused.push({ what: `kf_rf_soll[${c.row}][${c.col}]`, why: `二つの VANOS のセルが違う比を言う（${had.ratio.toFixed(3)} と ${r.ratio.toFixed(3)}）` });
+            const cell = rf.get(key) ?? { row: c.row, col: c.col, why: r.why, by: {} };
+            const s = cell.by[r.cam] ?? { sum: 0, weight: 0, ratios: [] };
+            s.sum += c.weight * (r.ratio - 1); s.weight = Math.max(s.weight, c.weight); s.ratios.push(r.ratio);
+            cell.by[r.cam] = s;
+            rf.set(key, cell);
+        }
+    }
+    const out: { row: number; col: number; ratio: number; why: string }[] = [];
+    for (const c of rf.values()) {
+        const i = c.by.intake, e = c.by.exhaust;
+        if (i && e) {
+            const all = [...i.ratios, ...e.ratios];
+            if (all.some(v => Math.abs(v - all[0]) > 1e-6)) {
+                refused.push({ what: `kf_rf_soll[${c.row}][${c.col}]`, why: '吸気と排気の両方の変更が届くセルです。別々に測った二つの結果は足し合わせられないので、片方のカムを書き込んでから、もう片方を測定し直してください' });
                 continue;
             }
-            rf.set(key, { row: c.row, col: c.col, ratio: r.ratio, weight: Math.max(had?.weight ?? 0, c.weight), why: r.why });
+            // One measurement moved both cams: its one ratio, at the larger share.
+            out.push({ row: c.row, col: c.col, ratio: 1 + (all[0] - 1) * Math.max(i.weight, e.weight), why: c.why });
+            continue;
         }
+        out.push({ row: c.row, col: c.col, ratio: 1 + (i ?? e)!.sum, why: c.why });
     }
     return {
         input: {
             vanos: rows.map(r => ({ cam: r.cam, row: r.row, col: r.col, degKw: r.degKw, why: r.why })),
-            // The measured ratio is the air at the VANOS breakpoint, where the cam moves by the whole
-            // change. A kf_rf_soll cell between breakpoints sees only `weight` of that change (the
-            // DME interpolates the cam target), so it takes that share of the ratio. Giving every
-            // reached cell the whole ratio left the fuel 7 % off half-way to the next breakpoint
-            // (workflow simulation, verify:vanos-workflow 7.4).
-            rf: [...rf.values()].map(c => ({ row: c.row, col: c.col, ratio: 1 + (c.ratio - 1) * c.weight, why: c.why })),
+            rf: out,
             ...(axes.length ? { axes } : {}),
         },
         refused,

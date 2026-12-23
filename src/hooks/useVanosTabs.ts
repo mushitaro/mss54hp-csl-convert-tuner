@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CamTest } from '@/hooks/useCamTest';
 import type { CamPlan } from '@/lib/vanos/camController';
-import { compareTest, fillView, orderTestCells, planFor, testFillView, type OrderedTestCell, type StepComparison } from '@/lib/vanos/estimateV2';
+import { compareTest, fillView, followPlanFor, orderTestCells, planFor, testFillView, TEST_MATCH, type OrderedTestCell, type StepComparison } from '@/lib/vanos/estimateV2';
 import type { TodaysChecks } from '@/lib/vanos/checks';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
@@ -12,9 +12,12 @@ import {
     type ActualPoint, type DiffPair, type Layer, type LayerGrid, type SimView, type ViewData,
 } from '@/lib/vanos/simLayers';
 import type { VEMap } from '@/lib/types';
-import { loadedV1, loadedV2, useBinMatches } from '@/components/vanos/shared';
-import { againstEarlier, findEarlierTable, onTable } from '@/lib/vanos/earlier';
+import { loadedV1 } from '@/components/vanos/shared';
+import { againstEarlier, onTable } from '@/lib/vanos/earlier';
+import { earlierImage, pickSimulation, simMatch, type SimMatch } from '@/lib/vanos/match';
+import { sha256Of } from '@/lib/vanos/notebookEstimate';
 import type { TablesSnapshot } from '@/lib/vanos/change';
+import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
 
 /**
  * The state the three VANOS tabs share, held by the page so the grid (MAIN) and the surface (GRAPH)
@@ -56,33 +59,69 @@ interface Args {
     /** The tables kept before VANOS writes ("before the test", "previous"; useVanosChange), for a
      *  simulation NEXT carried from before a write (lib/vanos/earlier.ts). */
     earlierTables?: readonly TablesSnapshot[];
+    /** The open session's BASE: the image a simulation file with no VE table (version 5 and before)
+     *  is compared through, when it is the one the file was computed on (lib/vanos/match.ts). */
+    sessionBase?: ArrayBuffer | null;
+    /** The VIN the connected DME says and the one the open session's chain was read from. Compared
+     *  here and nowhere else; only same / different / not known goes on (match.ts). */
+    vin?: { car: string | null; session: string | null };
 }
 
-export function useVanosTabs({ binary, estimates, carSha256, camTest, active, earlierTables = [] }: Args) {
+const NO_SNAPS: readonly TablesSnapshot[] = [];
+
+export function useVanosTabs({ binary, estimates, carSha256, camTest, active, earlierTables = NO_SNAPS, sessionBase = null, vin }: Args) {
     const v1 = useMemo(() => loadedV1(estimates, carSha256), [estimates, carSha256]);
-    const sim = useMemo(() => loadedV2(estimates, carSha256), [estimates, carSha256]);
+    const image0 = useMemo(() => (binary ? new Uint8Array(binary) : null), [binary]);
+    // The simulation the tabs read: the newest version 2 in the notebook that is this car's by its
+    // tables — not by the whole image, which a PATCH write changes (owner, 2026-12-23; match.ts).
+    const sim = useMemo(() => {
+        const v2 = estimates.filter((e): e is Extract<SessionEstimate, { kind: 'v2' }> => e.kind === 'v2');
+        return pickSimulation(v2, image0, earlierTables);
+    }, [estimates, image0, earlierTables]);
     const est = sim?.estimate ?? null;
-    const matches = useBinMatches(sim, binary);
+    // The image the simulation was computed on, when this device has it: the car image itself, or
+    // the session's BASE after this session wrote.
+    const [baseSha, setBaseSha] = useState<{ of: ArrayBuffer; sha: string } | null>(null);
+    useEffect(() => {
+        if (!sessionBase) return;
+        let live = true;
+        void sha256Of(sessionBase).then(sha => { if (live) setBaseSha({ of: sessionBase, sha }); });
+        return () => { live = false; };
+    }, [sessionBase]);
+    const baseImage = useMemo(() => {
+        if (!sim) return null;
+        if (sim.base === carSha256) return image0;
+        return sessionBase && baseSha?.of === sessionBase && baseSha.sha === sim.base ? new Uint8Array(sessionBase) : null;
+    }, [sim, carSha256, image0, sessionBase, baseSha]);
+    const vinCar = vin?.car ?? null, vinSession = vin?.session ?? null;
+    /** Whether the simulation is this car's, and what differs when it is not (match.ts). */
+    const match: SimMatch | null = useMemo(
+        () => (est && image0 ? simMatch({ est, image: image0, snaps: earlierTables, baseImage, vin: { car: vinCar, session: vinSession } }) : null),
+        [est, image0, earlierTables, baseImage, vinCar, vinSession],
+    );
+    const matches = match ? match.matches : null;
     // What BASELINE's check list reads: version 1's cells, else version 2's read as them.
     const fill = useMemo(() => v1?.estimate ?? (est ? fillView(est) : null), [v1, est]);
     // What RESULT grades against: version 1's cells, else version 2's test steps.
     const testFill = useMemo(() => v1?.estimate ?? (est ? testFillView(est) : null), [v1, est]);
-    /** Simulations in the notebook computed on another car image: not used, and said so. */
-    const elsewhere = useMemo(() => (sim ? 0 : estimates.filter(e => e.kind !== 'bad' && e.base !== carSha256).length), [sim, estimates, carSha256]);
+    /** Always 0 since 2026-12-23: a simulation on another image is shown with what differs
+     *  (`match`), not counted and hidden. Kept until the screens stop reading it. */
+    const elsewhere = 0;
     const settings = useMemo(() => simSettings(est), [est]);
 
     // A simulation computed on the table before a VANOS write: the car's steps are compared against
     // that table, not today's (D11). Without that table on this device, nothing is compared.
-    const image0 = useMemo(() => (binary ? new Uint8Array(binary) : null), [binary]);
-    const onEarlier = !!sim && !!carSha256 && sim.base !== carSha256;
-    const earlierTable = useMemo(() => (onEarlier && est && image0 ? findEarlierTable(est, image0, earlierTables) : null), [onEarlier, est, image0, earlierTables]);
-    const earlier = onEarlier ? { at: earlierTable?.snap.at ?? null } : null;
+    const onEarlier = !!match?.earlier;
+    const earlierTable = useMemo(() => (image0 ? earlierImage(match, image0, earlierTables) : null), [match, image0, earlierTables]);
+    const earlier = match?.earlier ?? null;
     /** Step results as the simulation is compared with them: as measured, or against the earlier table. */
     const vsSim = useCallback((steps: StepRatio[]): StepRatio[] => {
         if (!image0) return steps;
+        // A simulation that is not this car's is compared with nothing (design §3.1: 違えば止まる).
+        if (match && !match.matches) return [];
         if (!onEarlier) return onTable(steps, image0);
         return earlierTable ? againstEarlier(steps, image0, earlierTable.image, camTest.mapSideAt) : [];
-    }, [onEarlier, earlierTable, image0, camTest.mapSideAt]);
+    }, [match, onEarlier, earlierTable, image0, camTest.mapSideAt]);
     const stepsVsSim = useCallback(() => vsSim(camTest.stepResults()), [vsSim, camTest]);
 
     // ---- SIMULATION MAP ---------------------------------------------------------------------
@@ -131,11 +170,23 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     }, [order, cellIndex]);
     /** A plan handed to CAM TEST's editor; `id` remounts the editor so it starts from it. */
     const [draft, setDraft] = useState<{ id: number; plan: CamPlan; rpm: number; ro: number; leftOut: string[] } | null>(null);
-    /** Hands the cell's steps to CAM TEST — only a cell today's driving reaches. False otherwise. */
+    /**
+     * Hands a plan to CAM TEST — only for a cell today's driving reaches. False otherwise.
+     *
+     * A part-load cell gives its cam's ONE plan (design 0.13): every part-load cell of that cam
+     * today's driving reaches, followed as a copy of the map (estimateV2 `followPlanFor`) — until
+     * the first road run has passed on this car, the same range with no angle changed, which is
+     * that run. A full-load cell gives its own steps at a fixed angle, as before.
+     */
     const takePlan = (i: number): boolean => {
         const cell = est?.test.cells[i];
-        if (!est || !cell || !order.find(o => o.index === i)?.today.offered) return false;
-        const plan = planFor(est, cell);
+        if (!est || !cell || matches === false || !order.find(o => o.index === i)?.today.offered) return false;
+        const plan = cell.ro < TEST_MATCH.fullLoadRo
+            ? followPlanFor(est, cell.cam, order.filter(o => o.today.offered).map(o => o.cell), {
+                referenceOnly: !camTest.followChecked,
+                carMap: (rpm, ro) => { const m = camTest.maps?.[cell.cam]; return m ? vanosMapTarget(m, rpm, ro) : null; },
+            })
+            : planFor(est, cell);
         setDraft(prev => ({ id: (prev?.id ?? 0) + 1, plan, rpm: cell.rpm, ro: cell.ro, leftOut: plan.leftOut ?? [] }));
         return true;
     };
@@ -164,7 +215,7 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     }, [tables, diff.layer, diff.pair, actual, image]);
 
     return {
-        v1, sim, fill, testFill, matches, elsewhere, earlier, stepsVsSim, settings, setting, tables,
+        v1, sim, fill, testFill, matches, match, elsewhere, earlier, stepsVsSim, settings, setting, tables,
         map, setMap, view, mapView,
         ftCell: cellIndex, setFtCell, held, compared, draft, takePlan, today, setToday, order, listed,
         diff, setDiff, actual, diffView,

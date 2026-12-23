@@ -1,7 +1,7 @@
 /**
  * Runs left out of VANOS step 0, per session, on this device (Motion design §3.4, §10.3).
  *
- * A mark with the reason as said; the run itself is never touched. The screen (VanosBaseline) and
+ * A mark with the reason as said; the run itself is never touched. The screen (FIELD TEST) and
  * the assistant (mapping_vanos_runs) write the same marks, so a run left out by voice is left out on
  * the screen too: every write announces itself with EXCLUDED_EVENT, and the screen recounts on it.
  */

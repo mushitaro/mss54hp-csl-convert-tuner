@@ -46,10 +46,14 @@
 
 import type { VanosAck, VanosPinValue } from '@/lib/dme-link/ds2';
 import { VanosPin } from '@/lib/dme-link/ds2';
-import {
+import { camProblem,
     type AcceptedCommand, type Cam, type CamReading, type CamVerdict, type StopLimits, type StopReason,
-    type StopSample, STOP_LIMITS, isStorable, judgeArrival, judgeReturn, overrideDown, planRamp, stopCondition,
+    type StopSample, STOP_LIMITS, camStateOf, isStorable, judgeArrival, judgeReturn, overrideDown, overrideGone, planRamp, stopCondition,
 } from './camCommand';
+import {
+    type FollowCell, type FollowOptions, type FollowPoint, type FollowSpec, type LetGoReason,
+    FOLLOW_DEFAULTS, LET_GO_WORDS, catchUpAllowance, cellAngle, cellAt, inBox, inCellPlace, letGoReason, nextCommand, offsetAt, steadyStep,
+} from './follow';
 
 /** What the controller needs from the link. `endDiagnosticMode` is optional (rung 2). */
 export interface CamLink {
@@ -84,12 +88,22 @@ export interface CamStep {
     /** Above this engine speed the angle is let go (a stop). Absent: the step's point + `rpmAbovePoint`,
      *  or `idleMaxRpm` in an idle plan. */
     maxRpm?: number;
+    /** A 'follow' plan: which stage of the copy this step is (0 = the car's own map, the reference). */
+    stage?: number;
 }
 
 export interface CamPlan {
-    /** 'idle' is the first test (§3.5 ① – ④); a 'drive' plan needs it passed. */
-    kind: 'idle' | 'drive';
+    /**
+     * 'idle' is the first test (§3.5 ① – ④); the other two need it passed.
+     * 'drive' holds one fixed angle per step: full load (D9, D13).
+     * 'follow' is part load (design 0.13, D14): one cam follows a copy of the car's map through a
+     * range (follow.ts). Its steps are stages of the copy and carry no angle of their own; the cells
+     * and their angles are in `follow`. Nothing in it needs the opening held.
+     */
+    kind: 'idle' | 'drive' | 'follow';
     steps: CamStep[];
+    /** The copy a 'follow' plan follows. */
+    follow?: FollowSpec;
     /** Steps of the simulation file's test that this plan does not carry, each with the reason, in
      *  the screen's words (estimateV2 `planFor`). */
     leftOut?: string[];
@@ -135,8 +149,31 @@ export interface CamControllerOptions {
     overrideLostSamples: number;
     /** How far back `mapHere` averages the map's angles (ms). */
     mapNowWindowMs: number;
+    /** Following a copy (follow.ts). */
+    follow: FollowOptions;
+    /** After letting go, the cam has this long to be seen back on the map; else it is a stop. */
+    followReleaseWaitMs: number;
+    /** A let-go slower than this is too slow for the road (the first road run's check, design §3.5). */
+    followReleaseMaxMs: number;
+    /** A cam the plan leaves to the DME may be away from its own target for this many samples in a
+     *  row before it is a stop (`camGap`): when the foot moves, the map's target jumps by tens of
+     *  degrees and the cam is one sample behind it. A commanded cam away from its command stops at once.
+     *  The owner's July 2026 drives: 46 of 3,868 samples above 1,200 rpm had a cam 8° or more from
+     *  its own target with nothing commanded, never two samples in a row. */
+    mapGapSamples: number;
+    /** After the first command of a following stretch, the DME has this many samples to show the
+     *  override bit; else it is not following the command, and it is a stop. */
+    overrideWaitSamples: number;
+    /** While an angle is commanded, the newest sample may be this old; older, and the stop conditions
+     *  are no longer being checked: stop (the keep-alive's own tick looks). */
+    blindMs: number;
     limits: Partial<StopLimits>;
 }
+
+/** A command is whole degrees, so a fraction this small is inside the window: a map whose RO
+ *  breakpoint is 29.9988 put a cell exactly 15 degrees away at 15.0003 and refused it (the first
+ *  real file: 7 of 110 cells, screen check of 2026-12-21). */
+export const WINDOW_EPS = 0.05;
 
 export const CAM_CONTROLLER_DEFAULTS: CamControllerOptions = {
     minCoolantC: 75,
@@ -157,6 +194,12 @@ export const CAM_CONTROLLER_DEFAULTS: CamControllerOptions = {
     idleMaxRpm: 2000,
     overrideLostSamples: 2,
     mapNowWindowMs: 5000,
+    follow: FOLLOW_DEFAULTS,
+    followReleaseWaitMs: 2500,
+    followReleaseMaxMs: 1500,
+    mapGapSamples: 2,
+    overrideWaitSamples: 4,
+    blindMs: 2000,
     limits: {},
 };
 
@@ -168,6 +211,9 @@ export type CamPhase =
     | 'armed'         // a plan, nothing commanded yet (or between steps, at the last arrival)
     | 'moving'        // ramping / waiting for arrival
     | 'holding'       // arrived at step n
+    | 'waiting'       // a follow plan at stage n, nothing commanded: waiting for a steady stretch in the range
+    | 'following'     // a follow plan: a command per sample, along the copy
+    | 'releasing'     // a follow plan: the hold was let go, waiting to see the cam back on the map
     | 'stopping'      // the stop ladder is running
     | 'stopped'       // the cams are confirmed back on the map
     | 'mapFollow';    // the override would not drop; the map's angle is being sent
@@ -187,8 +233,64 @@ export interface CamState {
     releasedBy: ReleaseRung | null;
     /** From the stop to the confirmed return, ms (the idle test's item ②). */
     releasedAfterMs: number | null;
+    /** From the rung that worked (the keep-alive stopped, or the diagnostic mode ended) to the
+     *  confirmed return, ms: how quickly this car lets go, which the follow form stands on. */
+    releasedRungMs: number | null;
+    /** Of `releasedRungMs`, the part until the DME itself dropped the command: from the rung that
+     *  worked to the first sample with neither override bit up. The rest is the cam moving back.
+     *  One sample period (0.43 s) is as fine as it can be told (the screen shows the two apart, so
+     *  a slow return can be put down to the DME or to the cam: owner, 2026-12-23). */
+    releasedOverrideMs: number | null;
+    /**
+     * After a stop nothing could confirm (a lost link, an ended record, samples that stopped): what
+     * the samples that came later showed, two in a row. 'back' = no override bit and the cams at the
+     * map's angle; 'held' = the DME still had the command, and this side ended the diagnostic mode;
+     * 'heldThenBack' = the same, and the cams were then seen back. Null until samples say, and for
+     * every stop that was confirmed when it happened (`releasedBy`).
+     */
+    seenLater: 'back' | 'held' | 'heldThenBack' | null;
+    /** A follow plan's account of itself; null for the other plans. */
+    follow: FollowStatus | null;
     /** Plain words for the screen, Japanese. Always says what is happening and what to do. */
     message: string;
+}
+
+/** What a follow plan has done so far (the first road run's check reads it). */
+export interface FollowStatus {
+    cam: Cam;
+    /** Times the app started to follow. */
+    engagements: number;
+    /** The last let-go, and how long the cam took to be back on the map (null until confirmed). */
+    lastLetGo: { reason: LetGoReason; returnMs: number | null } | null;
+    /** Confirmed let-goes, and the slowest of them. */
+    letGoes: number;
+    worstReturnMs: number | null;
+}
+
+/** One sample as a follow plan read it — what the results count with (useCamTest). */
+export interface FollowTick {
+    atMs: number;
+    step: number;
+    stage: number;
+    cam: Cam;
+    /** The app was following when the sample came, and went on following after it. */
+    following: boolean;
+    /** Which stretch of following this is (1, 2, …). */
+    engagement: number;
+    /** What was commanded when the sample was taken, °KW (null: nothing). */
+    sent: number | null;
+    /** The copy's angle where the engine was, and how much of it is the stage's offset. */
+    copy: number;
+    offset: number;
+    /** The change the car measured in this sample: its cam minus what its own map asks for, °KW. */
+    delta: number | null;
+    /** The command was within `countDeg` of the copy and the car said the cam was at the command. */
+    tracking: boolean;
+    /** The changed cell nearest the engine, when there is one. */
+    cell: FollowCell | null;
+    /** The sample counts for `cell`: the car says the cam is under the command, the change it
+     *  measured is the cell's own at this stage, and the engine is in the cell's place (follow.ts). */
+    counted: boolean;
 }
 
 export interface CamDeps {
@@ -208,12 +310,25 @@ export interface CamDeps {
      *  intake of the first car: 25° at RO 20, 0° at full load, 3,100 rpm), so the same angle is
      *  often outside the ±15° a plan may reach there. */
     partLoadCompared?(cam: Cam, rpm: number): boolean;
+    /** How this car lets go of a hold quickly, as the idle test found it: the rung that brought the
+     *  cams back within `followReleaseMaxMs`, or null when none did (or the test is not done). A
+     *  follow plan is armed only with one, and uses it from the start (design §3.5). */
+    quickRelease?(): 'keepAliveStopped' | 'diagnosticEnded' | null;
+    /** The way THIS stop lets go first, whatever the car is known for: a try of the parked test
+     *  times one way by itself — the first try stopping the keep-alive, the second ending the
+     *  diagnostic mode at once, after the first took longer than 1.5 s (owner, 2026-12-23:
+     *  「こうなった場合次はどうするのですか？」). Null for every other stop. */
+    releaseWith?(): 'keepAliveStopped' | 'diagnosticEnded' | null;
+    /** The first road run (following the car's own map, no angle changed) passed on this car. A
+     *  follow plan with a changed stage is armed only after it. */
+    followChecked?(): boolean;
     onChange?(state: CamState): void;
 }
 
 export type Refusal =
     | 'notIdle' | 'emptyPlan' | 'badNumbering' | 'notStorable' | 'cantHandBack' | 'notParked' | 'idleTestFirst'
     | 'noPoint' | 'noMap' | 'outsideWindow' | 'stepTooLarge' | 'totalTooLarge' | 'partLoadFirst'
+    | 'noFollow' | 'releaseSlow' | 'followCheckFirst'
     | 'noPlan' | 'stopped' | 'busy' | 'wrongStep' | 'planEnd'
     | 'cold' | 'noCams' | 'staleCams' | 'loadTooHigh';
 
@@ -227,15 +342,18 @@ const STOP_WORDS: Record<StopReason, string> = {
     egt: '排気温度が上限を超えました',
     lean: 'λ 積分器が 1.15 を超えました（薄い側）',
     ignition: '点火時期が基準より 4 度以上遅れました',
-    camGap: '実角と指令の角度の差が 8 度以上になりました',
-    overrideLost: 'DME が指令の角度を保つのをやめていました',
-    rpmLimit: '回転数が、この段で角度を保つ範囲を超えました',
-    linkLost: 'リンクが落ちました',
+    camGap: '実際のカム角と指令の角度の差が 8 度以上になりました',
+    overrideLost: 'DME 側で指令が解除されていました',
+    rpmLimit: '回転数が、このステップで角度を指令する範囲を超えました',
+    notReleased: '指令を解除しても、カムがマップの角度に戻ったと確かめられませんでした',
+    noSamples: '車からのサンプルが届かなくなりました。止める条件を確かめられないので、指令を続けません',
+    linkLost: '車との接続が切れました',
     recordEnded: '記録が終わりました',
     arrivalTimeout: '時間内に指令の角度へ届きませんでした',
     refused: 'DME が指令を受けませんでした',
     exception: '指令の途中で例外が起きました',
-    operator: '止めるが押されました',
+    operator: '「止める」が押されました',
+    testEnd: '動作テストの手順が終わりました',
 };
 
 export class CamTestController {
@@ -253,8 +371,28 @@ export class CamTestController {
     private overrideDownRun = 0;
     /** A lost link or an ended record that arrived while the stop ladder was still waiting. */
     private stopInterrupt: 'linkLost' | 'recordEnded' | null = null;
+    /** A stop that ended unconfirmed: when, and why it stopped, until later samples say what the car did. */
+    private late: { atMs: number; why: string; ended: boolean } | null = null;
     private idlePassed: boolean;
     private s: CamState;
+    // ── Following a copy (a 'follow' plan) ──
+    /** The sample before this one, as the follow rules read it. */
+    private fPrev: FollowPoint | null = null;
+    private fPrevAt: number | null = null;
+    private fSteady = 0;
+    private fTrack = { caughtUp: false, samples: 0, allowed: 0 };
+    private fEngagement = 0;
+    private fSending = false;
+    /** The override bit was seen up in this stretch; samples since its first command without it. */
+    private fOverrideSeen = false;
+    private fNoOverride = 0;
+    private fFirstAcceptMs: number | null = null;
+    private fRelease: { atMs: number; reason: LetGoReason } | null = null;
+    private mapGapRun = 0;
+    /** While following: when the car last said the cams were where the command says. */
+    private fLastHeldMs: number | null = null;
+    private fStats = { followed: 0, tracked: 0 };
+    private fTick: FollowTick | null = null;
 
     private readonly d: CamDeps;
 
@@ -264,8 +402,8 @@ export class CamTestController {
         this.idlePassed = idleTestPassed;
         this.s = {
             phase: 'idle', plan: null, step: 0, sent: { intake: null, exhaust: null }, command: null,
-            keepAliveOn: false, stopReason: null, releasedBy: null, releasedAfterMs: null,
-            message: '計画がありません。停車中に計画を構えてください。',
+            keepAliveOn: false, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null, releasedOverrideMs: null, seenLater: null, follow: null,
+            message: '計画がありません。停車中に計画をセットしてください。',
         };
     }
 
@@ -276,6 +414,14 @@ export class CamTestController {
         this.s = { ...this.s, ...patch };
         this.d.onChange?.(this.state);
     }
+    /** A change nobody is told of: the command of one sample while following (the page must not
+     *  re-render per sample; the transitions are told). */
+    private quiet(patch: Partial<CamState>) { this.s = { ...this.s, ...patch }; }
+
+    /** The last sample as the follow plan read it; null when the plan is not one, or it could not be read. */
+    get followTick(): FollowTick | null { return this.fTick; }
+    /** While following: samples, and those with the command within `countDeg` of the copy. */
+    get followStats(): { followed: number; tracked: number } { return { ...this.fStats }; }
 
     /** Record that the first idle test passed (a person confirms ① – ④ on the screen). */
     markIdleTestPassed(): void { this.idlePassed = true; }
@@ -298,9 +444,15 @@ export class CamTestController {
             this.readings.push(r);
             if (this.readings.length > 400) this.readings.splice(0, this.readings.length - 400);
         }
+        this.fTick = null;
+        if (this.late && this.s.phase === 'stopped') { this.lookLater(); return; }
+        if (this.s.plan?.kind === 'follow' && (this.s.phase === 'waiting' || this.s.phase === 'following' || this.s.phase === 'releasing')) {
+            this.followSample(r);
+            return;
+        }
         if (this.s.phase === 'moving' || this.s.phase === 'holding') {
             const ref = this.d.ignitionRef?.(sample) ?? null;
-            let why = stopCondition(r, this.s.sent, ref, this.o.limits);
+            let why = this.mapGapStands(stopCondition(r, this.s.sent, ref, this.o.limits), r);
             // The step's own range of engine speed (design §3.5): outside it the angle is let go.
             const limit = this.rpmLimit();
             // Under load only: the cams are moved off the throttle, at whatever speed the car is rolling.
@@ -338,7 +490,7 @@ export class CamTestController {
         const out: string[] = [];
         if (!s || !has(s.exhaustTemp)) out.push('排気温度（読めていません）');
         if (!s || (!has(s.stft1) && !has(s.stft2))) out.push('λ 積分器（読めていません）');
-        if (!s || (this.d.ignitionRef?.(s) ?? null) === null) out.push('点火時期の遅れ（この回転数と開度を、マップの角度のままで走った記録がまだ無いので、比べる元がありません）');
+        if (!s || (this.d.ignitionRef?.(s) ?? null) === null) out.push('点火時期の遅れ（この回転数と開度を、マップの角度のままで走った記録がまだ無いので、比べられません）');
         return out;
     }
 
@@ -369,7 +521,7 @@ export class CamTestController {
 
     private endWithoutSamples(reason: 'linkLost' | 'recordEnded') {
         // 'stopping' too: the ladder is waiting for samples that will not come, and has to be told.
-        if (this.s.keepAliveOn || this.s.phase === 'moving' || this.s.phase === 'holding' || this.s.phase === 'mapFollow' || this.s.phase === 'stopping') {
+        if (this.s.keepAliveOn || ['moving', 'holding', 'following', 'releasing', 'mapFollow', 'stopping'].includes(this.s.phase)) {
             void this.stop(reason);
         }
     }
@@ -378,15 +530,17 @@ export class CamTestController {
 
     arm(plan: CamPlan): Outcome {
         if (!['idle', 'armed', 'stopped'].includes(this.s.phase) || this.s.command) {
-            return this.refuse('notIdle', '指令が出ている間は計画を構えられません。先に止めてください。');
+            return this.refuse('notIdle', '指令が出ている間は計画をセットできません。先に止めてください。');
         }
-        if (plan.steps.length === 0) return this.refuse('emptyPlan', '段の無い計画です。');
-        if (plan.steps.some((st, i) => st.n !== i + 1)) return this.refuse('badNumbering', '段の番号は 1 から順に振ってください。');
+        this.late = null;
+        if (plan.steps.length === 0) return this.refuse('emptyPlan', 'ステップの無い計画です。');
+        if (plan.steps.some((st, i) => st.n !== i + 1)) return this.refuse('badNumbering', 'ステップの番号は 1 から順に振ってください。');
+        if (plan.kind === 'follow') return this.armFollow(plan);
         for (const st of plan.steps) {
             for (const cam of CAMS) {
                 const a = st[cam];
                 if (a !== null && !isStorable(cam, a)) {
-                    return this.refuse('notStorable', `段 ${st.n} の${cam === 'intake' ? '吸気' : '排気'} ${a}° は、マップに書き戻せる範囲の外です（吸気 0〜60、排気 0〜45 °KW）。`);
+                    return this.refuse('notStorable', `ステップ ${st.n} の${cam === 'intake' ? '吸気' : '排気'} ${a}° は、マップに書き戻せる範囲の外です（吸気 0〜60、排気 0〜45 °KW）。`);
                 }
             }
         }
@@ -394,25 +548,105 @@ export class CamTestController {
             const first = plan.steps.findIndex(st => st[cam] !== null);
             const back = first < 0 ? undefined : plan.steps.slice(first).find(st => st[cam] === null);
             if (back) {
-                return this.refuse('cantHandBack', `段 ${back.n} で${cam === 'intake' ? '吸気' : '排気'}をマップに戻す形になっています。`
-                    + '片方のカムだけをマップに戻す電文は無いので、一度動かしたカムには後の段でも角度を入れてください。');
+                return this.refuse('cantHandBack', `ステップ ${back.n} で${cam === 'intake' ? '吸気' : '排気'}をマップに戻すことになっています。`
+                    + '片方のカムだけをマップに戻す指令は無いので、一度動かしたカムには、後のステップでも角度を入れてください。');
             }
         }
         if (plan.kind === 'drive' && !this.idlePassed) {
-            return this.refuse('idleTestFirst', '走行の計画の前に、アイドルでの最初の確認（受理・戻り・ログ中の解除・抜いたとき）を済ませてください。');
+            return this.refuse('idleTestFirst', '走行のテストの前に、停車中のカム角の動作テストを済ませてください。');
         }
         const window = this.checkWindow(plan);
         if (window) return window;
         const v = this.latest?.vehicleSpeed;
         if (!has(v) || v > this.o.parkedMaxKmh) {
-            return this.refuse('notParked', has(v) ? '計画は停車中に構えてください。' : '車速が読めていません。接続して記録を始めてから、停車中に構えてください。');
+            return this.refuse('notParked', has(v) ? '計画は停車中にセットしてください。' : '車速が読めていません。接続して記録を始めてから、停車中にセットしてください。');
         }
         this.set({
-            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, releasedAfterMs: null,
+            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAfterMs: null, releasedRungMs: null, releasedOverrideMs: null, follow: null,
             sent: { intake: null, exhaust: null },
-            message: `計画を構えました（${plan.steps.length} 段）。「次へ」で段 1 へ進みます。`,
+            message: `計画をセットしました（${plan.steps.length} ステップ）。「次へ」でステップ 1 へ進みます。`,
         });
         return { ok: true, message: this.s.message };
+    }
+
+    /**
+     * A follow plan (part load, design 0.13): held to the same limits as any plan, on EVERY changed
+     * cell at every stage — the copy is those cells and the straight lines between them, so inside
+     * the limits at the cells is inside them everywhere. And two things only this form needs: a car
+     * that lets go of a hold quickly (the idle test), and the first road run passed before any stage
+     * that changes an angle.
+     */
+    private armFollow(plan: CamPlan): Outcome {
+        const spec = plan.follow;
+        if (!spec || !spec.cells.length || plan.steps.some(st => st.intake !== null || st.exhaust !== null || !spec.offsets[st.stage ?? 0])) {
+            return this.refuse('noFollow', 'この計画には、試験用マップ（変えるセルと、ステップごとの角度）がありません。');
+        }
+        if (!this.idlePassed) {
+            return this.refuse('idleTestFirst', '走行のテストの前に、停車中のカム角の動作テストを済ませてください。');
+        }
+        if (!this.d.quickRelease?.()) {
+            return this.refuse('releaseSlow', `アイドルでの確認で、指令を解除してからカムがマップの角度に戻るまでが ${(this.o.followReleaseMaxMs / 1000).toFixed(1)} 秒以内だった車だけが、走行の試験に進めます。`
+                + 'この車では、まだ確かめていないか、それより長くかかりました。アクセルが動いたときに、カムが前の角度に残る時間が長すぎるためです。');
+        }
+        const changes = plan.steps.some(st => (st.stage ?? 0) > 0);
+        if (changes && !this.d.followChecked?.()) {
+            return this.refuse('followCheckFirst', 'カム角を変更する測定の前に、走行中の動作テストを一度済ませてください。カム角は変更せずに、アプリが車のマップの角度を指令し、カムが追従するかを確かめるだけの走行です。');
+        }
+        const window = this.checkFollow(plan, spec);
+        if (window) return window;
+        const v = this.latest?.vehicleSpeed;
+        if (!has(v) || v > this.o.parkedMaxKmh) {
+            return this.refuse('notParked', has(v) ? '計画は停車中にセットしてください。' : '車速が読めていません。接続して記録を始めてから、停車中にセットしてください。');
+        }
+        this.fPrev = null; this.fSteady = 0; this.fEngagement = 0; this.fRelease = null; this.fStats = { followed: 0, tracked: 0 }; this.fTick = null;
+        this.set({
+            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAfterMs: null, releasedRungMs: null,
+            sent: { intake: null, exhaust: null },
+            follow: { cam: spec.cam, engagements: 0, lastLetGo: null, letGoes: 0, worstReturnMs: null },
+            message: `計画をセットしました（${plan.steps.length} ステップ、${spec.cells.length} か所）。「次へ」でステップ 1 へ進みます。`,
+        });
+        return { ok: true, message: this.s.message };
+    }
+
+    private checkFollow(plan: CamPlan, spec: FollowSpec): Outcome | null {
+        const cam = spec.cam;
+        const ja = cam === 'intake' ? '吸気' : '排気';
+        const stages = Math.max(...plan.steps.map(st => st.stage ?? 0));
+        for (const c of spec.cells) {
+            const where = `${c.rpm.toLocaleString('en-US')} rpm・RO ${c.ro} の${ja}`;
+            const map = this.d.mapTarget?.({ rpm: c.rpm, rawLoad: c.ro })?.[cam];
+            if (!has(map)) {
+                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてからセットしてください。');
+            }
+            let prevA = map;
+            let prevPct = { min: 0, max: 0 };
+            for (let k = 1; k <= stages; k++) {
+                const a = cellAngle(c, k);
+                if (!isStorable(cam, a)) {
+                    return this.refuse('notStorable', `${where} ${a}° は、マップに書き戻せる範囲の外です（吸気 0〜60、排気 0〜45 °KW）。`);
+                }
+                if (Math.abs(a - map) > this.o.windowDeg + WINDOW_EPS) {
+                    return this.refuse('outsideWindow', `${where} ${a}° は、車のマップの角度（${map.toFixed(1)}°）から ${this.o.windowDeg} 度より離れています。`);
+                }
+                const e = c.expected[Math.min(k, c.expected.length - 1)] ?? null;
+                const moved = Math.abs(a - map) > 0.75;
+                if (!e && Math.abs(a - prevA) > this.o.maxStepDegNoSim + 0.5) {
+                    return this.refuse('stepTooLarge', `${where}は、前のステップから ${Math.abs(a - prevA).toFixed(0)} 度動きます。シミュレーションの無いステップでは、一度に ${this.o.maxStepDegNoSim} 度までです。`);
+                }
+                if (e && moved) {
+                    const change = Math.max(Math.abs(e.max - prevPct.max), Math.abs(e.min - prevPct.min));
+                    if (change > this.o.maxStepPct) {
+                        return this.refuse('stepTooLarge', `${where} ${a}° は、シミュレーションでは前のステップから空気量が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度のステップを出してもらってください。`);
+                    }
+                    if (e.max > this.o.maxTotalPct) {
+                        return this.refuse('totalTooLarge', `${where} ${a}° は、シミュレーションではマップの角度より空気量が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
+                    }
+                }
+                if (e) prevPct = e;
+                prevA = a;
+            }
+        }
+        return null;
     }
 
     /**
@@ -435,23 +669,23 @@ export class CamTestController {
         const prevDeg: Record<Cam, number | null> = { intake: null, exhaust: null };
         for (const st of plan.steps) {
             if (plan.kind === 'drive' && !st.at) {
-                return this.refuse('noPoint', `段 ${st.n} に、試す回転数と RO がありません。走行の計画は、段ごとに試す所を決めてください。`);
+                return this.refuse('noPoint', `ステップ ${st.n} に、試す回転数と RO がありません。走行の計画は、ステップごとに、試す回転数と RO を決めてください。`);
             }
             const map = st.at ? this.d.mapTarget?.({ rpm: st.at.rpm, rawLoad: st.at.ro }) ?? null : this.mapHere();
             if (!map) {
-                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてから構えてください。');
+                return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてからセットしてください。');
             }
             let moved = false;
             for (const cam of CAMS) {
                 const a = st[cam];
                 if (a === null) continue;
-                if (Math.abs(a - map[cam]) > this.o.windowDeg) {
-                    return this.refuse('outsideWindow', `段 ${st.n} の${ja(cam)} ${a}° は、車のマップの角度（${map[cam].toFixed(1)}°）から ${this.o.windowDeg} 度より離れています。`);
+                if (Math.abs(a - map[cam]) > this.o.windowDeg + WINDOW_EPS) {
+                    return this.refuse('outsideWindow', `ステップ ${st.n} の${ja(cam)} ${a}° は、車のマップの角度（${map[cam].toFixed(1)}°）から ${this.o.windowDeg} 度より離れています。`);
                 }
                 const from = prevDeg[cam] ?? map[cam];
                 if (Math.abs(a - map[cam]) > 0.75) moved = true;
                 if (!st.expectedPct && Math.abs(a - from) > this.o.maxStepDegNoSim + 0.5) {
-                    return this.refuse('stepTooLarge', `段 ${st.n} の${ja(cam)}は、前の段から ${Math.abs(a - from).toFixed(0)} 度動きます。シミュレーションの無い段は、一度に ${this.o.maxStepDegNoSim} 度までです。`);
+                    return this.refuse('stepTooLarge', `ステップ ${st.n} の${ja(cam)}は、前のステップから ${Math.abs(a - from).toFixed(0)} 度動きます。シミュレーションの無いステップでは、一度に ${this.o.maxStepDegNoSim} 度までです。`);
                 }
                 prevDeg[cam] = a;
             }
@@ -464,10 +698,10 @@ export class CamTestController {
                 if (moved) {
                     const change = Math.max(Math.abs(e.max - prevPct.max), Math.abs(e.min - prevPct.min));
                     if (change > this.o.maxStepPct) {
-                        return this.refuse('stepTooLarge', `段 ${st.n} は、シミュレーションでは前の段から空気が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度の段を出してもらってください。`);
+                        return this.refuse('stepTooLarge', `ステップ ${st.n} は、シミュレーションでは前のステップから空気量が ${change.toFixed(1)} % 変わります。一度に動かすのは ${this.o.maxStepPct} % までです。PC の計算に、間の角度のステップを出してもらってください。`);
                     }
                     if (e.max > this.o.maxTotalPct) {
-                        return this.refuse('totalTooLarge', `段 ${st.n} は、シミュレーションではマップの角度より空気が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
+                        return this.refuse('totalTooLarge', `ステップ ${st.n} は、シミュレーションではマップの角度より空気量が最大 ${e.max.toFixed(1)} % 増えます。表を変えずに試すのは +${this.o.maxTotalPct} % までです。`);
                     }
                 }
                 prevPct = e;
@@ -477,7 +711,7 @@ export class CamTestController {
                     const a = st[cam];
                     if (a === null || Math.abs(a - map[cam]) <= 0.75) continue;
                     if (!this.d.partLoadCompared?.(cam, st.at.rpm)) {
-                        return this.refuse('partLoadFirst', `段 ${st.n} は全開の段です。全開で試す前に、近い回転数（${st.at.rpm.toLocaleString('en-US')} rpm の前後 300 rpm）の部分負荷で、${ja(cam)}を動かして比べ終えてください。順番は部分負荷が先、全開が最後です。`);
+                        return this.refuse('partLoadFirst', `ステップ ${st.n} は全開のステップです。全開で試す前に、近い回転数（${st.at.rpm.toLocaleString('en-US')} rpm の前後 300 rpm）の部分負荷で、${ja(cam)}を動かして比べ終えてください。順番は部分負荷が先、全開が最後です。`);
                     }
                 }
             }
@@ -496,8 +730,8 @@ export class CamTestController {
             return this.refuse('cold', `水温が ${this.o.minCoolantC} °C に届いていません。`, false);
         }
         const cam = [...this.readings].reverse().find(r => has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St));
-        if (!cam) return this.refuse('noCams', '両方のカムの実角が読めていません。VANOS の記録で始めてください。', false);
-        if (now - cam.atMs > this.o.freshMs) return this.refuse('staleCams', 'カムの実角が古くなっています。', false);
+        if (!cam) return this.refuse('noCams', '両方の実際のカム角が読めていません。VANOS の記録で始めてください。', false);
+        if (now - cam.atMs > this.o.freshMs) return this.refuse('staleCams', 'カム角の読みが古くなっています。', false);
         if (!has(s.rawLoad) || s.rawLoad > st.moveMaxRo) {
             return this.refuse('loadTooHigh', `角度を動かすのは RO ${st.moveMaxRo} % 以下のときだけです。アクセルを戻してください。`, false);
         }
@@ -511,20 +745,22 @@ export class CamTestController {
     async next(n: number): Promise<Outcome> {
         const plan = this.s.plan;
         if (this.s.phase === 'stopped' || this.s.phase === 'stopping' || this.s.phase === 'mapFollow') {
-            return this.refuse('stopped', '止めたあとです。続けるには計画を構え直してください。', false);
+            return this.refuse('stopped', '止めたあとです。続けるには計画をセットし直してください。', false);
         }
-        if (!plan || this.s.phase === 'idle') return this.refuse('noPlan', '構えた計画がありません。', false);
-        if (this.s.phase === 'moving') return this.refuse('busy', `段 ${this.s.step} へ動いている途中です。`, false);
+        if (!plan || this.s.phase === 'idle') return this.refuse('noPlan', 'セットした計画がありません。', false);
+        if (this.s.phase === 'moving') return this.refuse('busy', `ステップ ${this.s.step} へ動いている途中です。`, false);
+        if (this.s.phase === 'releasing') return this.refuse('busy', 'カムを DME の制御に戻している途中です。戻ったのを確かめてから、もう一度言ってください。', false);
         if (n !== this.s.step + 1) {
-            return this.refuse('wrongStep', `いまは段 ${this.s.step} です。次は段 ${this.s.step + 1} で、段 ${n} ではありません。`, false);
+            return this.refuse('wrongStep', `いまはステップ ${this.s.step} です。次はステップ ${this.s.step + 1} で、ステップ ${n} ではありません。`, false);
         }
         const st = plan.steps[n - 1];
-        if (!st) return this.refuse('planEnd', '計画の最後の段まで来ています。', false);
+        if (!st) return this.refuse('planEnd', '計画の最後のステップまで来ています。', false);
+        if (plan.kind === 'follow') return this.nextStage(n, st);
         const g = this.gate(st);
         if (!g.ok) return g;
 
         const epoch = this.epoch;
-        this.set({ phase: 'moving', step: n, command: null, message: `段 ${n} へ動かしています…` });
+        this.set({ phase: 'moving', step: n, command: null, message: `ステップ ${n} へ動かしています…` });
         try {
             this.startKeepAlive();          // hold the session before anything is commanded
             const ramps = CAMS.map(cam => {
@@ -554,7 +790,7 @@ export class CamTestController {
             const command: AcceptedCommand = {
                 seq: ++this.seq, intake: st.intake, exhaust: st.exhaust, acceptedAtMs: this.d.now(),
             };
-            this.set({ command, message: `段 ${n} の角度を送りました。届くのを待っています…` });
+            this.set({ command, message: `ステップ ${n} の角度を送りました。届くのを待っています…` });
             const deadline = command.acceptedAtMs + this.o.arrivalTimeoutMs;
             while (this.d.now() < deadline) {
                 if (epoch !== this.epoch) return { ok: false, message: this.s.message };
@@ -571,6 +807,236 @@ export class CamTestController {
         } catch (e) {
             if (epoch === this.epoch) await this.stop('exception', e instanceof Error ? e.message : String(e));
             return { ok: false, message: this.s.message };
+        }
+    }
+
+    // ── Following a copy (part load, design 0.13) ───────────────────────────────────────────────
+
+    /** A follow plan's "next": the stage changes; what is sent follows from the samples. No gate on
+     *  the opening — the cam is moved under load, a little per sample, which is what the owner
+     *  allowed for this form (D14) — and nothing to wait for, so it answers at once. */
+    private nextStage(n: number, st: CamStep): Outcome {
+        // The app must be seeing both cams now, as for any step: a stage does not begin blind.
+        const seen = [...this.readings].reverse().find(r => has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St));
+        const newest = this.readings.at(-1);
+        if (!seen || !newest || seen !== newest) return this.refuse('noCams', '両方の実際のカム角が読めていません。VANOS の記録で始めてください。', false);
+        if (this.d.now() - seen.atMs > this.o.freshMs) return this.refuse('staleCams', 'カム角の読みが古くなっています。', false);
+        // The first gap after a stage change is the stage's own step, not "cannot be followed".
+        this.fTrack = { caughtUp: false, samples: 0, allowed: catchUpAllowance(this.o.maxStepDegNoSim, this.o.follow) };
+        const b = this.s.plan!.follow!.box;
+        const range = `${Math.round(b.rpmMin).toLocaleString('en-US')}〜${Math.round(b.rpmMax).toLocaleString('en-US')} rpm`;
+        this.set({
+            step: n, phase: this.s.phase === 'armed' ? 'waiting' : this.s.phase,
+            message: `ステップ ${n}${st.label ? `（${st.label}）` : ''}です。${range} の範囲をアクセル一定で通る間、アプリがカムを試験用マップの角度に追従させます。`,
+        });
+        return { ok: true, message: this.s.message };
+    }
+
+    /** One sample of a follow plan: decide (start, go on, let go), then send at most one command. */
+    private followSample(r: CamReading & GateSample): void {
+        const plan = this.s.plan!;
+        const spec = plan.follow!;
+        const st = plan.steps[this.s.step - 1];
+        if (!st) return;
+        const fo = this.o.follow;
+        const cam = spec.cam;
+        const stage = st.stage ?? 0;
+
+        if (this.s.phase === 'releasing') { this.awaitRelease(); this.fPrev = null; this.fSteady = 0; return; }
+
+        const soll = cam === 'intake' ? r.evanSoll : r.avanSoll;
+        const map = has(soll) ? soll : this.d.mapTarget?.(r)?.[cam];
+        if (!has(r.rpm) || !has(r.rawLoad) || !has(map)) {
+            // A sample that cannot say where the engine is: nothing is decided on it, and a stretch
+            // of following does not go on blind.
+            if (this.s.phase === 'following') this.letGo('outside');
+            this.fPrev = null; this.fSteady = 0;
+            return;
+        }
+        const offset = offsetAt(spec, stage, r.rpm, r.rawLoad);
+        const copy = map + offset;
+        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: inBox(spec, r.rpm, r.rawLoad, fo) };
+        const cell = cellAt(spec, r.rpm, r.rawLoad);
+        const sentBefore = this.s.sent[cam];
+        const istNow = cam === 'intake' ? r.evan1Ist : r.avan1Ist;
+        /** The change the car measured: its cam minus what its own map asks for, same sample. */
+        const delta = has(istNow) ? istNow - map : null;
+        let following = false, tracking = false, counted = false;
+
+        if (this.s.phase === 'following') {
+            // The stop conditions, while something is commanded (as for any plan).
+            const ref = this.d.ignitionRef?.(r) ?? null;
+            let why = this.mapGapStands(stopCondition(r, this.s.sent, ref, this.o.limits), r);
+            if ((!why || why === 'camGap') && this.s.command && this.fFirstAcceptMs !== null && r.atMs > this.fFirstAcceptMs) {
+                const down = overrideDown(r, this.s.command);
+                if (down === false) { this.fOverrideSeen = true; this.overrideDownRun = 0; }
+                else if (down === true && this.fOverrideSeen) {
+                    this.overrideDownRun++;
+                    if (this.overrideDownRun >= this.o.overrideLostSamples || why === 'camGap') why = 'overrideLost';
+                } else if (down === true && ++this.fNoOverride >= this.o.overrideWaitSamples) {
+                    void this.stop('arrivalTimeout', this.arrivalWhy({ ok: false, run: 0, problem: 'notOverridden' }));
+                    return;
+                }
+            }
+            if (why) { void this.stop(why); return; }
+            // A cam that does not come to the command (stuck, a bank that cannot be read, the other
+            // cam away from its map): the rule of a held step, asked sample by sample. Nothing is
+            // counted meanwhile (`tracking` below); after `arrivalTimeoutMs` without one good sample
+            // it is a stop, said by what the last sample was short of.
+            if (this.s.command && this.fFirstAcceptMs !== null && r.atMs > this.fFirstAcceptMs) {
+                const short = camProblem(r, this.s.command);
+                if (short === null) this.fLastHeldMs = r.atMs;
+                else if (r.atMs - (this.fLastHeldMs ?? this.fFirstAcceptMs) > this.o.arrivalTimeoutMs) {
+                    void this.stop('arrivalTimeout', this.arrivalWhy({ ok: false, run: 0, problem: short }));
+                    return;
+                }
+            }
+            if (sentBefore !== null) {
+                this.fTrack.samples++;
+                if (Math.abs(copy - sentBefore) <= fo.countDeg) this.fTrack.caughtUp = true;
+                const drop = letGoReason(this.fPrev, cur, sentBefore, this.fTrack, fo);
+                if (drop) this.letGo(drop);
+                else {
+                    following = true;
+                    this.fStats.followed++;
+                    if (Math.abs(copy - sentBefore) <= fo.countDeg) this.fStats.tracked++;
+                    // Counted: the car says the cam is at the command, the command has reached the
+                    // copy in this stretch, and the engine is in the cell's own place (follow.ts).
+                    tracking = this.fTrack.caughtUp && !!this.s.command && camStateOf(r, this.s.command) === 'held';
+                    counted = tracking && !!cell && delta !== null && inCellPlace(spec, cell, r.rpm, r.rawLoad, fo);
+                    const next = nextCommand(cam, sentBefore, this.copyAhead(r, map, stage, copy), fo);
+                    if (next !== sentBefore) void this.sendFollow(cam, next);
+                }
+            }
+        } else {
+            // Waiting: start once the driving has been steady inside the range, engine warm, cams read.
+            this.fSteady = steadyStep(this.fPrev, cur, fo) ? this.fSteady + 1 : 0;
+            const warm = has(r.coolantTemp) && r.coolantTemp >= this.o.minCoolantC;
+            const cams = has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St);
+            if (this.fSteady >= fo.engageSamples && warm && cams) {
+                const ist = (cam === 'intake' ? r.evan1Ist : r.avan1Ist) as number;
+                this.fTrack = { caughtUp: false, samples: 0, allowed: catchUpAllowance(copy - ist, fo) };
+                this.fEngagement++;
+                this.fOverrideSeen = false; this.fNoOverride = 0; this.overrideDownRun = 0; this.fFirstAcceptMs = null;
+                this.fLastHeldMs = null;
+                this.fSteady = 0;
+                const f = this.s.follow!;
+                this.set({ phase: 'following', follow: { ...f, engagements: f.engagements + 1 }, message: `ステップ ${st.n}：カムを試験用マップの角度に追従させています。` });
+                this.startKeepAlive();          // hold the session before anything is commanded
+                void this.sendFollow(cam, nextCommand(cam, ist, copy, fo), true);
+            }
+        }
+        this.fPrev = cur; this.fPrevAt = r.atMs;
+        this.fTick = { atMs: r.atMs, step: st.n, stage, cam, following, engagement: this.fEngagement, sent: sentBefore, copy, offset, delta, tracking, cell, counted };
+    }
+
+    /**
+     * The copy where the engine will be `leadMs` after this sample, by the rate of the last two
+     * samples (follow.ts: the command is always late, and a steady pass moves through the map). The
+     * car's own target there is the sample's target moved by what the BIN's map says the way is.
+     */
+    private copyAhead(r: CamReading & GateSample, map: number, stage: number, copyNow: number): number {
+        const spec = this.s.plan!.follow!;
+        const fo = this.o.follow;
+        const p = this.fPrev, at = this.fPrevAt;
+        if (!p || at === null || !has(r.rpm) || !has(r.rawLoad)) return copyNow;
+        const dt = r.atMs - at;
+        if (dt <= 0 || dt > fo.maxGapMs) return copyNow;
+        const k = fo.leadMs / dt;
+        const rpm = r.rpm + (r.rpm - p.rpm) * k, ro = Math.max(0, r.rawLoad + (r.rawLoad - p.ro) * k);
+        const here = this.d.mapTarget?.({ rpm: r.rpm, rawLoad: r.rawLoad })?.[spec.cam];
+        const there = this.d.mapTarget?.({ rpm, rawLoad: ro })?.[spec.cam];
+        if (!has(here) || !has(there)) return copyNow;
+        return map + (there - here) + offsetAt(spec, stage, rpm, ro);
+    }
+
+    /** One command of a following stretch. One at a time: a sample that comes while the last
+     *  command is still on the wire sends nothing. */
+    private async sendFollow(cam: Cam, angle: number, first = false): Promise<void> {
+        if (this.fSending) return;
+        this.fSending = true;
+        const epoch = this.epoch;
+        const stretch = this.fEngagement;
+        try {
+            const ack = await this.d.link.setVanosTarget(pinOf(cam), angle);
+            if (epoch !== this.epoch) return;
+            if (!ack.accepted) { await this.stop('refused', ack.message); return; }
+            // Let go while it was on the wire: the hand-back was sent after it, so it does not stand.
+            if (stretch !== this.fEngagement || this.s.phase !== 'following') return;
+            const command: AcceptedCommand = {
+                seq: ++this.seq, intake: cam === 'intake' ? angle : null, exhaust: cam === 'exhaust' ? angle : null, acceptedAtMs: this.d.now(),
+            };
+            if (this.fFirstAcceptMs === null) this.fFirstAcceptMs = command.acceptedAtMs;
+            const patch = { sent: { ...this.s.sent, [cam]: angle }, command };
+            if (first) this.set(patch); else this.quiet(patch);
+        } catch (e) {
+            if (epoch === this.epoch) await this.stop('exception', e instanceof Error ? e.message : String(e));
+        } finally {
+            this.fSending = false;
+        }
+    }
+
+    /**
+     * Stop following and hand the cam back to the DME — not a stop: the plan stays, and the next
+     * steady stretch in the range is followed again. The way this car lets go quickly is the one
+     * the idle test found (`quickRelease`).
+     */
+    private letGo(reason: LetGoReason): void {
+        this.stopKeepAlive();
+        this.fRelease = { atMs: this.d.now(), reason };
+        const f = this.s.follow!;
+        this.set({
+            phase: 'releasing', command: null, follow: { ...f, lastLetGo: { reason, returnMs: null } },
+            message: `${LET_GO_WORDS[reason]}。指令を解除して、カムを DME の制御に戻しています…`,
+        });
+        if (this.d.quickRelease?.() === 'diagnosticEnded' && this.d.link.endDiagnosticMode) {
+            void this.d.link.endDiagnosticMode().catch(() => { /* the wait below decides */ });
+        }
+    }
+
+    /**
+     * `camGap` on a cam the plan leaves to the DME stands only once it has lasted `mapGapSamples`
+     * samples: at a tip-in or a lift the map's target jumps and the cam chasing it is a sample
+     * behind (workflow simulation, 2026-12-22: a full-load step stopped itself each time the
+     * driver came back onto the pedal). On a commanded cam it stands at once.
+     */
+    private mapGapStands(why: StopReason | null, r: CamReading): StopReason | null {
+        if (why !== 'camGap') { this.mapGapRun = 0; return why; }
+        const limit = { ...STOP_LIMITS, ...this.o.limits }.camGapDeg;
+        const own = (ist: number | undefined, cmd: number | null) => cmd !== null && has(ist) && Math.abs(ist - cmd) >= limit;
+        if (own(r.evan1Ist, this.s.sent.intake) || own(r.avan1Ist, this.s.sent.exhaust)) return why;
+        return ++this.mapGapRun >= this.o.mapGapSamples ? why : null;
+    }
+
+    /** After a let-go: the cam is back on the map (then wait for the next stretch), or it is a stop. */
+    private awaitRelease(): void {
+        const rel = this.fRelease;
+        if (!rel) return;
+        const v = judgeReturn(rel.atMs, this.readings);
+        if (v.ok) {
+            // How long the DME took to let go: to the first sample after the let-go in which neither
+            // cam's override bit is up. Not to the first sample with the cam on the map's target: a
+            // let-go comes when the foot moves, the map's target moves with it by tens of degrees,
+            // and the cam chasing that target is the DME's own controller at work, not our hold
+            // (workflow simulation, 2026-12-22: the two were counted as one and the first road run
+            // failed or passed by which side of a sample the lift fell on).
+            const after = this.readings.filter(x => x.atMs > rel.atMs);
+            const free = after.find(overrideGone);
+            const back = (free ?? after.slice(-2)[0])?.atMs ?? this.d.now();
+            const returnMs = Math.max(0, back - rel.atMs);
+            const f = this.s.follow!;
+            this.fRelease = null;
+            const st = this.s.plan?.steps[this.s.step - 1];
+            this.set({
+                phase: 'waiting', sent: { intake: null, exhaust: null },
+                follow: { ...f, lastLetGo: { reason: rel.reason, returnMs }, letGoes: f.letGoes + 1, worstReturnMs: Math.max(f.worstReturnMs ?? 0, returnMs) },
+                message: `${LET_GO_WORDS[rel.reason]}。カムは DME のマップに戻りました（${(returnMs / 1000).toFixed(1)} 秒）。ステップ ${st?.n ?? this.s.step} のまま、次にアクセル一定で範囲を通るのを待っています。`,
+            });
+            return;
+        }
+        if (this.d.now() - rel.atMs > this.o.followReleaseWaitMs) {
+            this.fRelease = null;
+            void this.stop('notReleased');
         }
     }
 
@@ -595,12 +1061,15 @@ export class CamTestController {
         this.epoch++;
         this.stopKeepAlive();
         this.stopFollow();
+        this.fRelease = null; this.fPrev = null; this.fSteady = 0;
         const commanded = this.s.sent.intake !== null || this.s.sent.exhaust !== null || this.s.command !== null;
         const why = `${STOP_WORDS[reason]}${detail ? `（${detail}）` : ''}`;
         if (!commanded) {
             this.set({
                 phase: this.s.plan ? 'stopped' : 'idle', stopReason: reason, releasedBy: 'none', command: null,
-                message: `${why}。指令は出ていませんでした。カムは DME のマップのままです。`,
+                message: this.s.follow && this.s.follow.engagements > 0
+                    ? `${why}。いまは指令を出していません。カムは DME のマップのままです。`
+                    : `${why}。指令は出ていませんでした。カムは DME のマップのままです。`,
             });
             return this.state;
         }
@@ -612,10 +1081,11 @@ export class CamTestController {
             if (this.d.link.endDiagnosticMode) {
                 try { await this.d.link.endDiagnosticMode(); ended = true; } catch { /* said below */ }
             }
+            this.late = { atMs: this.d.now(), why, ended: false };
             this.set({
                 phase: 'stopped', stopReason: reason, command: null, releasedBy: null,
                 sent: { intake: null, exhaust: null },
-                message: `${why}。${ended ? '診断モードを終えて保持を外しました' : '診断モードを終えられませんでした'}。`
+                message: `${why}。${ended ? '診断モードを終えて指令を解除しました' : '診断モードを終えられませんでした'}。`
                     + '記録が無いので、戻ったことは確かめていません。VANOS の記録をもう一度始めて、カムが DME のマップの角度にあることを見てください。',
             });
             return this.state;
@@ -623,10 +1093,11 @@ export class CamTestController {
         if (reason === 'linkLost') {
             // Nothing can be sent or read. The DME drops the override itself once the session is
             // gone (b_diag falls); this side cannot confirm it, and says so instead of pretending.
+            this.late = { atMs: this.d.now(), why, ended: false };
             this.set({
                 phase: 'stopped', stopReason: reason, command: null, releasedBy: null,
                 sent: { intake: null, exhaust: null },
-                message: `${why}。通信が途絶えると DME は保持をやめますが、ここからは戻ったことを確かめられません。`
+                message: `${why}。通信が途絶えると DME は指令を解除しますが、ここからは戻ったことを確かめられません。`
                     + 'つなぎ直して、カムが DME のマップの角度にあることを見てください。',
             });
             return this.state;
@@ -635,22 +1106,48 @@ export class CamTestController {
         this.set({ phase: 'stopping', stopReason: reason, command: null, message: `${why}。指令をやめ、マップに戻るのを確かめています…` });
 
         const stoppedAt = this.d.now();
-        let v = await this.waitReturn(stoppedAt);
-        if (v.ok) return this.released('keepAliveStopped', why, stoppedAt);
-        if (this.stopInterrupt) return this.unconfirmed(why);
-
-        if (this.d.link.endDiagnosticMode) {
-            try { await this.d.link.endDiagnosticMode(); } catch { /* the next rung still runs */ }
-            v = await this.waitReturn(this.d.now());
-            if (v.ok) return this.released('diagnosticEnded', why, stoppedAt);
+        // A car whose idle test found that it lets go only when the diagnostic mode ends (the rung a
+        // let-go of the follow form uses) is not made to wait three seconds on the first rung: a
+        // stop for a lean mixture or a hot exhaust takes the quickest way this car is known to have.
+        const quick = (this.d.releaseWith?.() ?? this.d.quickRelease?.()) === 'diagnosticEnded' && !!this.d.link.endDiagnosticMode;
+        let v: CamVerdict = { ok: false, run: 0, problem: null };
+        if (!quick) {
+            // The parked test times the slowest case of this way. The DME counts from the last
+            // telegram it got, and on the road a stop can come right after one (a command goes out
+            // every sample while following), so one keep-alive is sent at the moment of stopping.
+            // Without it the time measured depended on where in the keep-alive's two seconds the
+            // stop happened to fall (found 2026-12-23).
+            if (reason === 'testEnd') { try { await this.d.link.keepAlive(); } catch { /* the wait below still runs */ } }
+            v = await this.waitReturn(stoppedAt);
+            if (v.ok) return this.released('keepAliveStopped', why, stoppedAt, stoppedAt);
             if (this.stopInterrupt) return this.unconfirmed(why);
         }
 
+        if (this.d.link.endDiagnosticMode) {
+            try { await this.d.link.endDiagnosticMode(); } catch { /* the next rung still runs */ }
+            const endedAt = this.d.now();
+            v = await this.waitReturn(endedAt);
+            if (v.ok) return this.released('diagnosticEnded', why, stoppedAt, endedAt);
+            if (this.stopInterrupt) return this.unconfirmed(why);
+        }
+
+        if (!this.readings.some(r => r.atMs > stoppedAt)) {
+            // Not one sample since the stop: there is nothing to follow the map with (the map's
+            // angle is read from the samples), and an angle from an old sample would be a new hold
+            // at the wrong place. Both rungs were done; say what is not known.
+            this.late = { atMs: this.d.now(), why, ended: false };
+            this.set({
+                phase: 'stopped', command: null, releasedBy: null, sent: { intake: null, exhaust: null },
+                message: `${why}。キープアライブを止め、診断モードを終えました。サンプルが届かないので、カムがマップに戻ったことは確かめていません。`
+                    + '記録が続いているかを見て、カムが DME のマップの角度にあることを確かめてください。',
+            });
+            return this.state;
+        }
         this.startFollow();
         // What the samples after the stop showed: still held, let go but not back yet, or nothing.
-        const seen = v.problem === 'stillOverridden' ? '保持が外れませんでした'
-            : v.problem === 'notAtMap' ? '保持は外れましたが、実角がマップの角度に戻りきっていません'
-                : '保持が外れたかどうかを確かめられませんでした（カムの値が読めていません）';
+        const seen = v.problem === 'stillOverridden' ? '指令が解除されませんでした'
+            : v.problem === 'notAtMap' ? '指令は解除されましたが、実際のカム角がマップの角度に戻りきっていません'
+                : '指令が解除されたかどうかを確かめられませんでした（カムの値が読めていません）';
         this.set({
             phase: 'mapFollow', releasedBy: null,
             message: `${why}。${seen}。カムが DME のマップと同じ角度になるよう、マップの角度を送り続けています。`
@@ -663,12 +1160,58 @@ export class CamTestController {
     private unconfirmed(why: string): CamState {
         const cut = this.stopInterrupt === 'linkLost' ? STOP_WORDS.linkLost : STOP_WORDS.recordEnded;
         this.stopInterrupt = null;
+        this.late = { atMs: this.d.now(), why, ended: false };
         this.set({
             phase: 'stopped', command: null, releasedBy: null, sent: { intake: null, exhaust: null },
-            message: `${why}。戻るのを確かめている途中で、${cut}。通信が途絶えると DME は保持をやめますが、戻ったことは確かめられていません。`
+            message: `${why}。戻るのを確かめている途中で、${cut}。通信が途絶えると DME は指令を解除しますが、戻ったことは確かめられていません。`
                 + 'つなぎ直して記録を始め、カムが DME のマップの角度にあることを見てください。',
         });
         return this.state;
+    }
+
+    /**
+     * Samples have come again after a stop nothing could confirm (the link is back, a new record
+     * runs): they say what the car did, and the screen and the assistant can then say "back on the
+     * map" of a stop that had only been "stopped" (asked by the screens, 2026-12-23). Judged like
+     * every return, on two samples in a row. A car that still shows the override then is not left
+     * so: the diagnostic mode is ended once, and the account says it.
+     */
+    private lookLater() {
+        const u = this.late;
+        if (!u) return;
+        const late = this.readings.filter(r => r.atMs > u.atMs);
+        if (judgeReturn(u.atMs, this.readings).ok) {
+            this.late = null;
+            this.set({
+                seenLater: u.ended ? 'heldThenBack' : 'back',
+                message: u.ended
+                    ? `${u.why}。そのあとも DME がカム角の指令を続けていたので、診断モードを終えました。カムは DME のマップの角度に戻りました。`
+                    : `${u.why}。そのあと届いたサンプルで、指令が解除され、カムが DME のマップの角度に戻っていることを確かめました。`,
+            });
+            return;
+        }
+        const held = late.slice(-2);
+        if (u.ended || held.length < 2 || !held.every(r => has(r.evan1St) && has(r.avan1St) && !overrideGone(r))) return;
+        u.ended = true;
+        const epoch = this.epoch;
+        void this.endSession().then(done => {
+            if (epoch !== this.epoch || this.late !== u) return;
+            this.set({
+                seenLater: 'held',
+                message: `${u.why}。そのあと届いたサンプルでは、DME がまだカム角の指令を続けていました。`
+                    + (done ? '診断モードを終えて、指令を解除しています。' : '診断モードを終えられませんでした。停車して、キーを OFF にしてください。'),
+            });
+        });
+    }
+
+    /**
+     * Ends the diagnostic mode while this side commands nothing: for a car that still shows an
+     * override it was not given by a running plan (the pulled-cable check found the DME had not let
+     * go by itself). False when the link cannot, or a plan is running — that goes through `stop`.
+     */
+    async endSession(): Promise<boolean> {
+        if (this.s.command || this.s.keepAliveOn || !this.d.link.endDiagnosticMode) return false;
+        try { await this.d.link.endDiagnosticMode(); return true; } catch { return false; }
     }
 
     /** Drop everything, e.g. on unmount. Stops timers without waiting. */
@@ -680,12 +1223,15 @@ export class CamTestController {
 
     // ── Internals ────────────────────────────────────────────────────────────────────────────────
 
-    private released(rung: ReleaseRung, why: string, stoppedAt: number): CamState {
+    private released(rung: ReleaseRung, why: string, stoppedAt: number, rungAt: number): CamState {
         // The return is judged on two samples in a row; the first of them is when it happened.
-        const back = this.readings.filter(r => r.atMs > stoppedAt).slice(-2)[0]?.atMs ?? this.d.now();
+        const back = this.readings.filter(r => r.atMs > rungAt).slice(-2)[0]?.atMs ?? this.d.now();
         const after = Math.max(0, back - stoppedAt);
+        // When the DME dropped the command: the first sample after the rung with no override bit.
+        const gone = this.readings.find(r => r.atMs > rungAt && overrideGone(r))?.atMs ?? back;
         this.set({
-            phase: 'stopped', releasedBy: rung, releasedAfterMs: after, sent: { intake: null, exhaust: null },
+            phase: 'stopped', releasedBy: rung, releasedAfterMs: after, releasedRungMs: Math.max(0, back - rungAt),
+            releasedOverrideMs: Math.max(0, Math.min(gone, back) - rungAt), sent: { intake: null, exhaust: null },
             message: `${why}。カムは DME のマップに戻りました（${rung === 'keepAliveStopped' ? 'キープアライブを止めて' : '診断モードを終えて'}、`
                 + `${(after / 1000).toFixed(1)} 秒で確かめました）。`,
         });
@@ -705,7 +1251,12 @@ export class CamTestController {
     private startKeepAlive() {
         if (this.keepAliveHandle !== null) return;
         // Best effort by contract: never awaited, nothing branches on it — a heartbeat.
-        this.keepAliveHandle = this.d.setInterval(() => { void this.d.link.keepAlive().catch(() => false); }, this.o.keepAliveMs);
+        this.keepAliveHandle = this.d.setInterval(() => {
+            void this.d.link.keepAlive().catch(() => false);
+            // Nobody is watching the stop conditions when the samples stop: do not go on holding blind.
+            const blind = (this.s.phase === 'holding' || this.s.phase === 'following') && this.latest !== null && this.d.now() - this.latest.atMs > this.o.blindMs;
+            if (blind) void this.stop('noSamples');
+        }, this.o.keepAliveMs);
         this.set({ keepAliveOn: true });
     }
 
@@ -719,7 +1270,8 @@ export class CamTestController {
         if (this.followHandle !== null) return;
         const send = async () => {
             const s = this.latest;
-            const t = s ? this.d.mapTarget?.(s) : null;
+            // The map's angle where the engine is NOW: an old sample says where it was.
+            const t = s && this.d.now() - s.atMs <= this.o.blindMs ? this.d.mapTarget?.(s) : null;
             if (!t) return;
             for (const cam of CAMS) {
                 const want = Math.round(t[cam]);
@@ -751,15 +1303,15 @@ export class CamTestController {
 
     private arrivedWords(st: CamStep): string {
         const part = (cam: Cam) => (st[cam] === null ? `${cam === 'intake' ? '吸気' : '排気'}はマップのまま` : `${cam === 'intake' ? '吸気' : '排気'} ${st[cam]}°`);
-        return `段 ${st.n} に届きました（${part('intake')}、${part('exhaust')}）。${st.label ?? ''}`.trim();
+        return `ステップ ${st.n} に届きました（${part('intake')}、${part('exhaust')}）。${st.label ?? ''}`.trim();
     }
 
     private arrivalWhy(v: CamVerdict): string {
         switch (v.problem) {
             case 'missing': return '片方のカムが読めていませんでした';
             case 'notLatched': return 'VANOS の準備（EVAN1_ST bit 3）が立っていませんでした';
-            case 'notOverridden': return 'DME が指令に切り替えていませんでした（状態の bit 2 が立たない）';
-            case 'notTracking': return '実角が指令の角度に来ませんでした';
+            case 'notOverridden': return 'DME が指令の角度に切り替えていませんでした（状態の bit 2 が立たない）';
+            case 'notTracking': return '実際のカム角が指令の角度に届きませんでした';
             case 'otherMoving': return 'マップのままのカムが目標から離れていました';
             default: return '指令のあとのサンプルが来ませんでした';
         }

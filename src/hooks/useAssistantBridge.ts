@@ -138,7 +138,7 @@ export function useAssistantBridge(input: {
         if (!allowed || !on) return;
         const client = new BridgeClient({
             ticketUrl: '/api/bridge/ticket',
-            handlers: () => bridgeHandlers(facadeRef.current),
+            handlers: () => bridgeHandlers(facadeRef.current, () => facadeRef.current),
             hello: () => ({ ...helloRef.current, tools: TOOL_NAMES, device: deviceLabel() }),
             identity: () => ({ did: deviceId(), nav: isHeadUnit() }),
             onStatus: setStatus,

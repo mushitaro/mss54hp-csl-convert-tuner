@@ -76,7 +76,12 @@ export function againstEarlier(steps: readonly StepRatio[], now: Uint8Array, ear
         const a = mapSide?.(fpNow, s.rpm, s.ro) ?? null;
         const b = mapSide?.(fpThen, s.rpm, s.ro) ?? null;
         const loop = a !== null && b !== null ? a / b : null;
-        out.push({ ...s, ratio: s.ratio * (rfAt(now, s.rpm, s.ro) / rfAt(earlier, s.rpm, s.ro)) * (loop ?? 1), viaWrite: loop === null ? 'assumed' : 'measured' });
+        const k = (rfAt(now, s.rpm, s.ro) / rfAt(earlier, s.rpm, s.ro)) * (loop ?? 1);
+        out.push({
+            ...s, ratio: s.ratio * k, viaWrite: loop === null ? 'assumed' : 'measured',
+            // A part-load result's visits are carried the same way: each is a ratio to the same reference.
+            ...(s.pass ? { pass: { ...s.pass, visits: s.pass.visits.map(v => ({ ...v, ratio: v.ratio * k })) } } : {}),
+        });
     }
     return out;
 }

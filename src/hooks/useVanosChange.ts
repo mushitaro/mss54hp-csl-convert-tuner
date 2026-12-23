@@ -29,7 +29,8 @@ import {
     axesFor, nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, tablesFingerprint, withTables,
     type AxisInput, type ChangePlan, type CheckPoint, type TablesSnapshot, type VanosAxes, type VanosRow,
 } from '@/lib/vanos/change';
-import type { CamName } from '@/lib/vanos/vanosMaps';
+import { readVanosMap, type CamName } from '@/lib/vanos/vanosMaps';
+import { mapPointOf, NOT_ON_MAP, writeList, type WriteCell } from '@/lib/vanos/writePick';
 import { writeGate, type GateSim, type WriteGate } from '@/lib/vanos/writeGate';
 
 export type { VanosRow };
@@ -133,10 +134,13 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
         for (const cam of ['intake', 'exhaust'] as const) {
             const deg = cam === 'intake' ? step.intake : step.exhaust;
             if (deg === null) continue;
-            const cell = nearestVanosCell(img, cam, step.rpm, step.ro, axesFor(img, cam, active));
+            const on = axesFor(img, cam, active);
+            const cell = nearestVanosCell(img, cam, step.rpm, step.ro, on);
+            // A result is an angle at the cell it was measured at: not put into a neighbouring column (writePick.ts).
+            if (!mapPointOf(on, step.rpm, step.ro)) return { ok: false, why: NOT_ON_MAP(cell.rpm, cell.ro), ratio: null, runs: gate.runs };
             add.push({
                 id: `${cam}:${cell.row}:${cell.col}`, cam, row: cell.row, col: cell.col, degKw: deg, table: fp,
-                ratio: gate.ratio, why: `カム角を比べた段 ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %、${gate.runs} 回の平均）`,
+                ratio: gate.ratio, why: `カム角を比べたステップ ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %、${gate.runs} 回の平均）`,
             });
         }
         setRestore(null);
@@ -144,6 +148,40 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
         setRows(prev => [...prev.filter(r => r.table === fp && !add.some(a => a.id === r.id)), ...add]);
         return gate;
     }, [source, fp, active, gateOf]);
+
+    /**
+     * The test's cells as the next write takes them: one line per test cell and cam (writePick.ts).
+     * DIFFERENCE shows this list and the assistant's tool reads it, so what is shown is what is written.
+     */
+    const writeCells = useCallback((all: readonly StepRatio[], sim: GateSim | null): WriteCell[] => {
+        if (!source || !fp) return [];
+        const img = new Uint8Array(source);
+        const maps = { intake: readVanosMap(img, 'intake'), exhaust: readVanosMap(img, 'exhaust') };
+        return writeList(
+            onTable([...all], img).map(step => ({ step, gate: gateOf(step, all, sim) })),
+            cam => axesFor(img, cam, active),
+            // On axes the next write moves, the cell's own "now" is the rebuild's to say, not this map's.
+            (cam, row, col) => (active.some(a => a.cam === cam) ? null : maps[cam]?.values[row]?.[col] ?? null),
+        );
+    }, [source, fp, active, gateOf]);
+
+    /**
+     * Makes the plan the list's cells of one cam, and nothing else: every `ok` cell goes in, rows of
+     * the other cam and rows added before go out (two cams are not written together: each was
+     * measured with the other on the car's map). Returns how many cells went in. The plan made
+     * from them exists after the next render (`plan`, `armable`).
+     */
+    const takeWriteCells = useCallback((cells: readonly WriteCell[], cam: CamName): number => {
+        if (!source || !fp) return 0;
+        const add: VanosRow[] = cells.filter(c => c.ok && c.cam === cam && c.step && c.angle !== null && c.airPct !== null).map(c => ({
+            id: `${cam}:${c.map.row}:${c.map.col}`, cam, row: c.map.row, col: c.map.col, degKw: c.angle!, table: fp,
+            ratio: 1 + c.airPct! / 100, why: `カム角を比べたステップ ${c.step!.n}（${Math.round(c.rpm)} rpm、RO ${c.ro.toFixed(1)} %、${c.runs} 回の平均）`,
+        }));
+        setRestore(null);
+        setArmedState(false);
+        setRows(add);
+        return add.length;
+    }, [source, fp]);
 
     const removeRow = useCallback((id: string) => {
         setArmedState(false);
@@ -158,7 +196,7 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
         if (!snap) return target === 'beforeTest' ? 'この車の「試験の前」がまだ記録されていない' : 'この車の「一つ前」がまだ無い（VANOS の書き込みがまだ無い）';
         const cur = new Uint8Array(source);
         const tgt = withTables(cur, snap);
-        if (!tgt) return '記録が壊れている（読み戻した表が記録の指紋と合わない）';
+        if (!tgt) return '記録が壊れている（読み戻した表が記録のハッシュと合わない）';
         const p = restorePlan(cur, tgt, target === 'beforeTest' ? '試験の前に戻す' : '一つ前に戻す');
         // The three tables are written back whole. Whatever else was written into them since (a VE
         // correction of kf_rf_soll) goes back with them, and the person has to know before arming.
@@ -216,7 +254,7 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
     return {
         usable,
         offered, onOffered: !!offered && onOffered, offerAxes, setOfferedAxesOn, axesOf,
-        rows, gateOf, addFromStep, removeRow,
+        rows, gateOf, addFromStep, removeRow, writeCells, takeWriteCells,
         plan, armable, armed: isArmed, setArmed,
         restore: restore?.target ?? null, restoreNote: restore?.note ?? null, planRestore, cancelRestore,
         /** Restore targets are kept per car: without an open session there are none. */
