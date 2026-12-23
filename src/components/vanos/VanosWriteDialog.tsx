@@ -59,16 +59,16 @@ export function VanosWriteDialog({ ask, onAnswer }: { ask: WriteRequest; onAnswe
                 <p className="text-xs font-bold text-slate-100">{t[s.kind]}</p>
                 <dl className="flex flex-col gap-px min-[900px]:gap-1.5">
                     {rows.filter(([, v]) => v).map(([k, v]) => (
-                        <div key={k} className="flex gap-3 text-xs leading-5">
+                        <div key={k} className="flex gap-3 text-xs leading-[18px] min-[900px]:leading-5">
                             <dt className="w-[92px] shrink-0 text-slate-400">{k}</dt>
                             <dd className="text-slate-200">{v}</dd>
                         </div>
                     ))}
                 </dl>
-                {s.kind === 'change' && ask.later && <p className="text-xs leading-5 text-slate-200">{t.later(f.cam[ask.later])}</p>}
-                {back && <p className="text-xs leading-5 text-slate-200">{t.restoreNote}</p>}
+                {s.kind === 'change' && ask.later && <p className="text-xs leading-[18px] min-[900px]:leading-5 text-slate-200">{t.later(f.cam[ask.later])}</p>}
+                {back && <p className="text-xs leading-[18px] min-[900px]:leading-5 text-slate-200">{t.restoreNote}</p>}
                 <Rule />
-                <div className="flex flex-col gap-0.5 text-xs leading-5 text-slate-200 min-[900px]:gap-1">{lines.map(x => <p key={x}>{x}</p>)}</div>
+                <div className="flex flex-col gap-0.5 text-xs leading-[18px] min-[900px]:leading-5 text-slate-200 min-[900px]:gap-1">{lines.map(x => <p key={x}>{x}</p>)}</div>
                 <p className="text-xs text-slate-400">{t.undo}</p>
             </div>
             <div className="mt-3 flex shrink-0 items-center gap-2 border-t border-slate-800 pt-3">
