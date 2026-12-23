@@ -17,7 +17,10 @@
  *   4. there is one way out: only ownerApi.ts calls owner-sync's `api`, every `/api/` path in the
  *      code goes through it (the bridge's ticket is behind the same gate state), a lapse is a lapse
  *      only where somebody was signed in, and the disclaimer's gate does not wait on a sign-in;
- *   5. the notice says the new things first, and MOROMI is named on screen only where AI is connected.
+ *   5. the notice says the new things first, and MOROMI is named on screen only where AI is connected;
+ *   6. the free link (operator, 2026-12-23) is the one exception to 3, and a narrow one: `/api/open` has
+ *      one door of its own (lib/open/openApi.ts), asked only by a press, and what it publishes needs an
+ *      agreement on this tab (verify:open-session holds what may be in it).
  *
  * The browser is simulated as in verify:preview-notice: a meta tag, a Map for localStorage, a recorder
  * for fetch, and the outbox's IndexedDB. The gate's own status is the thing each case varies.
@@ -360,10 +363,20 @@ console.log('\n[one way out; a lapse needs a sign-in to have lapsed; the disclai
             if (/\b(ownerApi|call)(<|\()/.test(lines.slice(Math.max(0, i - 3), i + 1).join(' '))) continue;
             // The bridge's ticket: its client runs only while `allowed`, which the page ties to the gate (below).
             if (f.name === 'hooks/useAssistantBridge.ts' && /ticketUrl:/.test(line)) continue;
+            // The public store has a door of its own, checked below.
+            if (f.name === 'lib/open/openApi.ts' && /\/api\/open\$\{path\}/.test(line)) continue;
             loose.push(`${f.name}: ${line.trim()}`);
         }
     }
     check('every /api/ path in the code goes through ownerApi (call() is built on it)', loose.length === 0, loose.join(' | '));
+    const code = (t) => t.split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');
+    const opening = files.filter((f) => /\/api\/open/.test(code(f.text))).map((f) => f.name);
+    check('only lib/open/openApi.ts calls /api/open', JSON.stringify(opening) === '["lib/open/openApi.ts"]', opening.join(', '));
+    const door = code(read('src/lib/open/openApi.ts'));
+    check('...and nothing else of the store', !/\/api\/(?!open)/.test(door) && (door.match(/\bfetch\(/g) ?? []).length === 1);
+    check('...publishing refuses first where this tab has not agreed', /function publish\([^)]*\)[^{]*\{\s*if \(!openConsent\(\)\) throw/.test(door));
+    const begins = files.filter((f) => /\bbeginOpen\(/.test(code(f.text)) && f.name !== 'lib/open/openTab.ts').map((f) => f.name);
+    check('an agreement is given in one place, the free link\'s start', JSON.stringify(begins) === '["hooks/useOpenLink.ts"]', begins.join(', '));
     const clientSrc = read('src/lib/session-sync/client.ts');
     check('call() asks ownerApi, not api', /await ownerApi<[^>]*>\(path, init\)/.test(clientSrc) && !/\bawait api</.test(clientSrc));
 
@@ -371,6 +384,12 @@ console.log('\n[one way out; a lapse needs a sign-in to have lapsed; the disclai
     check('ASSISTANT runs only while the gate says signed in',
         /const assistantAllowed = assistantOffered && gate\.state === 'active';/.test(page)
         && /useAssistantBridge\(\{\s*allowed: assistantAllowed,/.test(page));
+    check('the free link starts only from the consent\'s own answer',
+        (page.match(/openLink\.start\(/g) ?? []).length === 1 && /<ConsentDialog[^\n]*onAgree=\{\(\) => \{ setOpenStep\(null\); openLink\.start\(openAt\); \}\}/.test(page));
+    check('...and is asked for only by pressing ACW', (page.match(/\bopenInfo\(\)/g) ?? []).length === 1 && (page.match(/chooseAssistant\(\)/g) ?? []).length === 1);
+    check('...and never beside a sign-in', page.includes("signedIn: gate.state === 'active'") && /useOpenLink\(\{\s*offered: assistantOffered,/.test(page));
+    const lists = read('src/components/open/PublicSessions.tsx');
+    check('the public list loads on a press, not by itself', !/useEffect/.test(lists));
     // One word in the header, not two (operator, 2026-12-22): ACW is the switch where there is an assistant.
     check('ACW is the switch: the badge stands down for it, and no AI stands beside it',
         page.includes('{badgeLabel && !assistantOffered && (') && /aria-label=\{`\$\{badgeLabel\} ASSISTANT`\}/.test(page) && !/>\s*AI\s*<\/button>/.test(page));
@@ -399,9 +418,10 @@ console.log('\n[the notice opens with who it is for; MOROMI is named only where 
         const n = PREVIEW_NOTICE[lang];
         check(`${lang}: the notice opens with the family's sentence`, n.open === ACW_COPY[lang].open);
         check(`${lang}: ...says who the AI features are for`, n.ai === ACW_COPY[lang].ai(AI_FEATURES[lang]));
+        check(`${lang}: ...then the one exception, its agreement, and what it never publishes`, /公開に同意|agree to publishing/.test(n.openLink) && /VIN/.test(n.openLink));
         check(`${lang}: ...and that what follows is sent only while signed in`, n.lead === ACW_COPY[lang].sentWhenSignedIn);
     }
-    check('the notice is asked again of everyone (preview-notice:v2)', notice.PREVIEW_NOTICE_KEY === 'preview-notice:v2', notice.PREVIEW_NOTICE_KEY);
+    check('the notice is asked again of everyone (preview-notice:v3)', notice.PREVIEW_NOTICE_KEY === 'preview-notice:v3', notice.PREVIEW_NOTICE_KEY);
     const acw = read('src/lib/session-sync/acwCopy.ts');
     const smg2 = (() => { try { return readFileSync('C:/Users/kazuh/E46M3SMG2_TuningTool/src/lib/acwCopy.ts', 'utf8'); } catch { return null; } })();
     if (smg2 !== null) check('acwCopy.ts is the family\'s, word for word (SMG2)', acw.replace(/\r\n/g, '\n') === smg2.replace(/\r\n/g, '\n'));
@@ -415,14 +435,14 @@ console.log('\n[the notice opens with who it is for; MOROMI is named only where 
     // The credits' supporters line ("most MOROMI first") thanks those who brewed it; it asks nothing.
     const naming = files.filter((f) => /MOROMI|\.work\(/.test(f.text) && f.name !== 'components/CreditsDialog.tsx').map((f) => f.name).sort();
     check('MOROMI is named in the family\'s sentences, the ACW switch\'s words, and nowhere else (the credits aside)',
-        JSON.stringify(naming) === JSON.stringify(['app/page.tsx', 'lib/dialog-text.ts', 'lib/session-sync/acwCopy.ts']), naming.join(', '));
+        JSON.stringify(naming) === JSON.stringify(['lib/dialog-text.ts', 'lib/session-sync/acwCopy.ts']), naming.join(', '));
     const credits = files.find((f) => f.name === 'components/CreditsDialog.tsx').text.split('\n').filter((l) => /MOROMI/.test(l));
     check('...and the credits name it only in the supporters\' order', credits.length === 2 && credits.every((l) => /supportersAsOf/.test(l)), credits.join(' | '));
-    const pageWork = files.find((f) => f.name === 'app/page.tsx').text.split('\n').filter((l) => /MOROMI/.test(l));
-    check('...on the page, only the ACW switch says it', pageWork.length === 1 && /ASSISTANT:/.test(pageWork[0]), pageWork.join(' | '));
     const dialog = files.find((f) => f.name === 'lib/dialog-text.ts').text;
-    check('...in the dialogs, only the ACW switch\'s sign-in uses the line', (dialog.match(/ACW_COPY\.(ja|en)\.work\(/g) ?? []).length === 2
-        && /assistantSignIn: \(lapsed: boolean\)/.test(dialog));
+    check('...in the dialogs, only the ACW switch\'s signed-in way: its title and its line, in each language',
+        (dialog.match(/MOROMI/g) ?? []).length === 4 && (dialog.match(/titleAssistantSignIn: '[^']*MOROMI/g) ?? []).length === 2 && !/\.work\(/.test(dialog));
+    const chooser = files.find((f) => f.name === 'app/page.tsx').text;
+    check('...and it is shown in the ACW switch\'s dialog alone', (chooser.match(/titleAssistantSignIn/g) ?? []).length === 1 && /<ChooseDialog[\s\S]{0,400}titleAssistantSignIn/.test(chooser));
     const meshUsers = files.filter((f) => /\bmeshUrl\(/.test(f.text) && f.name !== 'config/links.ts').map((f) => f.name).sort();
     check('MESH is linked from the ACW switch and the credits\' colophon only',
         JSON.stringify(meshUsers) === JSON.stringify(['app/page.tsx', 'components/CreditsDialog.tsx']), meshUsers.join(', '));

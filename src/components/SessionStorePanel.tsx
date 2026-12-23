@@ -155,9 +155,11 @@ export const SessionStorePanel: React.FC<{
      * once by the page, for the reason `topAction` is: this panel is mounted twice.
      */
     assistant?: React.ReactNode;
+    /** The free link stands (lib/open): saving publishes, so SYNC says so and has nothing to send. */
+    open?: { chip: string; title: string; body: string; end: string; onEnd: () => void };
 }> = ({
     openUp, account, onReauth, privacyUrl, onRestored, label = 'Sync', triggerClassName,
-    triggerToneClassName, triggerIcon, topAction, assistant,
+    triggerToneClassName, triggerIcon, topAction, assistant, open: openLink,
 }) => {
     const { triggerRef, open: isOpen, anchor, toggle, close } = useAnchoredMenu();
     const [runs, setRuns] = useState<StoredSession[] | null>(null);
@@ -284,6 +286,7 @@ export const SessionStorePanel: React.FC<{
                 className={`${triggerClassName ?? 'inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest'} transition-colors ${triggerToneClassName ?? 'text-slate-500 hover:text-blue-400'}`}
             >
                 {triggerIcon ?? <CloudUpload className="w-3 h-3 shrink-0" />} {label}
+                {openLink && <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-bold tracking-wide normal-case">{openLink.chip}</span>}
             </button>
 
             {/* Two shapes. In the menu sheet (phone) a fixed bottom sheet, svh and never vh: vh grows
@@ -322,7 +325,14 @@ export const SessionStorePanel: React.FC<{
                                 {t.account} <span className="font-mono text-slate-300">{t.accountLabel(account.label)}</span>
                             </p>
                         )}
-                        {notSignedIn && (
+                        {openLink && (
+                            <div className="space-y-2">
+                                <p className="text-[10px] font-bold text-blue-300">{openLink.title}</p>
+                                <p className="text-[10px] text-slate-300 leading-relaxed">{openLink.body}</p>
+                                <button type="button" onClick={openLink.onEnd} className={LOAD_BUTTON}>{openLink.end}</button>
+                            </div>
+                        )}
+                        {notSignedIn && !openLink && (
                             <div className="space-y-2">
                                 <p className={`text-[10px] ${signedOut ? 'text-amber-500/80' : 'text-slate-300'}`}>
                                     {signedOut ? t.signedOut : t.signIn}

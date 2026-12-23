@@ -69,7 +69,7 @@ try {
     await send('Page.enable');
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `
         localStorage.setItem('e46m3csl:disclaimer-ack','1'); localStorage.setItem('e46m3csl:guide-seen','1');
-        localStorage.setItem('preview-notice:v2','x'); localStorage.setItem('owner-sync:account','#TEST');` });
+        localStorage.setItem('preview-notice:v3','x'); localStorage.setItem('owner-sync:account','#TEST');` });
 
     // The operator's window (about 855 wide in CSS pixels is narrow; theirs was a desk), a short
     // laptop, and the smallest wide layout.

@@ -65,7 +65,17 @@
     // The API still answers 401 without an owner, the app sends nothing until the gate says `active`
     // (src/lib/session-sync/ownerApi.ts), and the files that are not ours stay with a signed-in owner
     // (OWNER_ONLY in functions/_middleware.ts). Take the line away and the gate is closed exactly as it was.
+    // Sessions published without signing in (functions/api/open, migrations/0009): one gzipped JSON each.
+    // Made once, before the first deploy that carries this, in the region the privacy policy names:
+    //   npm run wrangler -- r2 bucket create tuner-open-sessions --location apac
+    "r2_buckets": [{ "binding": "OPEN_BUCKET", "bucket_name": "tuner-open-sessions" }],
+
     "vars": {
+        // The free link. `on` only once the privacy policy's section on it (m3 #open-sessions) is
+        // published, and together with the relay's own OPEN_LINK (matrix-tsunagi bridge/wrangler.jsonc).
+        "OPEN_LINK": "on",
+        "OPEN_TAB_URL": "wss://matrix-mcp.tsunagi.app/open/tab",
+        "OPEN_MCP_URL": "https://matrix-mcp.tsunagi.app/mcp/mapping/open",
         "BRIDGE_TAB_URL": "wss://matrix-mcp.tsunagi.app/tab",
         "M_MAINSTAY": "m3",
         "GATE_MODE": "open"

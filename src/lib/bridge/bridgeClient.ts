@@ -26,6 +26,10 @@
  * this device (`did`, random, kept on the device) and whether it was opened from the head unit
  * (`nav`), and the relay lets the same device replace its own old socket (4003 to the old one, on
  * which a tab does not reconnect) and the head unit take over from any other device.
+ *
+ * The free link (`open`, 2026-12-23) is the same socket without a sign-in: no ticket is asked for, and
+ * the subprotocol is the tab's own random key. The relay also speaks of the connection code there; those
+ * messages go to `onMessage`, and a link that ended (4004) is not reconnected on.
  */
 import type { Handler } from './tools';
 
@@ -55,8 +59,24 @@ export interface BridgeStatus {
     holder?: string | null;
 }
 
+/** What the relay says on the free link besides calls. */
+export type OpenMessage =
+    | { type: 'open'; since: number; linked: boolean }
+    | { type: 'code'; code: string; ttlS: number }
+    | { type: 'code_refused'; reason: 'off' | 'tab' | 'day' }
+    | { type: 'linked' };
+export interface OpenMode {
+    url: string;
+    key: string;
+    onMessage: (m: OpenMessage) => void;
+    /** The link is over at the relay: switched off, or its twelve hours are up. */
+    onEnded: () => void;
+}
+
 export interface BridgeClientOptions {
-    ticketUrl: string;
+    /** The owner's bridge asks here for its ticket; the free link has `open` instead. */
+    ticketUrl: string | null;
+    open?: OpenMode;
     handlers: () => Record<string, Handler>;
     hello: () => { build: string | null; variant: string | null; tools: readonly string[]; device?: string | null };
     onStatus: (s: BridgeStatus) => void;
@@ -80,6 +100,9 @@ export const HELD_CLOSE_CODE = 4002;
  *  or this tab's own reconnect after the old socket went dead). Not reconnected on. */
 export const REPLACED_CLOSE_CODE = 4003;
 const PING_MS = 25_000;
+/** The free link ended. */
+export const ENDED_CLOSE_CODE = 4004;
+const OPEN_TYPES = ['open', 'code', 'code_refused', 'linked'];
 /** No pong for this long and the socket is dead, whatever it says: two pings and a margin. */
 const PONG_DEADLINE_MS = 2 * PING_MS + 5_000;
 /** A handler that has not answered by now is reported as failed; the bridge itself waits 20 s. */
@@ -159,6 +182,18 @@ export class BridgeClient {
         void this.connect();
     }
 
+    /** The free link: ask the relay for a connection code. False when there is no socket to ask on. */
+    requestCode(): boolean {
+        if (!this.o.open || !this.ws || this.status.state !== 'live') return false;
+        try { this.ws.send(JSON.stringify({ type: 'code' })); return true; } catch { return false; }
+    }
+
+    /** The free link: end it at the relay too, so the code and the link stop working now. */
+    end(): void {
+        try { if (this.o.open) this.ws?.send(JSON.stringify({ type: 'end' })); } catch { /* it ends by itself in time */ }
+        this.stop();
+    }
+
     /** Held by another device: wait, and ask again in a minute. */
     private hold(holder: string | null, detail: string) {
         if (!this.running) return;
@@ -206,6 +241,11 @@ export class BridgeClient {
         const doFetch = this.o.fetch ?? fetch;
         let ticket: string;
         let url: string;
+        if (this.o.open) {
+            this.openSocket(this.o.open.url, `o.${this.o.open.key}`);
+            return;
+        }
+        if (this.o.ticketUrl === null) return;
         try {
             const res = await doFetch(this.o.ticketUrl, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}' });
             if (res.status === 401) { this.retry('This device is signed out of ACW; sign in again.', true); return; }
@@ -231,11 +271,14 @@ export class BridgeClient {
             return;
         }
         if (!this.running) return;
+        this.openSocket(url, `t.${ticket}`);
+    }
 
+    private openSocket(url: string, admission: string): void {
         const WS = this.o.WebSocket ?? WebSocket;
         let ws: WebSocket;
         try {
-            ws = new WS(url, [BRIDGE_PROTOCOL, `t.${ticket}`]);
+            ws = new WS(url, [BRIDGE_PROTOCOL, admission]);
         } catch (e) {
             this.retry(`The socket could not be opened: ${(e as Error).message}`);
             return;
@@ -261,6 +304,10 @@ export class BridgeClient {
             if (ev.data === 'pong') return;
             let msg: { type?: unknown; id?: unknown; tool?: unknown; args?: unknown };
             try { msg = JSON.parse(ev.data); } catch { return; }
+            if (this.o.open && OPEN_TYPES.includes(String(msg.type))) {
+                try { this.o.open.onMessage(msg as unknown as OpenMessage); } catch { /* a listener's problem */ }
+                return;
+            }
             if (msg.type !== 'call' || typeof msg.id !== 'string' || typeof msg.tool !== 'string') return;
             void this.answer(ws, msg.id, msg.tool, (msg.args && typeof msg.args === 'object' ? msg.args : {}) as Record<string, unknown>);
         };
@@ -269,6 +316,11 @@ export class BridgeClient {
             this.ws = null;
             this.clearPing();
             if (!this.running) return;
+            if (this.o.open && ev.code === ENDED_CLOSE_CODE) {
+                this.stop();
+                try { this.o.open.onEnded(); } catch { /* a listener's problem */ }
+                return;
+            }
             if (ev.code === HELD_CLOSE_CODE) {
                 const holder = typeof ev.reason === 'string' && ev.reason.startsWith('held:') ? ev.reason.slice(5) : null;
                 this.hold(holder, `Another device${holder ? ` ("${holder}")` : ''} has the assistant. This tab takes it when that one goes quiet, or now with "switch here".`);

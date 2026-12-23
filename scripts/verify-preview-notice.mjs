@@ -145,7 +145,7 @@ const reload = () => import(`../src/lib/session-sync/preview-notice.ts?load=${++
 
 const LANGS = ['ja', 'en'];
 // The ACW build opened to everyone (2026-12-02): the notice now opens with who it is for.
-const FIELDS = ['open', 'ai', 'experimental', 'lead', 'sessionsTitle', 'sessions', 'sessionsWhen', 'recordsTitle', 'records', 'recordsWhen',
+const FIELDS = ['open', 'ai', 'openLink', 'experimental', 'lead', 'sessionsTitle', 'sessions', 'sessionsWhen', 'recordsTitle', 'records', 'recordsWhen',
     'alsoSent', 'purposeTitle', 'purpose', 'whereTitle', 'where', 'deleteTitle', 'deleteBody', 'policy'];
 
 /** React's text escaping, so an expected string can be looked for in rendered markup. */
@@ -222,7 +222,8 @@ for (const lang of LANGS) {
         html.indexOf(agreeNote) >= 0 && html.indexOf(agreeNote) < html.indexOf(esc(copy.lead)),
         'placed above the note, the notice would become terms the button accepts');
     check(`${lang}: in the notice's own order`,
-        FIELDS.map((f) => html.indexOf(esc(copy[f]))).every((at, i, all) => i === 0 || at > all[i - 1]));
+        // Each looked for after the one before: a short title ('セッション') is also a word of the sentences above it.
+        FIELDS.reduce((from, f) => { const at = from < 0 ? -1 : html.indexOf(esc(copy[f]), from); return at < 0 ? -1 : at + esc(copy[f]).length; }, 0) > 0);
 
     // The rest is production's dialog, untouched: every line of it but the link, in order.
     const production = normalize(render(lang, false)).split('\n').filter((l) => !l.startsWith('<a '));
@@ -252,8 +253,8 @@ console.log('\n[when the dialog is up]');
 
 console.log('\n[the acknowledgement: its key, and what storage can do to it]');
 {
-    // v2 since the build opened to everyone and the notice grew its first three paragraphs: asked again of all.
-    check("the key is 'preview-notice:v2'", notice.PREVIEW_NOTICE_KEY === 'preview-notice:v2', notice.PREVIEW_NOTICE_KEY);
+    // v2 when the build opened to everyone; v3 since the free link can publish a session: asked again of all.
+    check("the key is 'preview-notice:v3'", notice.PREVIEW_NOTICE_KEY === 'preview-notice:v3', notice.PREVIEW_NOTICE_KEY);
 
     variant = 'preview';
     storage = new MemoryStorage();
@@ -264,7 +265,7 @@ console.log('\n[the acknowledgement: its key, and what storage can do to it]');
     let told = 0;
     page.subscribePreviewNotice(() => told++);
     page.acknowledgePreviewNotice();
-    const stored = storage.peek('preview-notice:v2');
+    const stored = storage.peek('preview-notice:v3');
     check('pressing the button writes the key', stored !== null && !Number.isNaN(Date.parse(stored)), `stored ${stored}`);
     check('...holds for this page', page.previewNoticeAcknowledged());
     check('...and tells its subscribers (the gate status asks again)', told === 1, `told ${told} time(s)`);
@@ -287,7 +288,7 @@ console.log('\n[the acknowledgement: its key, and what storage can do to it]');
         storage = new MemoryStorage();
         page = await reload();
         page.acknowledgePreviewNotice();
-        check(`${build || 'production'}: the press writes no new key`, storage.peek('preview-notice:v2') === null,
+        check(`${build || 'production'}: the press writes no new key`, storage.peek('preview-notice:v3') === null,
             "production's privacy policy names every localStorage key that build writes");
     }
 }
@@ -384,7 +385,7 @@ console.log('\n[production and staging send nothing, confirmed or not]');
 for (const build of ['', 'staging']) {
     variant = build;
     storage = new MemoryStorage();
-    storage.setItem('preview-notice:v2', new Date().toISOString());   // even with a stray key
+    storage.setItem('preview-notice:v3', new Date().toISOString());   // even with a stray key
     await settle();                                                    // ACW's last flush first
     const mark = requests.length;
     const label = build || 'production';

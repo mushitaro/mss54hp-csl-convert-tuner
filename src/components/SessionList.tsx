@@ -67,6 +67,8 @@ interface Props {
      * that is per width.
      */
     beforeNew?: React.ReactNode;
+    /** Under the list, in the same scroll: the ACW build's PUBLIC SESSIONS. */
+    after?: React.ReactNode;
     /** NEXT: a new session whose BASE is this one's CAR IMAGE, with its switches and filter
      *  settings carried over (page.tsx handleNext, lib/db/carImage.ts nextStart). */
     onNext: (session: TuningSession) => void;
@@ -453,7 +455,7 @@ export const SessionList: React.FC<Props> = ({
     onDownloadBase, onDownloadTuned, onDownloadPatchOn, onInspectBase,
     onDownloadLog, onLoadLogFile, canLoadLogFile = false, loadedLogName, loadedLogPoints, onClearLog,
     onUploadLog, uploadState, onFinalize,
-    activeSessionId, beforeNew,
+    activeSessionId, beforeNew, after,
 }) => {
     const [editingId, setEditingId] = useState<string | null>(null);
     const [draftLabel, setDraftLabel] = useState('');
@@ -566,8 +568,9 @@ export const SessionList: React.FC<Props> = ({
         // else, and this is the screen it is looking at. The intervening home — the panel row
         // beside the tabs — put it where nothing else was about sessions.
         return (
-            <div className="h-full flex items-center justify-center">
-                {NewRow}
+            <div className="h-full flex flex-col overflow-y-auto">
+                <div className="flex-1 min-h-40 flex items-center justify-center">{NewRow}</div>
+                {after}
             </div>
         );
     }
@@ -1210,6 +1213,7 @@ export const SessionList: React.FC<Props> = ({
                         })}
                     </tbody>
                 </table>
+                {after}
             </div>
         </div>
     );

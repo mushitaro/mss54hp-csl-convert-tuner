@@ -73,7 +73,7 @@ try {
     await send('Page.enable');
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.confirm = () => true; window.alert = () => {};
         localStorage.setItem('e46m3csl:disclaimer-ack','1'); localStorage.setItem('e46m3csl:guide-seen','1');
-        localStorage.setItem('preview-notice:v2','x'); localStorage.setItem('owner-sync:account','#TEST');` });
+        localStorage.setItem('preview-notice:v3','x'); localStorage.setItem('owner-sync:account','#TEST');` });
     await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: origin + '/' });
     await wait(2000);

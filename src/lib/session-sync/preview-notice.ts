@@ -37,7 +37,7 @@ import { isPreviewBuild } from './owner-sync';
  *
  * Framework-free, like owner-sync, so `verify:preview-notice` can drive it without React.
  */
-export const PREVIEW_NOTICE_KEY = 'preview-notice:v2';
+export const PREVIEW_NOTICE_KEY = 'preview-notice:v3';
 
 /** Cached, because `useSyncExternalStore` needs a stable snapshot and every send asks. */
 let acknowledged: boolean | null = null;

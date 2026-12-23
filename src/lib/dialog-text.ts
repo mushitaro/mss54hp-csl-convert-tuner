@@ -288,14 +288,14 @@ const JA = {
      */
     /**
      * ACW 版で、サインインしていない（または切れた）ときに AI を押したとき。アプリの中で MOROMI の
-     * 一行を置く唯一の所（MESH の計画 §2.1：AI をつなぐ所にだけ、一行と MESH へのリンク）。文は案で、
+     * 一行を置く唯一の所（MESH の計画 §2.1：AI をつなぐ所にだけ、一行と MESH へのリンク）。その上に、
+     * サインインせずに使う道（lib/open/words.ts の choose）が並ぶ（運営者 2026-12-23）。文は案で、
      * 決めるのは運営者。言い方はプライバシーポリシーの ACW 版の節（acwCopy.ts）にそろえる。
      */
-    titleAssistantSignIn: 'ASSISTANT',
+    titleAssistantSignIn: 'サインインして使う（MOROMI）',
     assistantSignIn: (lapsed: boolean): string =>
-        'ASSISTANT をオンにすると、あなたの AI（claude.ai など）が Matrix コネクタを通して、開いているこのタブと一緒に働きます。\n\n'
-        + ACW_COPY.ja.work('ASSISTANT、SYNC、記録の送信') + '\n'
-        + (lapsed ? ACW_COPY.ja.lapsed('ASSISTANT') : ACW_COPY.ja.signInToUse('ASSISTANT')),
+        (lapsed ? 'サインインが切れています。サインインし直すと、続きから使えます。' : '')
+        + '保存したセッションは、自分だけのものです。別の端末でも続きができ、MONITORING でも AI を使えます。MOROMI を仕込んだ方の機能です。',
     assistantSignInMesh: ACW_COPY.ja.mesh,
     btnSignIn: 'サインイン',
     titleAssistantOn: 'ASSISTANT をオンにする',
@@ -589,11 +589,10 @@ Send over it?`,
         'and a phone can end a radio link in ways a cable has no equivalent for: the screen locking, a call.\n\n' +
         'Reading and logging work as they are. Write with the K+DCAN cable.',
 
-    titleAssistantSignIn: 'ASSISTANT',
+    titleAssistantSignIn: 'Sign in to use it (MOROMI)',
     assistantSignIn: (lapsed: boolean): string =>
-        'With ASSISTANT on, your own AI (claude.ai and others) works alongside this tab, through the Matrix connector.\n\n'
-        + ACW_COPY.en.work('ASSISTANT, SYNC and the records') + '\n'
-        + (lapsed ? ACW_COPY.en.lapsed('ASSISTANT') : ACW_COPY.en.signInToUse('ASSISTANT')),
+        (lapsed ? 'Your sign-in has lapsed; sign in again to carry on. ' : '')
+        + 'The sessions you save are yours alone. You can carry on from another device, and use your AI in MONITORING too. For those who have bought MOROMI.',
     assistantSignInMesh: ACW_COPY.en.mesh,
     btnSignIn: 'Sign in',
     titleAssistantOn: 'Turn ASSISTANT on',

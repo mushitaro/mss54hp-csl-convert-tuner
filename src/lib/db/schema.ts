@@ -290,6 +290,13 @@ export interface TuningSession {
      */
     process?: ProcessId;
 
+    /**
+     * A log of this session was recorded in PRACTICE, against the simulated car. Written when such a
+     * log ends in the ACW build, so that the session is never published as a real car's (lib/open).
+     * Optional: absent on sessions from before the field, whose BASE or flash record may still say it.
+     */
+    practiceLog?: true;
+
     baseOrigin: BaseOrigin | null;   // null = BASE not chosen yet
     /** Denormalised from baseOrigin for tree building. Decorative: the bytes are self-contained,
      *  so a dangling parent only degrades the label, never the session. */

@@ -38,6 +38,9 @@ export function privacyPolicyUrl(lang: DialogLang, preview = false): string {
         : `https://m3.tsunagi.app/en/privacy-policy${anchor}`;
 }
 
+/** The policy's section on the free link and the public sessions (m3, both languages: `#open-sessions`). */
+export const openSessionsPolicyUrl = (lang: DialogLang): string => privacyPolicyUrl(lang, true).replace('#preview', '#open-sessions');
+
 /**
  * プリレンダー時に埋まる値。`detectDialogLang()` が navigator の無い環境で 'ja' を返すのと
  * 同じ既定で、静的 HTML と最初のクライアント描画を一致させるためにここに固定してある。

@@ -403,6 +403,11 @@ export function touchNotebook(id: string, at: number): Promise<TuningSession> {
     return patchSession(id, s => ({ ...s, notebookAt: Math.max(at, s.notebookAt ?? 0) }));
 }
 
+/** Records that a log of the session came from PRACTICE — see `TuningSession.practiceLog`. */
+export function markPracticeLog(id: string): Promise<TuningSession> {
+    return patchSession(id, s => ({ ...s, practiceLog: true }));
+}
+
 export function archiveSession(id: string): Promise<TuningSession> {
     return patchSession(id, s => ({ ...s, status: 'archived' }));
 }

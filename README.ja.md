@@ -4,7 +4,7 @@
 [English](README.md) | 日本語
 <!-- END:readme-switch -->
 
-<!-- readme: reviewed 3.0.0, english 378082ec8822 -->
+<!-- readme: reviewed 3.0.0, english cd7660e9b8f5 -->
 
 CSL 化した BMW E46 M3 の MSS54HP DME（software 0401）を、自分の走行ログからブラウザで詰めます。
 partial BIN と TESTO LOG の CSV を開いて、チェックサムを直したチューン済み BIN を書き出すか、K+DCAN
@@ -64,7 +64,11 @@ partial BIN と TESTO LOG の CSV を開いて、チェックサムを直した�
 ACW 版では、さらに誰でも：実験中のタブ RF KORR、IDLE、LLS、INERTIA、CALIBRATION（名前の付いた
 マップとその論理。編集も）、OBSERVE。
 
-MOROMI を仕込んだ方は、サインインして：ASSISTANT。セッションをアカウントに送って別の端末で開く SYNC。
+ACW を押すと、お使いの AI と一緒に動かせます（ASSISTANT）。使い方は二つあり、AI ができることは同じです。
+サインインせずに使う場合は無料で、接続中に停止・保存したセッションは公開され、STARTUP の PUBLIC SESSIONS で
+誰でも閲覧できます。MOROMI を仕込んでサインインした方のセッションは、自分だけのものです。
+
+MOROMI を仕込んだ方は、サインインして：自分だけのセッションでの ASSISTANT。セッションをアカウントに送って別の端末で開く SYNC。
 読み・書き・記録ごとの記録（車での不具合をあとで調べるため）。CALIBRATION では、BMW のプログラムを
 逆コンパイルしたコード（誰にでも渡せるものではないため）。
 
@@ -93,8 +97,10 @@ MOROMI を仕込んだ方は、サインインして：ASSISTANT。セッショ�
 - `src/lib/log-engine/`：ログ、そのラン、サンプルが通るべき門。
 - `src/lib/features.ts`：どのタブがどの版に入るか。本番と ACW は一つのビルドで、版は
   `scripts/brand-preview.mjs` が書く meta タグで分かれます。
-- `src/lib/session-sync/`：ACW 版のお知らせ、SYNC、記録。`ownerApi.ts` が API への唯一の口で、
+- `src/lib/session-sync/`：ACW 版のお知らせ、SYNC、記録。`ownerApi.ts` がオーナーの API への唯一の口で、
   ゲートがサインイン済みと言うまで何も出ていきません。
+- `src/lib/open/`：無料の AI 連携。公開してよいものを `publicSession.ts` が名前で写し取り、`openApi.ts` が
+  唯一の口です。そのタブで同意があるまで閉じています。保存するのは `functions/api/open/`。
 - `functions/`：ゲート（tsunagi-m3 の写し、一字同じ。誰にでも開き、オーナーは利用権で決まる）、SYNC と
   記録の API、サインインしたオーナーだけに渡す `calibration-decomp.json`。
 
@@ -135,8 +141,10 @@ BMW のファームウェアから出た文です。`scripts/release-scope.mjs` 
 ## プライバシー
 
 本番ビルドは全部を端末に置きます。BIN、ログ、セッションは手元に保存し、どこにも送りません。ACW 版は、
-利用権のあるサインインが無ければ何も送りません。セッションも記録も、あとからも。送るものとその理由は、
-送る前に最初のダイアログで伝えます。サインインしていれば、SYNC を押したときに保存したセッションを送り、
+利用権のあるサインインが無ければ何も送りません。セッションも記録も、あとからも。例外は一つで、
+サインインせずに AI と接続することを選び、公開に同意した場合は、接続中に停止・保存したセッションが公開されます。
+VIN、DME から読み出したファイル、ご自身の言葉、日付、場所は公開しません
+（[公開するもの](https://m3.tsunagi.app/privacy-policy#open-sessions)）。送るものとその理由は、送る前に最初のダイアログで伝えます。サインインしていれば、SYNC を押したときに保存したセッションを送り、
 読み・書き・記録ごとの記録を届けます。[プライバシーポリシー](https://m3.tsunagi.app/privacy-policy#tuner)
 （本番ビルド）と、その [ACW 版の節](https://m3.tsunagi.app/privacy-policy#preview)。
 

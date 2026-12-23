@@ -67,7 +67,11 @@ Anyone, in both builds, without a sign-in:
 In the ACW build, also to everyone: the experimental tabs RF KORR, IDLE, LLS, INERTIA,
 CALIBRATION (named maps and their logic, with editing) and OBSERVE.
 
-With MOROMI, signed in: ASSISTANT; SYNC of sessions to your account, to open on another device; a
+Press ACW to work with your own AI (ASSISTANT). There are two ways, and the AI can do the same in both.
+Without signing in it is free, and the sessions you stop or save while connected are public: anyone can
+read them under PUBLIC SESSIONS on STARTUP. With MOROMI, signed in, they are yours alone.
+
+With MOROMI, signed in: ASSISTANT with sessions of your own; SYNC of sessions to your account, to open on another device; a
 record of each read, write and log, filed so a failure in a car can be looked into; and in
 CALIBRATION, the decompiled code of BMW's program, which is not ours to give to everyone.
 
@@ -97,7 +101,9 @@ Before you flash: [docs/safety.md](docs/safety.md).
 - `src/lib/features.ts`: which tab is in which build. Production and ACW are one compiled bundle; the
   variant is a meta tag `scripts/brand-preview.mjs` writes.
 - `src/lib/session-sync/`: the ACW build's notice, SYNC and records. `ownerApi.ts` is the one way to
-  the API: nothing leaves without the gate saying signed in.
+  the owner's API: nothing leaves without the gate saying signed in.
+- `src/lib/open/`: the free link. `publicSession.ts` copies, by name, what may be public; `openApi.ts`
+  is its one door, shut until the owner agrees on that tab. `functions/api/open/` stores it.
 - `functions/`: the gate (tsunagi-m3's copy, byte for byte; open to everyone, owner only with the
   right), the SYNC and records API, and `calibration-decomp.json` kept to signed-in owners.
 
@@ -139,7 +145,10 @@ builds staging and the release; `git push origin main` releases. Not pushed is a
 
 The production build keeps everything on your device: BINs, logs and sessions are stored locally and
 sent nowhere. The ACW build sends nothing unless you are signed in with the right — not a session,
-not a record, not later — and says what it sends, and why, in its first-run dialog before it sends
+not a record, not later — with one exception: if you choose to connect your AI without signing in and
+agree to publishing, the sessions you stop or save while connected are public. The VIN, the file read
+from the DME, your own words, dates and places are never among it
+([what is published](https://m3.tsunagi.app/en/privacy-policy#open-sessions)). The build says what it sends, and why, in its first-run dialog before it sends
 any of it. Signed in, SYNC sends your saved sessions when you press it, and a record of each read,
 write and log is filed. [Privacy policy](https://m3.tsunagi.app/en/privacy-policy#tuner) (the
 production build) and its [ACW section](https://m3.tsunagi.app/en/privacy-policy#preview).

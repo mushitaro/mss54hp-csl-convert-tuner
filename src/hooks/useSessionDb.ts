@@ -7,7 +7,7 @@ import {
     setSessionBase,
     saveTune,
     renameSession,
-    archiveSession,
+    archiveSession, markPracticeLog,
     setSessionProcess,
     saveResearchRun,
     appendFlashRecord,
@@ -90,6 +90,11 @@ export function useSessionDb() {
         await refresh();
     }, [refresh]);
 
+    const markPractice = useCallback(async (id: string) => {
+        await markPracticeLog(id);
+        await refresh();
+    }, [refresh]);
+
     const archive = useCallback(async (id: string) => {
         await archiveSession(id);
         await refresh();
@@ -150,7 +155,7 @@ export function useSessionDb() {
 
     return {
         sessions, loading, error, refresh,
-        newDraft, setBase, saveSessionTune, rename, archive, setProcess, saveResearch, recordFlash, recordAdaptationReset,
+        newDraft, setBase, saveSessionTune, rename, archive, setProcess, markPractice, saveResearch, recordFlash, recordAdaptationReset,
         recordFlashCounterReset, remove, writeNotebook,
         loadLog, loadLogRecord, loadIdleRun, loadBinaries,
     };

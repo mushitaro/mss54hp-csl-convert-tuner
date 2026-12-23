@@ -33,7 +33,7 @@ import { ACW_COPY } from './acwCopy';
  * (m3.tsunagi.app/privacy-policy#preview, both languages) — the policy is the other copy. And if
  * what it says changes in substance, bump the version in `PREVIEW_NOTICE_KEY` (preview-notice.ts),
  * so that everyone who confirmed the old words is shown the new ones. Opening the build to everyone
- * was such a change (v1 → v2); a new name for the build is not.
+ * was such a change (v1 → v2), and so was the free link (v2 → v3); a new name for the build is not.
  *
  * Plain strings rather than JSX, so the dialog and `verify:preview-notice` read the same record.
  */
@@ -42,6 +42,8 @@ export interface PreviewNoticeCopy {
     open: string;
     /** Who the AI features are for (acwCopy.ts, with this app's features). */
     ai: string;
+    /** The one thing sent without a sign-in, and only after it was agreed to: a public session. */
+    openLink: string;
     /** The features production does not have, and that the disclaimer covers them. */
     experimental: string;
     lead: string;
@@ -66,14 +68,15 @@ export interface PreviewNoticeCopy {
 
 /** This app's AI features, by name, for the family's sentences (acwCopy.ts). */
 export const AI_FEATURES: Record<DialogLang, string> = {
-    ja: 'ASSISTANT（Matrix コネクタ）、SYNC、記録の送信',
-    en: 'ASSISTANT through the Matrix connector, SYNC and the records',
+    ja: '自分だけのセッションでの ASSISTANT、SYNC、記録の送信',
+    en: 'ASSISTANT with sessions of your own, SYNC and the records',
 };
 
 export const PREVIEW_NOTICE: Record<DialogLang, PreviewNoticeCopy> = {
     ja: {
         open: ACW_COPY.ja.open,
         ai: ACW_COPY.ja.ai(AI_FEATURES.ja),
+        openLink: '例外が一つあります。サインインせずに AI と接続すること（無料）を選び、公開に同意された場合は、接続中に停止・保存したセッションが、誰でも読める形で公開されます。何が公開されるかは、始める前にお見せします。VIN と、DME から読み出したファイルは公開しません。',
         experimental: 'この ACW 版には、本番版に無い実験中の機能（RF KORR、IDLE、LLS、INERTIA、CALIBRATION の編集、OBSERVE）も入っていて、どなたでも使えます。上の免責は、これらにもそのまま当てはまります。',
         lead: ACW_COPY.ja.sentWhenSignedIn,
         sessionsTitle: '保存したセッション',
@@ -94,6 +97,7 @@ export const PREVIEW_NOTICE: Record<DialogLang, PreviewNoticeCopy> = {
     en: {
         open: ACW_COPY.en.open,
         ai: ACW_COPY.en.ai(AI_FEATURES.en),
+        openLink: 'There is one exception. If you choose to connect your AI without signing in (free) and agree to publishing, the sessions you stop or save while connected are public, for anyone to read. You are shown what that means before it starts. The VIN and the file read from the DME are never published.',
         experimental: 'This ACW build also carries experimental features production does not have (RF KORR, IDLE, LLS, INERTIA, CALIBRATION editing, OBSERVE), open to everyone. The disclaimer above applies to them as it stands.',
         lead: ACW_COPY.en.sentWhenSignedIn,
         sessionsTitle: 'Sessions you save',

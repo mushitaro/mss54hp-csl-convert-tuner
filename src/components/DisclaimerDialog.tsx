@@ -167,6 +167,7 @@ const PreviewNotice: React.FC<{ notice: PreviewNoticeCopy }> = ({ notice: n }) =
             limited). The three are the family's words and this build's experiments, then the list. */}
         <p>{n.open}</p>
         <p>{n.ai}</p>
+        <p>{n.openLink}</p>
         <p className="text-[11px] text-slate-500">{n.experimental}</p>
         <p>{n.lead}</p>
         <ul className="space-y-2">

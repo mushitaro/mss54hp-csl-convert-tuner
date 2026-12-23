@@ -103,6 +103,13 @@ import { reauthHref } from '@/lib/session-sync/owner-sync';
 import { signedInBefore } from '@/lib/session-sync/ownerApi';
 import { lapseAction, repassGuardOpen, spendRepass } from '@/lib/session-sync/sign-in-lapse';
 import { useGateStatus } from '@/hooks/useGateStatus';
+import { useOpenLink } from '@/hooks/useOpenLink';
+import { useOpenSessions, type PublishOutcome } from '@/hooks/useOpenSessions';
+import { ChooseDialog, CodeDialog, ConsentDialog, PublishedDialog } from '@/components/open/OpenDialogs';
+import { PublicSessions } from '@/components/open/PublicSessions';
+import { listPublic, openInfo, readPublic, type OpenInfo } from '@/lib/open/openApi';
+import { setMine } from '@/lib/open/openTab';
+import { OPEN_WORDS } from '@/lib/open/words';
 import type { SaveStatus } from '@/lib/session-sync/status';
 import { describeSave, describeSync } from '@/lib/session-sync/status';
 import type { WriteVerifyMode } from '@/lib/dme-link/types';
@@ -130,8 +137,8 @@ import { useAppDialogs } from '@/hooks/useAppDialogs';
 import { useEdgeFade } from '@/hooks/useEdgeFade';
 import { useFitScale } from '@/hooks/useFitScale';
 import { HubProgressRing, TRANSFER_PHASE_STYLE } from '@/components/HubProgressRing';
-import { AlertCircle, Download, FileCode, FileSpreadsheet, Zap, Play, Cpu, Trash2, Github, BookOpen, Medal, Shield, Square, Loader2, RotateCcw, RefreshCw, Eraser, PlugZap, Database, Upload, UploadCloud, Gauge, Bot, CircleDot, Crosshair, type LucideIcon } from 'lucide-react';
-import { PROJECT_REPO_URL, meshUrl } from '@/config/links';
+import { AlertCircle, Download, FileCode, FileSpreadsheet, Zap, Play, Cpu, Trash2, Github, BookOpen, Medal, Shield, Square, Loader2, RotateCcw, RefreshCw, Eraser, PlugZap, Database, Upload, UploadCloud, Gauge, Bot, Globe, CircleDot, Crosshair, type LucideIcon } from 'lucide-react';
+import { PROJECT_REPO_URL, meshUrl, openSessionsPolicyUrl } from '@/config/links';
 import { usePrivacyPolicyUrl } from '@/hooks/usePrivacyPolicyUrl';
 import { isFieldPresent } from '@/lib/field-registry/registry';
 import { LogFilterConfig, InterpolationPoint, LogDataPoint, ProcessedLog } from '@/lib/types';
@@ -3522,6 +3529,13 @@ export default function Home() {
     // The authoritative flush, the durable tail, and the recovery record marked stopped but NOT
     // discarded — see useLiveRun.finish. Awaited so the tail is safe before the blocking alert below.
     const flushed = await liveRun.finish();
+    // PRACTICE's log is not a car's, and must never be published as one (lib/open). Marked on the
+    // session as it ends; without the free link nothing else happens here.
+    if (isPreviewBuild && currentSession && dmeLink.readLinkState().mockMode) {
+      await sessionDb.markPractice(currentSession.id).catch(() => { /* its BASE says it too */ });
+    } else if (currentSession && workspaceRunRef.current !== null && openLinkedRef.current && liveRun.samplesRef.current.length) {
+      void openSessions.publish(currentSession.id, { run: workspaceRunRef.current, data: [...liveRun.samplesRef.current] });
+    }
 
     // Land on the tune this run produced — and only if it produced one. A run that captured nothing
     // must arm nothing, or the move would sit waiting and later hijack an unrelated navigation.
@@ -4796,6 +4810,23 @@ export default function Home() {
       watched: keys.map(k => summariseWatch(pts, k)),
     };
   };
+  // What of this device's is public, and publishing it while the free link stands (hooks/useOpenSessions.ts).
+  const openLinkedRef = useRef(false);
+  const [published, setPublished] = useState<Extract<PublishOutcome, { ok: true }> | null>(null);
+  const openSessions = useOpenSessions({
+    enabled: isPreviewBuild,
+    linked: openLinkedRef,
+    sessions: sessionDb.sessions,
+    pageRun: (id) => (id === currentSession?.id && dmeLink.state !== 'tuning' && workspaceRun !== null && logFileState.rawLogData?.length
+      ? { run: workspaceRun, data: logFileState.rawLogData } : null),
+    onPublished: (o) => {
+      // Said once, with its code, when a session becomes public; what joins it afterwards is not news.
+      if (o.ok) { if (!o.replaced) setPublished(o); return; }
+      if (o.reason === 'practice' || o.reason === 'nothing') return;
+      const words = OPEN_WORDS[detectDialogLang()].notDone;
+      void ask({ title: words.title, icon: <Globe className="w-3 h-3" />, body: words[o.reason], confirmLabel: dialogText().btnClose });
+    },
+  });
   const bridgeFacade: TabFacade = {
     status: () => {
       const pts = liveRun.samplesRef.current;
@@ -5217,22 +5248,57 @@ export default function Home() {
     facade: bridgeFacade,
     hello: { build: buildId() ?? null, variant: isPreviewBuild ? 'preview' : null },
   });
+  // ── The free link (lib/open, operator 2026-12-23): without a sign-in the same assistant works, and
+  // the sessions stopped or saved meanwhile are public. ACW pressed → which way → what is published →
+  // a connection code. Nothing goes out before the owner has agreed on this tab.
+  const openLink = useOpenLink({
+    offered: assistantOffered, signedIn: gate.state === 'active',
+    facade: {
+      ...bridgeFacade,
+      // The owner may have named this device themselves; the assistant does not need it here.
+      status: () => ({ ...(bridgeFacade.status() as Record<string, unknown>), device: isHeadUnit() ? 'ナビ' : null, publishing: dmeLink.mockMode ? 'PRACTICE: nothing of it is published.' : 'This session is public to every owner once a log is stopped or it is saved.' }),
+    },
+    open: {
+      trouble: (symptoms) => {
+        if (!currentSession) return null;
+        setMine(currentSession.id, { symptoms: [...symptoms] });
+        openSessions.publishLater(currentSession.id);
+        return { session: `#${currentSession.seq}` };
+      },
+      list: (symptom) => listPublic(symptom),
+      read: (ref) => readPublic(ref),
+      publish: async () => {
+        if (!currentSession) return { published: false, reason: 'No session is open.' };
+        const o = await openSessions.publish(currentSession.id);
+        return o.ok ? { published: true, replaced: o.replaced } : { published: false, reason: OPEN_WORDS.en.notDone[o.reason] };
+      },
+    },
+    hello: { build: buildId() ?? null, variant: isPreviewBuild ? 'preview' : null },
+  });
+  useEffect(() => { openLinkedRef.current = openLink.linked; }, [openLink.linked]);
+  const [openStep, setOpenStep] = useState<'choose' | 'consent' | null>(null);
+  const [openAt, setOpenAt] = useState<OpenInfo | 'checking' | 'offline' | 'off'>('checking');
+  const openWords = OPEN_WORDS[dialogLang];
+  const chooseAssistant = async () => {
+    setOpenStep('choose'); setOpenAt('checking');
+    try { setOpenAt(await openInfo() ?? 'off'); } catch { setOpenAt('offline'); }
+  };
+  /** Stops publishing one, after asking. Resolves to its public id, or null when the owner kept it. */
+  const removePublic = async (code: string): Promise<string | null> => {
+    const go = await ask({
+      title: openWords.done.remove, icon: <Globe className="w-3 h-3" />, body: openWords.confirmRemove,
+      confirmLabel: openWords.done.remove, cancelLabel: openWords.cancel, danger: true,
+    });
+    return go ? openSessions.remove(code) : null;
+  };
+
   /** Switching on says first what will be sent and where; switching off just switches off. */
   const toggleAssistant = async (next: boolean) => {
     if (!assistantAllowed) {
-      // Not signed in (or the sign-in lapsed, or the gate cannot say): nothing to switch. The one
-      // place in the app that names MOROMI (MESH plan §2.1), with the way to sign in.
-      const t = dialogText();
-      const lapsedHere = gate.state === 'expired' && signedInBefore();
-      const canSignIn = gate.state === 'expired' && reauthAllowed;
-      const go = await ask({
-        title: t.titleAssistantSignIn, icon: <Bot className="w-3 h-3" />,
-        body: t.assistantSignIn(lapsedHere),
-        link: { href: meshUrl(dialogLang), label: t.assistantSignInMesh },
-        confirmLabel: canSignIn ? t.btnSignIn : t.btnClose,
-        cancelLabel: canSignIn ? t.btnCancel : undefined,
-      });
-      if (go && canSignIn) reauth();
+      // Not signed in (or the sign-in lapsed, or the gate cannot say): the free link, or the way to
+      // sign in — the one place in the app that names MOROMI (MESH plan §2.1).
+      if (openLink.on) { openLink.end(); return; }
+      await chooseAssistant();
       return;
     }
     if (!next) { assistant.setOn(false); return; }
@@ -5243,6 +5309,7 @@ export default function Home() {
     });
     if (go) assistant.setOn(true);
   };
+  const openPanel = openLink.linked ? { ...openWords.sync, onEnd: openLink.end } : undefined;
   const assistantSection = assistantAllowed
     ? <AssistantSection on={assistant.on} status={assistant.status}
         onTakeover={assistant.takeover} device={assistant.device} onDevice={assistant.setDevice} />
@@ -6230,6 +6297,8 @@ export default function Home() {
       ?? carHoldsThis
       ?? tuneReady;
     if (notice) return { text: notice, tone: dmeLink.error ? 'fault' : 'caution' };
+    // While a log records on the free link: what stopping it does.
+    if (openLink.linked && dmeLink.state === 'tuning') return { text: dmeLink.mockMode ? openWords.run.practice : openWords.run.publishes, tone: 'plain' };
     if (!vanosRingState) return null;
     if (vanosNotice) return { text: vanosNotice, tone: 'caution' };
     const d = DIFFERENCE_TEXT[dialogLang];
@@ -6864,15 +6933,15 @@ export default function Home() {
               type="button"
               role="switch"
               aria-label={`${badgeLabel} ASSISTANT`}
-              aria-checked={assistantAllowed && assistant.on}
+              aria-checked={assistantAllowed ? assistant.on : openLink.on}
               onClick={() => void toggleAssistant(!assistant.on)}
-              title={!assistantAllowed ? 'ASSISTANT: for those who have bought MOROMI, signed in (an AI feature) — press for how'
+              title={!assistantAllowed ? (!openLink.on ? openWords.switchTitle.off : openLink.linked ? openWords.switchTitle.on : openWords.switchTitle.waiting)
                 : !assistant.on ? 'ASSISTANT: off — press to switch on'
                 : assistant.status.state === 'live' ? `ASSISTANT: connected (${deviceLabel()}) — press to switch off`
                   : `ASSISTANT: ${assistant.status.detail ?? assistant.status.state} — press to switch off`}
-              className={`relative after:absolute after:-inset-2 after:content-[''] shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer ${!assistantAllowed || !assistant.on
+              className={`relative after:absolute after:-inset-2 after:content-[''] shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer ${!(assistantAllowed ? assistant.on : openLink.on)
                 ? 'text-slate-500 bg-slate-500/10 hover:text-slate-300'
-                : assistant.status.state === 'live' ? 'text-sky-300 bg-sky-500/15'
+                : (assistantAllowed ? assistant.status.state === 'live' : openLink.linked && openLink.status.state === 'live') ? 'text-sky-300 bg-sky-500/15'
                   : assistant.status.state === 'held' ? 'text-amber-300 bg-amber-500/15'
                     : 'text-slate-400 bg-slate-500/10 animate-pulse'}`}
             >
@@ -7902,9 +7971,11 @@ export default function Home() {
                           privacyUrl={privacyUrl}
                           onRestored={() => void sessionDb.refresh()}
                           assistant={assistantSection}
+                          open={openPanel}
                         />
                       </div>
                     ) : undefined}
+                    after={syncSurfaces ? <PublicSessions lang={dialogLang} mine={openSessions.mine} onRemove={removePublic} /> : undefined}
                     onNext={(s) => void handleNext(s)}
                     onRename={sessionDb.rename}
                     onDelete={sessionDb.remove}
@@ -8397,6 +8468,36 @@ export default function Home() {
       {/* Above every other dialog in the app (DialogFrame is z-100/110), which is right: the
           messages routed here are the ones that stop a sequence — a run has ended, a write is about
           to go out, a write did not. Nothing should be able to paint over them. */}
+      {!assistantAllowed && openStep === 'choose' && (
+        <ChooseDialog
+          lang={dialogLang}
+          free={typeof openAt === 'string' ? openAt : 'ready'}
+          onFree={() => setOpenStep('consent')}
+          signedIn={{
+            title: dialogText().titleAssistantSignIn, body: dialogText().assistantSignIn(gate.state === 'expired' && signedInBefore()),
+            mesh: { href: meshUrl(dialogLang), label: dialogText().assistantSignInMesh },
+            signInLabel: dialogText().btnSignIn,
+            onSignIn: gate.state === 'expired' && reauthAllowed ? () => { setOpenStep(null); reauth(); } : undefined,
+          }}
+          onClose={() => setOpenStep(null)}
+        />
+      )}
+      {!assistantAllowed && openStep === 'consent' && typeof openAt !== 'string' && (
+        <ConsentDialog lang={dialogLang} privacyUrl={openSessionsPolicyUrl(dialogLang)} onAgree={() => { setOpenStep(null); openLink.start(openAt); }} onCancel={() => setOpenStep(null)} />
+      )}
+      {openLink.waiting && openLink.mcp && (
+        <CodeDialog
+          lang={dialogLang} mcp={openLink.mcp} code={openLink.code} refused={openLink.refused}
+          detail={openLink.status.state === 'retrying' ? openWords.list.offline : null}
+          onNew={openLink.newCode} onCancel={openLink.end}
+        />
+      )}
+      {published && (
+        <PublishedDialog
+          lang={dialogLang} outcome={published} onClose={() => setPublished(null)}
+          onRemove={() => { void removePublic(published.code).then(id => { if (id !== null) setPublished(null); }, () => { void ask({ title: openWords.done.remove, icon: <Globe className="w-3 h-3" />, body: openWords.list.failed, confirmLabel: openWords.close }); }); }}
+        />
+      )}
       {dialogs.message && <MessageDialog message={dialogs.message} closeLabel={dialogText().btnClose} />}
 
       {/* Every download in the app announces itself here. Installed, there is no browser chrome to
@@ -8471,6 +8572,7 @@ export default function Home() {
               privacyUrl={privacyUrl}
               onRestored={() => void sessionDb.refresh()}
               assistant={assistantSection}
+              open={openPanel}
             />
           ) : undefined}
           buildLabel={buildLabel}
