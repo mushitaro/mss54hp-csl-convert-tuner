@@ -45,13 +45,17 @@ export function Awaiting({ children }: { children: string }) {
     return <div className="flex h-full items-center justify-center font-mono text-[11px] text-slate-500">{children}</div>;
 }
 
-export interface BandPoint { rpm: number; lo: number; hi: number; measured: number | null }
+export interface BandPoint {
+    rpm: number; lo: number; hi: number; measured: number | null;
+    /** The version before, drawn in grey behind this one. */
+    was?: { lo: number; hi: number } | null;
+}
 
 /** The air change along one RO: the simulation's range, and what the car measured as dots. */
 export function BandGraph({ points, t }: { points: readonly BandPoint[]; t: FieldTestText }) {
     const [ref, { w, h: full }] = useBoxSize<HTMLDivElement>();
     const h = Math.min(full, 330);
-    const all = points.flatMap(p => [p.lo, p.hi, ...(p.measured === null ? [] : [p.measured])]);
+    const all = points.flatMap(p => [p.lo, p.hi, ...(p.was ? [p.was.lo, p.was.hi] : []), ...(p.measured === null ? [] : [p.measured])]);
     const step = Math.max(...all.map(Math.abs), 0) > 12 ? 5 : 2;
     const top = Math.max(step, Math.ceil(Math.max(0, ...all) / step) * step), low = Math.min(0, Math.floor(Math.min(0, ...all) / step) * step);
     const lines: number[] = [];
@@ -59,6 +63,9 @@ export function BandGraph({ points, t }: { points: readonly BandPoint[]; t: Fiel
     const r0 = points[0]?.rpm ?? 0, r1 = points.at(-1)?.rpm ?? 1;
     const X = (rpm: number) => (points.length < 2 ? (L + w) / 2 : L + 18 + (w - L - 60) * (rpm - r0) / (r1 - r0));
     const Y = (v: number) => 16 + (h - 46) * (1 - (v - low) / (top - low));
+    const band = (ps: readonly { rpm: number; lo: number; hi: number }[], fill: string, opacity: number) => (ps.length === 1
+        ? <rect x={X(ps[0].rpm) - 14} width={28} y={Y(ps[0].hi)} height={Math.max(2, Y(ps[0].lo) - Y(ps[0].hi))} fill={fill} fillOpacity={opacity} />
+        : <polygon fill={fill} fillOpacity={opacity} points={[...ps.map(p => `${X(p.rpm)},${Y(p.hi)}`), ...[...ps].reverse().map(p => `${X(p.rpm)},${Y(p.lo)}`)].join(' ')} />);
     return (
         <div ref={ref} className="h-full">
             {w > 0 && h > 60 && points.length > 0 && (
@@ -69,9 +76,8 @@ export function BandGraph({ points, t }: { points: readonly BandPoint[]; t: Fiel
                             <text x={L - 10} y={Y(v) + 4} textAnchor="end" fill={INK.axis} className="font-mono" fontSize={11}>{signed(v)} %</text>
                         </g>
                     ))}
-                    {points.length === 1
-                        ? <rect x={X(r0) - 14} width={28} y={Y(points[0].hi)} height={Math.max(2, Y(points[0].lo) - Y(points[0].hi))} fill={INK.blue} fillOpacity={0.4} />
-                        : <polygon fill={INK.blue} fillOpacity={0.4} points={[...points.map(p => `${X(p.rpm)},${Y(p.hi)}`), ...[...points].reverse().map(p => `${X(p.rpm)},${Y(p.lo)}`)].join(' ')} />}
+                    {points.some(p => p.was) && band(points.flatMap(p => (p.was ? [{ rpm: p.rpm, ...p.was }] : [])), INK.grey, 0.35)}
+                    {band(points, INK.blue, 0.4)}
                     {points.map((p, i) => (
                         <g key={p.rpm}>
                             {/* Two lines closer than a label is wide share one: the outer ones win. */}

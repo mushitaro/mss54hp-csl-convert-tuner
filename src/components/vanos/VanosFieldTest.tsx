@@ -82,17 +82,20 @@ function Screen(p: ScreenProps) {
 }
 
 /** The map, on the simulation's own points. `full` adds the full-load line under the others. */
-function Grid({ est, t, cell, current, full = false, trace }: {
+export function Grid({ est, t, cell, current, full = false, trace, onPress }: {
     est: VanosEstimateV2; t: FieldTestText; full?: boolean;
     cell: (rpm: number, ro: number) => CellLook;
     current?: { row: number; col: number } | null;
     /** While driving: the ring follows the engine. */
     trace?: CamTrace;
+    onPress?: (rpm: number, ro: number) => void;
 }) {
     const { rpm, ro } = gridAxes(est);
     const rows = full ? [...ro.map(String), t.cam.full] : ro.map(String);
-    const at = (row: number, col: number) => cell(rpm[col], row < ro.length ? ro[row] : 100);
-    const props = { rpm, rows, cell: at, label: t.mapAria, corner: t.rpmCol };
+    const roOf = (row: number) => (row < ro.length ? ro[row] : 100);
+    const at = (row: number, col: number) => cell(rpm[col], roOf(row));
+    const press = onPress && ((row: number, col: number) => onPress(rpm[col], roOf(row)));
+    const props = { rpm, rows, cell: at, onPress: press, label: t.mapAria, corner: t.rpmCol };
     return trace ? <FollowingGrid {...props} trace={trace} ro={ro} full={full} /> : <VanosGrid {...props} current={current} />;
 }
 

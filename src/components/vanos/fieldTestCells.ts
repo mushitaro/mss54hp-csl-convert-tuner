@@ -20,8 +20,10 @@ export function gridAxes(est: VanosEstimateV2): { rpm: number[]; ro: number[] } 
 export const sameCell = (a: { rpm: number; ro: number }, b: { rpm: number; ro: number }) =>
     Math.abs(a.rpm - b.rpm) <= 1 && (isFullLoad(a.ro) ? isFullLoad(b.ro) : Math.abs(a.ro - b.ro) <= 0.1);
 
-export const cellsOf = (order: readonly OrderedTestCell[], choice: CamChoice) =>
-    order.filter(o => (choice === 'full' ? isFullLoad(o.cell.ro) : o.cell.cam === choice && !isFullLoad(o.cell.ro)));
+/** Whether a cell stands on a choice's map: full load is one map for both cams. */
+export const onMapOf = (choice: CamChoice, c: { cam: Cam; ro: number }) => (choice === 'full' ? isFullLoad(c.ro) : c.cam === choice && !isFullLoad(c.ro));
+
+export const cellsOf = (order: readonly OrderedTestCell[], choice: CamChoice) => order.filter(o => onMapOf(choice, o.cell));
 
 /** The simulated air change of a cell's last test step, %: the middle and the two ends. */
 export function expectedAt(cell: TestCell): { lo: number; hi: number; mid: number } | null {

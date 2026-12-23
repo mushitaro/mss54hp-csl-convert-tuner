@@ -62,14 +62,14 @@ const KEY_CYCLE_EN =
 const ROUTE_TEXT: Record<DialogLang, Record<RouteId, string>> = {
     ja: {
         NONE: '',
-        CONSERVATIVE: 'ROUTE 0 — BMW の EGT 補正表はそのままです。VE マップだけを書きます。\n\n',
+        CONSERVATIVE: 'ROUTE 0 — BMW の EGT 補正表は書き換えません。\n\n',
         A1: 'ROUTE A · 第1段 — EGT 補正表 (KF_RF_KORR_DRREL) だけを書きます。VE マップは含まれません。\n'
             + '  この後はセッション一覧の Actions → NEXT で新しいセッションを作り、そこで VE を測ってください。\n\n',
         A2: 'ROUTE A · 第2段 — VE マップを書きます。補正表はこのキャンペーンで既に書き換え済みです。\n\n',
     },
     en: {
         NONE: '',
-        CONSERVATIVE: "ROUTE 0 — BMW's EGT correction table is left alone. Only the VE map is written.\n\n",
+        CONSERVATIVE: "ROUTE 0 — BMW's EGT correction table is left alone.\n\n",
         A1: 'ROUTE A step 1 — the EGT correction table (KF_RF_KORR_DRREL) alone. No VE map.\n'
             + '  Continue with Actions → NEXT in the session list and measure VE in that new session.\n\n',
         A2: 'ROUTE A step 2 — the VE map. The correction table was already replaced by this campaign.\n\n',

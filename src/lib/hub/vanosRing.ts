@@ -5,13 +5,15 @@ import type { FieldTestScreen } from '@/components/vanos/fieldTestScreen';
  * done — CONNECTION, LOG, CHECK, START, STOP, SAVE, WRITE, RESET (owner, 2026-12-23). Pure: the page
  * maps the action to its handler and the label to its icon.
  *
+ * RESET is the adaptations' after a write, and SYNC the desk's: a new simulation sent to the car.
+ *
  * Nothing here is for a moving car. Every one of these can be said to the assistant instead, except
  * WRITE, which a person presses.
  */
-export type VanosRingAction = 'connect' | 'read' | 'log' | 'check' | 'start' | 'stop' | 'save' | 'write' | 'none';
+export type VanosRingAction = 'connect' | 'read' | 'log' | 'check' | 'start' | 'stop' | 'save' | 'write' | 'reset' | 'sync' | 'none';
 
 export interface VanosRing {
-    label: 'CONNECTION' | 'READ' | 'LOG' | 'CHECK' | 'START' | 'STOP' | 'SAVE' | 'WRITE';
+    label: 'CONNECTION' | 'READ' | 'LOG' | 'CHECK' | 'START' | 'STOP' | 'SAVE' | 'WRITE' | 'RESET' | 'SYNC';
     action: VanosRingAction;
     disabled: boolean;
     /** Press it parked: the line under the status row says so. */
@@ -27,8 +29,14 @@ interface Facts {
     asking: boolean;
     /** The workspace holds a run that is not saved. */
     unsaved: boolean;
-    /** The write that is set up changes the car. */
+    /** DIFFERENCE has something to write. */
     canWrite: boolean;
+    /** The car holds the last VANOS write; its adaptations are still the old map's, or were reset. */
+    written: 'learned' | 'reset' | null;
+    /** DIFFERENCE shows a result of this session's own drive. */
+    hasResult: boolean;
+    /** A simulation run again is on screen and has not been sent to the car's session. */
+    toSend: boolean;
 }
 
 const ring = (label: VanosRing['label'], action: VanosRingAction, o: Partial<VanosRing> = {}): VanosRing => ({ label, action, disabled: false, parked: false, ...o });
@@ -39,12 +47,19 @@ export function vanosRing(f: Facts): VanosRing {
         if (f.screen === 'stopped' || f.screen === 'finished') return ring('SAVE', 'save');
         return ring('STOP', 'stop', { disabled: f.screen === 'returning' });
     }
+    // The desk's step, with or without a cable.
+    if (f.tab === 'vanosdiff' && f.toSend && !f.unsaved) return ring('SYNC', 'sync');
     if (!f.connected) {
         // A finished run can be kept without the car, and a measurement is worth keeping first.
         if (f.unsaved && (f.screen === 'finished' || f.screen === 'stopped' || f.screen === 'releaseSlow')) return ring('SAVE', 'save');
         return ring('CONNECTION', 'connect');
     }
-    if (f.tab === 'vanosdiff') return f.unsaved ? ring('SAVE', 'save') : ring('WRITE', 'write', { disabled: !f.canWrite });
+    if (f.tab === 'vanosdiff') {
+        if (f.unsaved) return ring('SAVE', 'save');
+        // After a write: clear what the DME learned on the old map, then drive.
+        if (f.written && !f.hasResult) return f.written === 'learned' ? ring('RESET', 'reset') : ring('LOG', 'log');
+        return ring('WRITE', 'write', { disabled: !f.canWrite });
+    }
     switch (f.screen) {
         case 'bin': return ring('READ', 'read');
         case 'mismatch': return ring('START', 'none', { disabled: true });

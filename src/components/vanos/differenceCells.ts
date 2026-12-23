@@ -1,0 +1,217 @@
+import type { VEMap } from '@/lib/types';
+import type { Cam } from '@/lib/vanos/camCommand';
+import { readRfAxes, readRfGrid, readVanosAxes, type ChangePlan, type ChangeTable, type VanosAxes } from '@/lib/vanos/change';
+import { degKwToDisplay, displayToDegKw } from '@/lib/vanos/estimate';
+import { TEST_MATCH, type TestCell, type VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import type { StepRatio } from '@/lib/vanos/stepResult';
+import { readVanosMap, vanosMapTarget } from '@/lib/vanos/vanosMaps';
+import { expectedAt, sameCell } from './fieldTestCells';
+import { runsOfStep, stepsOf } from './writeStandIn';
+
+/** What DIFFERENCE counts and compares: one cell's runs, the write in numbers, the car after a
+ *  write, and two versions of the simulation. Pure. */
+
+const mean = (xs: readonly number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+// ---- one cell ----------------------------------------------------------------------------------
+
+export interface AngleRow {
+    /** Change from the car's angle, degrees; null for the car's own. */
+    change: number | null;
+    sim: { lo: number; hi: number } | null;
+    pct: number | null;
+    /** Standard deviation of the runs, points; null below two. */
+    sd: number | null;
+    runs: number;
+}
+
+/** Each angle of a cell's test: what was simulated, what was measured, and how often. */
+export function angleRows(est: VanosEstimateV2, cell: TestCell, steps: readonly StepRatio[]): AngleRow[] {
+    const mine = stepsOf(est, steps, cell);
+    const base = Math.max(0, ...mine.map(s => (s.pass ? s.pass.baseVisits : s.baseN > 0 ? 1 : 0)));
+    const car = cell.car_angles[cell.cam];
+    const tests = cell.steps.filter(s => s.role === 'test').map((s): AngleRow => {
+        const kw = displayToDegKw(cell.cam, s.angle_display);
+        const runs = mine.filter(m => Math.abs(m[cell.cam]! - kw) <= TEST_MATCH.angleDeg).flatMap(runsOfStep);
+        const m = mean(runs);
+        return {
+            change: s.angle_display - car,
+            sim: s.expected ? { lo: s.expected.min_pct, hi: s.expected.max_pct } : null,
+            pct: m, runs: runs.length,
+            sd: m === null || runs.length < 2 ? null : Math.sqrt(runs.reduce((a, v) => a + (v - m) ** 2, 0) / (runs.length - 1)),
+        };
+    });
+    return [{ change: null, sim: null, pct: null, sd: null, runs: base }, ...tests];
+}
+
+// ---- the write ---------------------------------------------------------------------------------
+
+export type ChangeChoice = Cam | 'alphaN';
+const TABLE_OF: Record<ChangeChoice, ChangeTable> = { intake: 'KF_EVAN1_SOLL', exhaust: 'KF_AVAN1_SOLL', alphaN: 'kf_rf_soll' };
+
+export interface ChangedCell { row: number; col: number; before: number; after: number; delta: number }
+/** One table of a write: its own breakpoints, and every cell that ends with another value. */
+export interface TableChange {
+    rpm: number[];
+    ro: number[];
+    cells: ChangedCell[];
+    /** Breakpoints the write takes out and puts in, as shown. */
+    axis: { kind: 'rpm' | 'ro'; out: number[]; in: number[] }[];
+}
+
+/**
+ * What a plan does to one table, on the axes it leaves the table with. A cam's cell is compared with
+ * the angle the DME commands there today, so a map rebuilt on other breakpoints counts only the
+ * places whose angle really changes. ALPHA-N is in %.
+ */
+export function tableChange(plan: ChangePlan, image: Uint8Array, choice: ChangeChoice, axes: VanosAxes | null): TableChange {
+    const table = TABLE_OF[choice];
+    const own = plan.cells.filter(c => c.table === table);
+    if (choice === 'alphaN') {
+        const { rpm, ro } = readRfAxes(image);
+        return { rpm, ro, axis: [], cells: own.map(c => ({ row: c.row, col: c.col, before: c.before / 1000, after: c.after / 1000, delta: c.before ? (c.after / c.before - 1) * 100 : 0 })) };
+    }
+    const on = axisOf(plan, table, axes ?? readVanosAxes(image, choice));
+    const map = readVanosMap(image, choice);
+    const cells = own.flatMap(c => {
+        const before = degKwToDisplay(choice, map ? vanosMapTarget(map, on.rpm[c.col], on.ro[c.row]) : c.before);
+        const after = degKwToDisplay(choice, c.after);
+        return Math.abs(after - before) < 0.75 ? [] : [{ row: c.row, col: c.col, before, after, delta: after - before }];
+    });
+    const shown = { x: (v: number) => v, y: (v: number) => Math.round((v * 1000) / 32768) / 10 };
+    const axis = plan.axes.filter(a => a.table === table).map(a => {
+        const was = a.before.map(shown[a.axis]), is = a.after.map(shown[a.axis]);
+        return { kind: a.axis === 'x' ? 'rpm' as const : 'ro' as const, out: was.filter(v => !is.includes(v)), in: is.filter(v => !was.includes(v)) };
+    });
+    return { ...on, cells, axis };
+}
+
+/** A restore writes the breakpoints it goes back to; a change is already on the plan's. */
+function axisOf(plan: ChangePlan, table: ChangeTable, now: VanosAxes): VanosAxes {
+    const x = plan.axes.find(a => a.table === table && a.axis === 'x');
+    const y = plan.axes.find(a => a.table === table && a.axis === 'y');
+    return { rpm: x ? x.after : now.rpm, ro: y ? y.after.map(v => (v * 100) / 32768) : now.ro };
+}
+
+/** The block of a table that holds every changed cell, so a 24 × 20 table is read as what changes. */
+export function blockOf(t: TableChange): { rows: number[]; cols: number[] } {
+    if (!t.cells.length) return { rows: [], cols: [] };
+    const span = (xs: number[], n: number) => { const a = Math.max(0, Math.min(...xs) - 1), b = Math.min(n - 1, Math.max(...xs) + 1); return Array.from({ length: b - a + 1 }, (_, i) => a + i); };
+    return { rows: span(t.cells.map(c => c.row), t.ro.length), cols: span(t.cells.map(c => c.col), t.rpm.length) };
+}
+
+// ---- after a write -----------------------------------------------------------------------------
+
+export interface AfterCell { cam: Cam; rpm: number; ro: number; airPct: number; simPct: number | null }
+export interface AfterWrite { cells: AfterCell[]; meanPct: number; simPct: number | null }
+
+/**
+ * The air at each cell the write changed: the ALPHA-N table corrected from the drive after it, over
+ * the table before the write. Only where the drive gave the table a value (`accepted`).
+ */
+export function afterWrite(est: VanosEstimateV2, before: Uint8Array, now: Uint8Array, corrected: VEMap | null, accepted: boolean[][] | null): AfterWrite | null {
+    if (!corrected || !accepted) return null;
+    const rf = readRfAxes(before);
+    // The same bilinear reading the DME makes of a map; the values here are air, not degrees.
+    const air = (rpm: number[], load: number[], values: number[][], r: number, l: number) => vanosMapTarget({ cam: 'intake', rpm, load, values }, r, l);
+    const near = (xs: readonly number[], v: number) => xs.reduce((b, x, i) => (Math.abs(x - v) < Math.abs(xs[b] - v) ? i : b), 0);
+    const grid = readRfGrid(before);
+    const cells = est.test.cells.flatMap((c): AfterCell[] => {
+        const was = readVanosMap(before, c.cam), is = readVanosMap(now, c.cam);
+        if (!was || !is) return [];
+        const from = vanosMapTarget(was, c.rpm, c.ro), to = vanosMapTarget(is, c.rpm, c.ro);
+        if (Math.abs(to - from) < 1) return [];
+        if (!accepted[near(corrected.yAxis, c.ro)]?.[near(corrected.xAxis, c.rpm)]) return [];
+        const old = air(rf.rpm, rf.ro, grid, c.rpm, c.ro);
+        if (!(old > 0)) return [];
+        const angle = degKwToDisplay(c.cam, to);
+        const at = c.steps.filter(s => s.expected).sort((a, b) => Math.abs(a.angle_display - angle) - Math.abs(b.angle_display - angle))[0]?.expected;
+        return [{ cam: c.cam, rpm: c.rpm, ro: c.ro, airPct: (air(corrected.xAxis, corrected.yAxis, corrected.data, c.rpm, c.ro) / old - 1) * 100, simPct: at ? (at.min_pct + at.max_pct) / 2 : null }];
+    });
+    if (!cells.length) return null;
+    return { cells, meanPct: mean(cells.map(c => c.airPct))!, simPct: mean(cells.flatMap(c => (c.simPct === null ? [] : [c.simPct]))) };
+}
+
+// ---- two versions of the simulation --------------------------------------------------------------
+
+/** The cells a new version shows another number for, or did not have. */
+export function changedCells(now: VanosEstimateV2, was: VanosEstimateV2): TestCell[] {
+    const r = (c: TestCell) => { const e = expectedAt(c); return e ? Math.round(e.mid) : null; };
+    return now.test.cells.filter(c => {
+        const old = was.test.cells.find(o => o.cam === c.cam && sameCell(o, c));
+        return !old || r(old) !== r(c);
+    });
+}
+
+/** The parameters whose value differs in any of the simulation's settings. */
+export function changedSettings(now: VanosEstimateV2, was: VanosEstimateV2): string[] {
+    const read = (e: VanosEstimateV2) => new Map(Object.entries(e.identity.settings).flatMap(([name, s]) =>
+        s.split(/\s+/).filter(p => p.includes('=')).map(p => { const i = p.indexOf('='); return [`${name} ${p.slice(0, i)}`, p.slice(i + 1)] as const; })));
+    const a = read(now), b = read(was);
+    return [...new Set([...a.keys(), ...b.keys()].filter(k => a.get(k) !== b.get(k)).map(k => k.split(' ')[1]))];
+}
+
+export interface VersionsPoint { rpm: number; lo: number; hi: number; was: { lo: number; hi: number } | null; measured: number | null }
+export interface Versions {
+    was: number;
+    now: number;
+    /** Mean distance of the measured air from the middle of each version's range, points. */
+    offWas: number;
+    offNow: number;
+    settings: string[];
+    /** The opening with the most measured cells, in both versions. */
+    line: { cam: Cam; ro: number; points: VersionsPoint[] };
+    /** The lowest engine speed of that line where the air is up by `RISE_PCT`. */
+    rise: { was: number | null; now: number | null; measured: number | null };
+}
+
+export const RISE_PCT = 1;
+
+/** Both versions against the same measurements. Null until a cell of both has been measured. */
+export function compareVersions(now: VanosEstimateV2, was: VanosEstimateV2, steps: readonly StepRatio[]): Versions | null {
+    const both = now.test.cells.flatMap(cell => {
+        const old = was.test.cells.find(o => o.cam === cell.cam && sameCell(o, cell));
+        const e = expectedAt(cell), o = old && expectedAt(old);
+        if (!e || !o) return [];
+        // Every measured angle both versions have a number for; the largest is the one drawn.
+        const at = angleRows(now, cell, steps).flatMap(r => {
+            const s = old!.steps.find(x => x.role === 'test' && x.expected && r.change !== null && Math.abs(x.angle_display - cell.car_angles[cell.cam] - r.change) <= TEST_MATCH.angleDeg);
+            return r.pct !== null && r.sim && s ? [{ pct: r.pct, now: (r.sim.lo + r.sim.hi) / 2, was: (s.expected!.min_pct + s.expected!.max_pct) / 2 }] : [];
+        });
+        return [{ cell, e, o, at }];
+    });
+    const measured = both.filter(b => b.at.length > 0);
+    if (!measured.length) return null;
+    const off = (k: 'now' | 'was') => mean(measured.flatMap(b => b.at.map(a => Math.abs(a.pct - a[k]))))!;
+    const lines = new Map<string, typeof both>();
+    for (const b of both) { const k = `${b.cell.cam}:${b.cell.ro}`; lines.set(k, [...(lines.get(k) ?? []), b]); }
+    const line = [...lines.values()].reduce((a, b) => (b.filter(x => x.at.length).length > a.filter(x => x.at.length).length ? b : a)).sort((a, b) => a.cell.rpm - b.cell.rpm);
+    const points = line.map((b): VersionsPoint => ({ rpm: b.cell.rpm, lo: b.e.lo, hi: b.e.hi, was: { lo: b.o.lo, hi: b.o.hi }, measured: b.at.at(-1)?.pct ?? null }));
+    const rise = (v: (p: VersionsPoint) => number | null) => points.find(p => (v(p) ?? 0) >= RISE_PCT)?.rpm ?? null;
+    return {
+        was: was.identity.version, now: now.identity.version, offWas: off('was'), offNow: off('now'), settings: changedSettings(now, was),
+        line: { cam: line[0].cell.cam, ro: line[0].cell.ro, points },
+        rise: { now: rise(p => (p.lo + p.hi) / 2), was: rise(p => (p.was ? (p.was.lo + p.was.hi) / 2 : null)), measured: rise(p => p.measured) },
+    };
+}
+
+// ---- the write in numbers ------------------------------------------------------------------------
+
+export interface WriteSummary {
+    kind: 'change' | 'previous' | 'beforeTest' | 'alphaN';
+    cams: Record<Cam, { cells: number; max: number; rpmOut: number[]; rpmIn: number[] }>;
+    ve: { cells: number; lo: number; hi: number };
+}
+
+/** What the bytes that go out change, read from the bytes for ALPHA-N and from the plan for the cams. */
+export function writeSummary(kind: WriteSummary['kind'], plan: ChangePlan | null, before: Uint8Array, built: Uint8Array, axesOf: (cam: Cam) => VanosAxes | null): WriteSummary {
+    const cam = (c: Cam) => {
+        if (!plan) return { cells: 0, max: 0, rpmOut: [], rpmIn: [] };
+        const t = tableChange(plan, before, c, axesOf(c));
+        const rpm = t.axis.find(a => a.kind === 'rpm');
+        return { cells: t.cells.length, max: Math.round(Math.max(0, ...t.cells.map(x => Math.abs(x.delta)))), rpmOut: rpm?.out ?? [], rpmIn: rpm?.in ?? [] };
+    };
+    const a = readRfGrid(before), b = readRfGrid(built);
+    const deltas = a.flatMap((row, r) => row.flatMap((v, c) => (b[r][c] !== v && v > 0 ? [(b[r][c] / v - 1) * 100] : [])));
+    return { kind, cams: { intake: cam('intake'), exhaust: cam('exhaust') }, ve: { cells: deltas.length, lo: deltas.length ? Math.min(...deltas) : 0, hi: deltas.length ? Math.max(...deltas) : 0 } };
+}
