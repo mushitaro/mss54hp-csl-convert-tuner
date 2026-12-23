@@ -77,12 +77,26 @@ export const TRUTH = truthModel(CELLS.filter(c => c.truthK).map(c => ({ rpm: c.r
 export const MOVE_MAX_RO = 12;
 
 /** `ve`: the file carries the VE table's bytes too (`base.tables.kf_rf_soll`), as the PC writes from
- *  version 6; without it, the version 5 the PC wrote until 2026-12-23. */
-export function buildEstimate(image, session, { ve = false } = {}) {
+ *  version 6; without it, the version 5 the PC wrote until 2026-12-23. `axis`: the file moves the
+ *  intake map's breakpoint as the real one does (`AXIS_MOVE`); false for a file that keeps the car's. */
+export const AXIS_MOVE = { removed: 7000, added: 3500 };
+
+export function buildEstimate(image, session, { ve = false, axis = true } = {}) {
     const carSha = sha(image);
     const maps = {};
     for (const cam of ['intake', 'exhaust']) {
         const car = map16(image, cam);
+        // The real file moves the intake map's last breakpoint to where the test cells are: 7,000 rpm
+        // out, 3,500 rpm in (the car's map has no column between 3,100 and 4,000). The car's map on
+        // those breakpoints is the map read there, the way the DME interpolates it.
+        const out = cam === 'intake' && axis ? AXIS_MOVE : null;
+        if (out && car.x_axis.includes(out.removed) && !car.x_axis.includes(out.added)) {
+            const x = [...car.x_axis.filter(v => v !== out.removed), out.added].sort((p, q) => p - q);
+            const m = readVanosMap(image, cam);
+            const on = { x_axis: x, y_axis: car.y_axis, values: m.load.map(ro => x.map(rpm => degKwToDisplay(cam, Math.round(vanosMapTarget(m, rpm, ro))))) };
+            maps[cam] = { car, car_on_proposal_axis: on, proposal: { ...on, values: on.values.map(r => r.slice()) }, axis_removed: [out.removed], axis_added: [out.added] };
+            continue;
+        }
         const proposal = { ...car, values: car.values.map(r => r.slice()) };
         maps[cam] = { car, car_on_proposal_axis: car, proposal, axis_removed: [], axis_added: [] };
     }
