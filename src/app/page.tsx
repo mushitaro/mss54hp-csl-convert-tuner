@@ -5005,7 +5005,7 @@ export default function Home() {
     },
     mark: (label: string) => markNow(label, 'chat'),
   };
-  /** The AI switch is on the ACW build for everyone who has seen the first-run notice; the bridge
+  /** The ACW switch is on the ACW build for everyone who has seen the first-run notice; the bridge
    *  itself runs only while the gate says this browser is signed in with the right. The ticket is a
    *  request to this origin's API, and without a sign-in nothing is sent (ownerApi.ts) — so a
    *  stranger's press says what ASSISTANT is and who it is for, with the sign-in beside it. */
@@ -5807,7 +5807,7 @@ export default function Home() {
   const lapsed = isPreviewBuild && (lapse !== null || (gate.state === 'expired' && signedInBefore()));
   /** Nobody has signed in on this device, on an open gate: `expired` is also the gate's word for
    *  that (ownerApi.ts). Not a lapse — nothing is said in the header and nobody is sent to m3 by
-   *  themselves — but the SYNC panel and the AI switch offer the sign-in, under the same rule. */
+   *  themselves — but the SYNC panel and the ACW switch offer the sign-in, under the same rule. */
   const neverSignedIn = isPreviewBuild && gate.state === 'expired' && !signedInBefore();
   /** The update check's 401 is news about the gate: ask it, so that SYNC says the same thing. */
   const recheckGate = gate.recheck;
@@ -6530,9 +6530,9 @@ export default function Home() {
 
               Violet rather than amber for staging, because they mean different things: amber is
               "this is not the release", violet is "this IS the release, one step early". */}
-          {badgeLabel && (
-            /* A READOUT on every build, never a control (tsunagi-m-chrome §2): it names the URL that
-               is open. Until 2026-09-30 it was also a switch on this build between its own name and AS PRODUCTION,
+          {badgeLabel && !assistantOffered && (
+            /* A READOUT (tsunagi-m-chrome §2): it names the URL that is open, and never changes what the
+               build shows. Where the build has ASSISTANT, the same word is its switch instead (below). Until 2026-09-30 it was also a switch on this build between its own name and AS PRODUCTION,
                and that is why it is not one now — closing the experiments did not make the
                development branch the release, yet the mode wore staging's violet and said it was.
                Production's look is read on the staging URL (tsunagi-m-release §10). */
@@ -6541,31 +6541,34 @@ export default function Home() {
               {badgeLabel}
             </span>
           )}
-          {/* AI — THE switch for ASSISTANT, in every M app the same: right of the build badge
-              (operator, 2026-10-28; tsunagi-m-chrome). Beside the badge because it is a fact about
-              this build's reach, and the one part of a phone's — and the head unit's — header always
-              on screen; nobody found the old switch in the SYNC panel on the road.
+          {/* ACW — THE switch for ASSISTANT, in every M app the same (operator, 2026-12-22;
+              tsunagi-m-chrome). It was an `AI` beside the badge while the badge said WORKS; ACW is
+              AGENTS Co-WORKS, so the two said one thing twice. In the header because that is the one
+              part of a phone's — and the head unit's — screen always there; nobody found the old
+              switch in the SYNC panel on the road.
               Pressing it switches on (with the notice of what is sent, first) or off; the panel keeps
-              only what goes with it (this device's name, "switch here"). A tint like the badge, no
+              only what goes with it (this device's name, "switch here"). A tint, no
               outline (tsunagi-m-design: a pill is its fill): sky when the assistant reaches this tab,
-              a pulse while it is connecting, amber when another device has it, slate when off. */}
+              a pulse while it is connecting, amber when another device has it, slate when off. The word and its box are the same in every
+              state, so the header does not move. `after` widens what a finger can hit. */}
           {assistantOffered && (
             <button
               type="button"
               role="switch"
+              aria-label={`${badgeLabel} ASSISTANT`}
               aria-checked={assistantAllowed && assistant.on}
               onClick={() => void toggleAssistant(!assistant.on)}
               title={!assistantAllowed ? 'ASSISTANT: for those who have bought MOROMI, signed in (an AI feature) — press for how'
                 : !assistant.on ? 'ASSISTANT: off — press to switch on'
                 : assistant.status.state === 'live' ? `ASSISTANT: connected (${deviceLabel()}) — press to switch off`
                   : `ASSISTANT: ${assistant.status.detail ?? assistant.status.state} — press to switch off`}
-              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer ${!assistantAllowed || !assistant.on
+              className={`relative after:absolute after:-inset-2 after:content-[''] shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer ${!assistantAllowed || !assistant.on
                 ? 'text-slate-500 bg-slate-500/10 hover:text-slate-300'
                 : assistant.status.state === 'live' ? 'text-sky-300 bg-sky-500/15'
                   : assistant.status.state === 'held' ? 'text-amber-300 bg-amber-500/15'
                     : 'text-slate-400 bg-slate-500/10 animate-pulse'}`}
             >
-              AI
+              {badgeLabel}
             </button>
           )}
           {/* No SIGN IN here any more. It stood beside the badge, as a chip, until the sign-in's

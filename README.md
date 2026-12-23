@@ -41,7 +41,7 @@ the MAPPING category.
 - About MOROMI: [MESH](https://m3.tsunagi.app/en/mesh)
 <!-- END:readme-ai -->
 
-- **ASSISTANT** (ACW, the AI switch right of the build badge, off until you turn it on on that
+- **ASSISTANT** (ACW, the ACW switch in the header, off until you turn it on on that
   device): your AI asks the tab open on your PC or head unit what is happening — the link, the run,
   a moment of the log ("torque just dropped — why?") — can start a log, stop one after you confirm,
   and change the view. It cannot connect to, write to or flash the car; there is no tool for it.

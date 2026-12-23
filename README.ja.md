@@ -4,7 +4,7 @@
 [English](README.md) | 日本語
 <!-- END:readme-switch -->
 
-<!-- readme: reviewed 3.0.0, english e42b73b721f3 -->
+<!-- readme: reviewed 3.0.0, english 378082ec8822 -->
 
 CSL 化した BMW E46 M3 の MSS54HP DME（software 0401）を、自分の走行ログからブラウザで詰めます。
 partial BIN と TESTO LOG の CSV を開いて、チェックサムを直したチューン済み BIN を書き出すか、K+DCAN
@@ -40,7 +40,7 @@ partial BIN と TESTO LOG の CSV を開いて、チェックサムを直した�
 - MOROMI について：[MESH](https://m3.tsunagi.app/mesh)
 <!-- END:readme-ai -->
 
-- **ASSISTANT**（ACW 版。ビルドバッジの右の AI。その端末でオンにするまでオフ）：PC やヘッドユニットで
+- **ASSISTANT**（ACW 版。ヘッダーの ACW。その端末でオンにするまでオフ）：PC やヘッドユニットで
   開いているタブに、あなたの AI が今の様子を訊きます。つながり、ラン、ログのある瞬間（「今トルクが
   落ちた、なぜ？」）。ログを始め、確かめてから止め、表示を切り替えられます。車へのつなぎ込み、
   書き込み、フラッシュはできません。そのための道具がありません。
