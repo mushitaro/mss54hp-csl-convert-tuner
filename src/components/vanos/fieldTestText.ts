@@ -53,6 +53,7 @@ const ja = {
     },
 
     measure: { title: (n: number) => `走行データのある ${n} セルを測定`, legendTest: '測定するセルと、空気量の変化（シミュレーション、%）', legendDriven: '走行データあり' },
+    fresh: { title: (n: number, cells: number) => `第 ${n} 版で、${cells} セルが変わりました`, legend: (n: number) => `第 ${n} 版で値が変わったセル`, legendTest: '測定するセル' },
     measureFull: { title: (n: number) => `全開で ${n} セルを測定` },
     fullLocked: '全開は、同じカムのほかのセルを測定したあとに測定できます。',
     notToday: { button: (n: number) => `今回は測定できない ${n} セル`, close: '閉じる', legend: '今回は測定できないセル', legendTest: '測定するセル' },
@@ -180,6 +181,7 @@ const en: typeof ja = {
     },
 
     measure: { title: (n: number) => `Measure ${n} cells you drove`, legendTest: 'Cells to measure, simulated air change (%)', legendDriven: 'Driving data' },
+    fresh: { title: (n: number, cells: number) => `Version ${n} changed ${cells} cells`, legend: (n: number) => `Changed in version ${n}`, legendTest: 'Cells to measure' },
     measureFull: { title: (n: number) => `Measure ${n} full-load cells` },
     fullLocked: 'Full load comes after the other cells of the same cam have been measured.',
     notToday: { button: (n: number) => `${n} cells not possible this time`, close: 'Close', legend: 'Not possible this time', legendTest: 'Cells to measure' },

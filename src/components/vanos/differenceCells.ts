@@ -3,6 +3,7 @@ import type { Cam } from '@/lib/vanos/camCommand';
 import { readRfAxes, readRfGrid, readVanosAxes, type ChangePlan, type ChangeTable, type VanosAxes } from '@/lib/vanos/change';
 import { degKwToDisplay, displayToDegKw } from '@/lib/vanos/estimate';
 import { TEST_MATCH, type TestCell, type VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import { readVanosMap, vanosMapTarget } from '@/lib/vanos/vanosMaps';
 import { expectedAt, sameCell } from './fieldTestCells';
@@ -141,6 +142,13 @@ export function changedCells(now: VanosEstimateV2, was: VanosEstimateV2): TestCe
         const old = was.test.cells.find(o => o.cam === c.cam && sameCell(o, c));
         return !old || r(old) !== r(c);
     });
+}
+
+/** The version the PC sent before this one, computed on the same car image. */
+export function versionBefore(list: readonly SessionEstimate[], now: Pick<SessionEstimate, 'version' | 'base'> | null): VanosEstimateV2 | null {
+    if (!now) return null;
+    const older = list.flatMap(e => (e.kind === 'v2' && e.base === now.base && e.version < now.version ? [e] : []));
+    return older.reduce<(typeof older)[number] | null>((a, b) => (!a || b.version > a.version ? b : a), null)?.estimate ?? null;
 }
 
 /** The parameters whose value differs in any of the simulation's settings. */

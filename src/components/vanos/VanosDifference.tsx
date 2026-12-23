@@ -58,6 +58,8 @@ function Screen({ view, tabs, change, binary, t }: Props & { t: T }) {
         case 'after': return <AfterScreen view={view} est={est} t={t} />;
         case 'versions': return <VersionsScreen view={view} v={view.versions!} t={t} />;
         case 'cells': return <CellsScreen view={view} tabs={tabs} est={est} t={t} />;
+        case 'fewData': return <Heading {...t.fewData} />;
+        case 'written': return <Heading {...t.written} />;
         default: return <Heading {...t.nothing} />;
     }
 }
@@ -151,7 +153,7 @@ function CellPanel({ c, est, tabs, onClose, t, cam, full }: { c: WriteCell; est:
             </div>
             <table className="w-full max-w-[640px] table-fixed text-left">
                 <thead>
-                    <tr className={`${LABEL} h-7 text-slate-400`}>
+                    <tr className={`${LABEL} h-7 border-slate-800 text-slate-400 max-[899px]:border-b`}>
                         <th scope="col" className="w-[16%]">{t.col.change}</th><th scope="col" className="w-[34%]">{t.col.sim}</th><th scope="col" className="w-[32%]">{t.col.measured}</th><th scope="col">{t.col.runs}</th>
                     </tr>
                 </thead>

@@ -14,7 +14,7 @@ import type { VanosEstimateV2 } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { CamTrace } from './camTrace';
 import {
-    camOfPlan, cellsOf, choiceChanges, drivenCells, expectedAt, fixedAngle, gridAxes, isFullLoad, measuredAt, nearestLine,
+    camOfPlan, cellsOf, choiceChanges, drivenCells, expectedAt, fixedAngle, gridAxes, isFullLoad, onMapOf, measuredAt, nearestLine,
     passesAt, planChanges, sameCell, signed, type CamChoice,
 } from './fieldTestCells';
 import { AngleGraph, angleKeys, Awaiting, BandGraph, Figure, IdleGraph, measuredKey, simKey, VanosLiveStrip } from './fieldTestGraphs';
@@ -216,6 +216,10 @@ function CellsScreen({ view, tabs, est, t }: ScreenProps) {
     }
 
     const steps = choiceChanges(go);
+    const isNew = (c: { rpm: number; ro: number }) => view.fresh?.cells.some(x => onMapOf(choice, x) && sameCell(x, c)) ?? false;
+    const changed = go.filter(isNew).length;
+    const title = none ? t.nothingToday.title : changed && view.fresh ? t.fresh.title(view.fresh.version, changed)
+        : full ? t.measureFull.title(go.length) : t.measure.title(go.length);
     const today = view.driving.today;
     return (
         <>
@@ -226,7 +230,7 @@ function CellsScreen({ view, tabs, est, t }: ScreenProps) {
                     { id: 'full', label: t.cam.full, locked: !fullOpen, title: fullOpen ? undefined : t.fullLocked },
                 ]} />
                 <div className="flex items-center justify-between gap-4">
-                    <Title>{none ? t.nothingToday.title : full ? t.measureFull.title(go.length) : t.measure.title(go.length)}</Title>
+                    <Title>{title}</Title>
                     {!none && steps.length > 0 && (
                         <span className="flex shrink-0 items-center gap-2 max-[899px]:hidden">
                             {steps.map((s, i) => (
@@ -244,12 +248,19 @@ function CellsScreen({ view, tabs, est, t }: ScreenProps) {
                 <Grid est={est} t={t} full={full} cell={(rpm, ro) => {
                     const c = go.find(x => sameCell(x, { rpm, ro }));
                     const e = c && expectedAt(c);
-                    if (c) return { kind: 'value', text: e ? signed(e.mid) : '' };
+                    if (c) return { kind: 'value', text: e ? signed(e.mid) : '', fresh: isNew(c) };
                     return passesAt(today, rpm, ro) ? { kind: 'driven' } : { kind: 'empty' };
                 }} />
             </MapBox>
             <div className="mt-1.5 flex shrink-0 items-center justify-between gap-4 max-[899px]:mt-auto">
-                <div className="max-[899px]:hidden"><Legend items={[{ look: { kind: 'value', text: '' }, text: t.measure.legendTest }, { look: { kind: 'driven' }, text: t.measure.legendDriven }]} /></div>
+                {changed && view.fresh ? (
+                    <div className="flex gap-4">
+                        <Legend items={[{ look: { kind: 'value', text: '', fresh: true }, text: t.fresh.legend(view.fresh.version) }]} />
+                        <div className="max-[899px]:hidden"><Legend items={[{ look: { kind: 'value', text: '' }, text: t.fresh.legendTest }]} /></div>
+                    </div>
+                ) : (
+                    <div className="max-[899px]:hidden"><Legend items={[{ look: { kind: 'value', text: '' }, text: t.measure.legendTest }, { look: { kind: 'driven' }, text: t.measure.legendDriven }]} /></div>
+                )}
                 {not.length > 0 && <TextAction onClick={() => setAsked(reasons[0].id)}>{t.notToday.button(not.length)}<ChevronRight className="size-3" /></TextAction>}
             </div>
         </>

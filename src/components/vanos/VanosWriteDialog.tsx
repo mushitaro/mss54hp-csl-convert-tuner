@@ -17,6 +17,8 @@ import type { WriteSummary } from './differenceCells';
 
 export interface WriteRequest {
     summary: WriteSummary;
+    /** Measured cells the write is made from. Two can stand on one cell of the map. */
+    measured: number;
     /** Measured cells that are not in the write. */
     left: number;
     verifyMode: 'full' | 'quick';
@@ -38,8 +40,9 @@ export function VanosWriteDialog({ ask, onAnswer }: { ask: WriteRequest; onAnswe
     const list = lang === 'ja' ? '、' : ', ';
     const range = s.ve.hi - s.ve.lo < 0.5 ? signed(s.ve.hi, 1) : `${signed(s.ve.lo)}〜${signed(s.ve.hi)}`;
     const cams = (['intake', 'exhaust'] as const);
+    const one = cams.filter(c => s.cams[c].cells > 0).length === 1;
     const rows: [string, string][] = [
-        ...cams.filter(c => s.cams[c].cells > 0).map((c): [string, string] => [t.vanos[c], t.camCells(s.cams[c].cells, s.cams[c].max)]),
+        ...cams.filter(c => s.cams[c].cells > 0).map((c): [string, string] => [t.vanos[c], t.camCells(s.cams[c].cells, s.cams[c].max, one && s.kind === 'change' && ask.measured !== s.cams[c].cells ? ask.measured : null)]),
         ...cams.filter(c => s.cams[c].rpmOut.length > 0).map((c): [string, string] => [`${f.cam[c]} ${t.axis}`, t.axisOf(s.cams[c].rpmOut.map(v => v.toLocaleString('en-US')).join(list), s.cams[c].rpmIn.map(v => v.toLocaleString('en-US')).join(list))]),
         ...(s.ve.cells > 0 ? [[t.ve, s.kind === 'change' ? t.sameRange(range) : t.veCells(s.ve.cells, range)] as [string, string]] : []),
         ...(ask.also.length ? [[t.also, ask.also.join(list)] as [string, string]] : []),
@@ -62,14 +65,13 @@ export function VanosWriteDialog({ ask, onAnswer }: { ask: WriteRequest; onAnswe
                 {back && <p className="text-xs leading-5 text-slate-200">{t.restoreNote}</p>}
                 <Rule />
                 <div className="flex flex-col gap-0.5 text-xs leading-5 text-slate-200 min-[900px]:gap-1">{lines.map(x => <p key={x}>{x}</p>)}</div>
-                <div className="flex items-center justify-between gap-4">
-                    <p className="text-xs text-slate-400">{t.undo}</p>
-                    {s.kind !== 'alphaN' && (
-                        <button type="button" onClick={() => onAnswer('cells')} className={`${LABEL} flex min-h-7 items-center gap-1.5 whitespace-nowrap text-blue-400 transition-colors hover:text-blue-300 max-[899px]:min-h-10`}>{t.cells}<ChevronRight className="size-3" /></button>
-                    )}
-                </div>
+                <p className="text-xs text-slate-400">{t.undo}</p>
             </div>
-            <div className="mt-3 flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 pt-3">
+            <div className="mt-3 flex shrink-0 items-center gap-2 border-t border-slate-800 pt-3">
+                {s.kind !== 'alphaN' && (
+                    <button type="button" onClick={() => onAnswer('cells')} className={`${LABEL} flex items-center gap-1.5 whitespace-nowrap py-3 text-blue-400 transition-colors hover:text-blue-300`}>{t.cells}<ChevronRight className="size-3" /></button>
+                )}
+                <span className="flex-1" />
                 <button type="button" onClick={() => onAnswer('cancel')} className={`${LABEL} rounded px-4 py-3 text-slate-400 transition-colors hover:text-slate-200`}>{t.cancel}</button>
                 <button type="button" onClick={() => onAnswer('write')} className={`${LABEL} rounded bg-red-500/15 px-4 py-3 text-red-300 transition-colors hover:bg-red-500/25`}>{t.go}</button>
             </div>

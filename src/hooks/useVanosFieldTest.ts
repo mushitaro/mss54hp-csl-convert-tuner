@@ -6,8 +6,11 @@ import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { VanosDriving } from '@/hooks/useVanosDriving';
 import { CamTrace } from '@/components/vanos/camTrace';
 import { cellsOf, type CamChoice } from '@/components/vanos/fieldTestCells';
-import { fieldTestScreen, type FieldTestScreen } from '@/components/vanos/fieldTestScreen';
+import { changedCells, versionBefore } from '@/components/vanos/differenceCells';
+import { fieldTestScreen, isMeasure, type FieldTestScreen } from '@/components/vanos/fieldTestScreen';
 import type { VanosFlow } from '@/components/vanos/flowStandIn';
+import type { TestCell } from '@/lib/vanos/estimateV2';
+import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 
 /**
  * One moment of the VANOS test, for the three panes that show it: MAIN's screen, GRAPH's figure and
@@ -16,6 +19,7 @@ import type { VanosFlow } from '@/components/vanos/flowStandIn';
 interface Args {
     active: boolean;
     tabs: VanosTabs;
+    estimates: readonly SessionEstimate[];
     camTest: CamTest;
     driving: VanosDriving;
     flow: VanosFlow;
@@ -36,13 +40,19 @@ export interface FieldTestView {
     setChoice: (c: CamChoice) => void;
     /** Full load opens for a cam once its part load has been measured (design §3.5). */
     fullOpen: boolean;
+    /** The PC sent a new version and nothing has been measured with it yet: what it changed. */
+    fresh: { version: number; cells: TestCell[] } | null;
 }
 
 /** The trace takes a sample once, however often it looks; a VANOS sample comes every 0.4 s. */
 const TRACE_MS = 150;
 const PROGRESS_MS = 500;
 
-export function useVanosFieldTest({ active, tabs, camTest, driving, flow, recording, connected, unsaved }: Args): FieldTestView {
+/** The versions a measurement has been started with on this device: those are no longer news. */
+const measuredKey = (sha256: string) => `tuner.vanos.measured.${sha256}`;
+const readMeasured = (sha256: string) => { try { return localStorage.getItem(measuredKey(sha256)) !== null; } catch { return false; } };
+
+export function useVanosFieldTest({ active, tabs, estimates, camTest, driving, flow, recording, connected, unsaved }: Args): FieldTestView {
     const [trace] = useState(() => new CamTrace());
     const [progress, setProgress] = useState<FollowProgress | null>(null);
     const [choice, setChoice] = useState<CamChoice>('intake');
@@ -68,10 +78,26 @@ export function useVanosFieldTest({ active, tabs, camTest, driving, flow, record
         return () => clearInterval(h);
     }, [active, recording, followProgress, state.phase]);
 
+    const sim = tabs.sim;
+    const [measuredWith, setMeasuredWith] = useState<string | null>(null);
+    const measuring = recording && isMeasure(state.plan);
+    useEffect(() => {
+        if (!measuring || !sim) return;
+        try { localStorage.setItem(measuredKey(sim.sha256), new Date().toISOString()); } catch { /* said again next time */ }
+        const h = setTimeout(() => setMeasuredWith(sim.sha256), 0);
+        return () => clearTimeout(h);
+    }, [measuring, sim]);
+    const fresh = useMemo(() => {
+        const was = versionBefore(estimates, sim);
+        if (!active || !sim || !was || measuredWith === sim.sha256 || readMeasured(sim.sha256)) return null;
+        const cells = changedCells(sim.estimate, was);
+        return cells.length ? { version: sim.version, cells } : null;
+    }, [active, estimates, sim, measuredWith]);
+
     const enough = !!progress && progress.places.length > 0 && progress.enough === progress.places.length;
     const screen = fieldTestScreen({ step: flow.step, recording, connected, unsaved, cam: state, enough });
     const fullOpen = useMemo(
         () => cellsOf(tabs.order, 'full').some(o => o.today.offered && tabs.compared.some(c => c.cam === o.cell.cam && c.meanPct !== null && c.ro < 85 && Math.abs(c.rpm - o.cell.rpm) <= 300)),
         [tabs.order, tabs.compared]);
-    return { screen, flow, driving, recording, trace, progress, choice: choice === 'full' && !fullOpen ? 'intake' : choice, setChoice, fullOpen };
+    return { screen, flow, driving, recording, trace, progress, choice: choice === 'full' && !fullOpen ? 'intake' : choice, setChoice, fullOpen, fresh };
 }

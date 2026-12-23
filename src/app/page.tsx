@@ -4010,14 +4010,14 @@ export default function Home() {
   });
   const vanosConnected = dmeLink.state !== 'disconnected' && dmeLink.state !== 'connecting';
   const vanosView = useVanosFieldTest({
-    active: vanosTabOn, tabs: vanosTabs, camTest, driving: vanosDriving, flow: vanosFlow,
+    active: vanosTabOn, tabs: vanosTabs, estimates: vanosEstimates, camTest, driving: vanosDriving, flow: vanosFlow,
     recording: vanosRecording, connected: vanosConnected, unsaved: vanosRunUnsaved,
   });
   /** Why CHECK, START or WRITE could not put its dialog up; gone with the next press. */
   const [vanosRefusal, setVanosRefusal] = useState<string | null>(null);
   const vanosDiff = useVanosDifference({
-    tabs: vanosTabs, change: vanosChange, estimates: vanosEstimates, carSha256: vanosCarSha, binary: vanosCarBytes,
-    corrected: newMap, accepted: acceptedMap ?? null, wide: wideLayout,
+    tabs: vanosTabs, change: vanosChange, estimates: vanosEstimates, binary: vanosCarBytes,
+    corrected: newMap, accepted: acceptedMap ?? null, driven: vanosRunLength > 0 || !!currentSession?.hasLog, wide: wideLayout,
   });
   /** SAVE on a run that is still recording ends it first; the samples are in the workspace one render
    *  later, and this effect is that render. A measuring run goes on to its results, and so does the
@@ -4043,6 +4043,8 @@ export default function Home() {
     const { phase } = camTest.controller.state;
     if (phase !== 'idle' && phase !== 'armed' && phase !== 'stopped') await camTest.controller.stop('operator');
     await handleStopTune();
+    // The drive after a write is read on DIFFERENCE, where SAVE and then the correction are next.
+    if (vanosDiff.writtenAt && !isMeasure(camTest.state.plan)) { goToTab('vanosdiff'); setNarrowPane('map'); }
   };
 
   /** Describes toggle drift from what the session was saved with, so the confirm dialog can say so
@@ -4168,7 +4170,7 @@ export default function Home() {
         .filter(x => x.kind === 'toggle' && x.checked && !x.id.startsWith('vanos') && !(vanosKind === 'alphaN' && x.id === 'alphan'));
       const answer = await askVanosWrite({
         summary: writeSummary(vanosKind, vanosPlan, new Uint8Array(carBefore), new Uint8Array(patchedBuffer), vanosChange.axesOf),
-        left: vanosDiff.cells.length - vanosDiff.writable,
+        measured: vanosDiff.writable, left: vanosDiff.cells.length - vanosDiff.writable,
         verifyMode, patchOn: applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold,
         also: armedRows.map(x => x.label),
         boostBaud: dmeLink.writeBaud !== 9600 ? dmeLink.writeBaud : null,
@@ -5702,9 +5704,10 @@ export default function Home() {
           ...([
             ['vanosprevious', 'previous', vanosChange.history.at(-1)],
             ['vanosbefore', 'beforeTest', vanosChange.beforeTest],
-          ] as const).map(([id, target, snapshot]): ManifestRow => ({
-            id, label: DIFFERENCE_TEXT[dialogLang].restoreRow[target], kind: 'toggle',
-            symbol: 'KF_EVAN1_SOLL · KF_AVAN1_SOLL · kf_rf_soll',
+          ] as const).filter(([, target, snapshot]) => target === 'previous'
+            // One write so far: before the first and before the last are the same tables.
+            || (!!snapshot && snapshot.hex !== vanosChange.history.at(-1)?.hex)).map(([id, target, snapshot]): ManifestRow => ({
+            id, label: 'VANOS', kind: 'toggle', symbol: DIFFERENCE_TEXT[dialogLang].restoreRow[target],
             checked: vanosArmed && vanosChange.restore === target,
             disabled: !snapshot || !!vanosLock,
             lockReason: vanosLock ?? (!snapshot ? DIFFERENCE_TEXT[dialogLang].restoreRow.none
@@ -7649,7 +7652,6 @@ export default function Home() {
                   tabs={vanosTabs}
                   estimates={vanosEstimates}
                   hasBinary={!!vanosCarBytes}
-                  onRead={dmeLink.state === 'connected' ? () => { void handleDmeRead(); } : null}
                   zoom={mapZoom.zoom}
                 />
               )}

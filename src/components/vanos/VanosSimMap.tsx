@@ -1,17 +1,20 @@
 'use client';
 
 import React, { useState } from 'react';
+import { Info } from 'lucide-react';
 import { MapEditor } from '@/components/MapEditor';
 import { MapVisualizer } from '@/components/MapVisualizer';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import { cellChanges, changeOf, simOrBase, type Layer, type SimView, type ViewData } from '@/lib/vanos/simLayers';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
-import { BadEstimates, NoBinNotice, Segments, SimSourceLine } from './shared';
+import { Choices, Heading, Pane, Title } from './fieldTestParts';
+import { FIELD_TEST_TEXT } from './fieldTestText';
+import { BadEstimates } from './shared';
 
 /**
  * SIMULATION MAP — the first of the three VANOS tabs (owner, 2026-12-19): intake, exhaust, overlap
- * and VE, each as BASE (the car's BIN), SIMULATION (the PC's calculation) or the CHANGE between them,
+ * and ALPHA-N, each as the car has it now, as the PC simulated it, or the change between the two,
  * on the grid the VE tabs use, with the surface in GRAPH following the same choice.
  *
  * Look only. Nothing here writes: the write's plan is made on DIFFERENCE, after the field test has
@@ -20,38 +23,30 @@ import { BadEstimates, NoBinNotice, Segments, SimSourceLine } from './shared';
 
 const TEXT = {
     en: {
-        layers: 'Map', views: 'Table', settings: 'Calculation setting',
-        layer: { intake: 'INTAKE', exhaust: 'EXHAUST', overlap: 'OVERLAP', ve: 'VE' } as Record<Layer, string>,
-        name: { intake: 'Intake', exhaust: 'Exhaust', overlap: 'Overlap', ve: 'VE' } as Record<Layer, string>,
-        view: { base: 'BASE', sim: 'SIMULATION', change: 'CHANGE' } as Record<SimView, string>,
-        cells: (n: number) => `${n} cells change`,
-        noteCamBase: (n: string) => `${n} VANOS map from the car's BIN, 16 × 16. Angles as the map editor shows them (intake 70 + live, exhaust 128 − live).`,
-        noteCamSim: (n: string) => `${n} map on the simulation's breakpoints. BASE beside it is the car's map read on these breakpoints the way the DME interpolates it.`,
-        noteOverlap: '260 − intake − exhaust (shown angles): how long both valves are open. Both maps read the DME\'s way, on kf_rf_soll\'s grid.',
-        noteVeBase: 'kf_rf_soll from the car\'s BIN, 20 × 24.',
-        noteVeSim: (n: number) => `kf_rf_soll with only the ${n} cells the simulation computed replaced (table × (1 + gain)); every other cell is BASE. D2 and C2 are calculation settings.`,
-        added: 'added', removed: 'removed',
-        sel: 'CELL',
-        base: 'BASE', simv: 'SIMULATION', change: 'change', same: 'no change', notComputed: 'not computed — BASE is kept',
-        baseOnAxis: 'BASE (the car\'s map on this axis)',
-        limits: 'What the calculation does not cover',
+        layers: 'Map', views: 'Values', settings: 'Setting of the simulation',
+        layer: { intake: 'Intake', exhaust: 'Exhaust', overlap: 'Overlap', ve: 'ALPHA-N' } as Record<Layer, string>,
+        view: { base: 'Car now', sim: 'Simulation', change: 'Change' } as Record<SimView, string>,
+        titleBase: 'What the car has now',
+        titleSim: (version: number, n: number) => (n ? `Version ${version} changes ${n} cells` : `Version ${version} changes nothing here`),
+        elsewhere: 'The simulation in this session is of another BIN, so it is not used.',
+        differs: 'The car\'s VANOS map has changed since this was simulated. Run the simulation again on the PC at home.',
+        earlier: 'Simulated on the maps before the last write.',
+        about: 'About this simulation',
+        axis: (add: string, drop: string) => `The engine speed columns change: ${[add && `${add} rpm is added`, drop && `${drop} rpm is removed`].filter(Boolean).join(', ')}.`,
+        base: 'car now', simv: 'simulation', same: 'no change', notComputed: 'not simulated',
     },
     ja: {
-        layers: 'マップ', views: '表', settings: '計算の設定',
-        layer: { intake: 'INTAKE', exhaust: 'EXHAUST', overlap: 'OVERLAP', ve: 'VE' } as Record<Layer, string>,
-        name: { intake: '吸気', exhaust: '排気', overlap: 'オーバーラップ', ve: 'VE' } as Record<Layer, string>,
-        view: { base: 'BASE', sim: 'SIMULATION', change: 'CHANGE' } as Record<SimView, string>,
-        cells: (n: number) => `変わるセル ${n}`,
-        noteCamBase: (n: string) => `${n}の VANOS マップ（車の BIN、16 × 16）。角度は表示値（吸気 70 + 実際の角度、排気 128 − 実際の角度）。`,
-        noteCamSim: (n: string) => `${n}のマップを、シミュレーションの軸で描く。比べる BASE は、車のマップをこの軸の上で DME の読み方で読んだ値。`,
-        noteOverlap: '260 − 吸気 − 排気（表示値）。両方の弁が開いている長さ。二つのマップを DME の読み方で読み、kf_rf_soll と同じ格子に置いた。',
-        noteVeBase: '車の BIN の kf_rf_soll（20 × 24）。',
-        noteVeSim: (n: number) => `いまの kf_rf_soll に、シミュレーションが計算した ${n} セルだけを当てた（表 ×（1 + 増え方））。ほかは BASE のまま。D2・C2 は計算の設定。`,
-        added: '足す', removed: '外す',
-        sel: 'CELL',
-        base: 'BASE', simv: 'シミュレーション', change: '変化', same: '変わらない', notComputed: '計算していない — BASE のまま',
-        baseOnAxis: 'BASE（車のマップをこの軸の上で）',
-        limits: 'この計算では分からないこと',
+        layers: 'マップ', views: '表示する値', settings: 'シミュレーションの設定',
+        layer: { intake: '吸気', exhaust: '排気', overlap: 'オーバーラップ', ve: 'ALPHA-N' } as Record<Layer, string>,
+        view: { base: '現在値', sim: 'シミュレーション', change: '変更量' } as Record<SimView, string>,
+        titleBase: '車の現在の値',
+        titleSim: (version: number, n: number) => (n ? `第 ${version} 版で、${n} セルを変更` : `第 ${version} 版では、変更なし`),
+        elsewhere: 'このセッションにあるのは、別の BIN のシミュレーションです。使いません。',
+        differs: 'シミュレーションをした後に、車の VANOS マップが変わっています。家の PC で、シミュレーションをやり直します。',
+        earlier: '前回の書き込みの前のマップで、シミュレーションをしたものです。',
+        about: 'このシミュレーションについて',
+        axis: (add: string, drop: string) => `回転数の列を変更します。${[add && `${add} rpm を加えます。`, drop && `${drop} rpm をなくします。`].filter(Boolean).join('')}`,
+        base: '現在値', simv: 'シミュレーション', same: '変更なし', notComputed: 'シミュレーションなし',
     },
 } as const;
 
@@ -68,15 +63,15 @@ interface Props {
     tabs: VanosTabs;
     estimates: readonly SessionEstimate[];
     hasBinary: boolean;
-    onRead: (() => void) | null;
     zoom: number;
 }
 
-export default function VanosSimMap({ tabs, estimates, hasBinary, onRead, zoom }: Props) {
+export default function VanosSimMap({ tabs, estimates, hasBinary, zoom }: Props) {
     const lang = useDialogLang();
-    const t = TEXT[lang];
+    const t = TEXT[lang], shared = FIELD_TEST_TEXT[lang];
     const { map, setMap, mapView, view, sim, matches, settings, setting } = tabs;
     const [inset, setInset] = useState(0);
+    const [aboutOn, setAboutOn] = useState(false);
     // Stable, so the memoised grid is not redrawn by every render of the page around it.
     const tint = React.useCallback((r: number, c: number) => (mapView && cellChanges(mapView.grid, r, c) ? 'text-sky-200 font-bold' : undefined), [mapView]);
     const pick = React.useCallback((row: number, col: number) => setMap(m => {
@@ -84,56 +79,48 @@ export default function VanosSimMap({ tabs, estimates, hasBinary, onRead, zoom }
         return { ...m, sel: { ...m.sel, [m.layer]: cur && cur.row === row && cur.col === col ? null : { row, col } } };
     }), [setMap]);
 
-    if (!hasBinary || !mapView) {
-        return <div className="h-full w-full overflow-y-auto"><NoBinNotice onRead={onRead} /><BadEstimates list={estimates} /></div>;
-    }
+    if (!hasBinary || !mapView) return <Pane><BadEstimates list={estimates} /><Heading {...shared.bin} /></Pane>;
 
     const layer = map.layer;
     const g = mapView.grid;
     const sel = map.sel[layer];
-    const name = t.name[layer];
     const cam = layer === 'intake' || layer === 'exhaust';
-    const note = cam
-        ? (view === 'base' ? t.noteCamBase(name) : t.noteCamSim(name))
-        : layer === 'overlap' ? t.noteOverlap
-            : view === 'base' ? t.noteVeBase : t.noteVeSim(mapView.changed);
+    const dropped = cam ? tabs.tables?.[layer].baseOnly.removed ?? [] : [];
+    const axis = cam && sim && (g.added.length || dropped.length) ? t.axis(g.added.map(rpm).join('・'), dropped.map(rpm).join('・')) : null;
+    const about = sim ? [...(axis ? [axis] : []), ...sim.estimate.limits] : [];
+    const warning = !sim ? (tabs.elsewhere ? t.elsewhere : null) : tabs.earlier ? t.earlier : matches === false ? t.differs : null;
 
     return (
-        <div className="h-full w-full flex flex-col">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 bg-slate-900/50 px-3 py-2">
-                <Segments label={t.layers} value={layer} onChange={l => setMap({ ...map, layer: l })}
-                    items={LAYER_IDS.map(id => ({ id, label: t.layer[id] }))} />
-                <Segments label={t.views} value={view} onChange={v => setMap({ ...map, view: v })}
-                    items={VIEW_IDS.map(id => ({ id, label: t.view[id], disabled: id !== 'base' && !sim }))} />
-                {layer === 've' && view !== 'base' && settings.length > 1 && (
-                    <Segments label={t.settings} value={setting} onChange={s => setMap({ ...map, setting: s })} mono
-                        items={settings.map(id => ({ id, label: id }))} />
-                )}
-                <span className="ml-auto font-mono text-[10px] text-slate-400">
-                    {view === 'base' ? `${g.x.length} × ${g.y.length}` : t.cells(mapView.changed)}
-                </span>
-            </div>
-            <div className="space-y-1 px-3 py-1.5 text-[10px] leading-relaxed [@media(max-height:560px)]:py-1">
-                {/* On a short screen the grid needs the height: the explanation is the desk's and the
-                    phone's, the axis that moves stays on the source line. */}
-                <div className="text-slate-400 [@media(max-height:560px)]:hidden">
-                    {note}
-                    {cam && view !== 'base' && g.added.map(r => <span key={`a${r}`} className="ml-2 font-mono text-sky-300">+{rpm(r)} rpm</span>)}
-                    {cam && view !== 'base' && tabs.tables?.[layer].baseOnly.removed.map(r => <span key={`r${r}`} className="ml-2 font-mono text-slate-500 line-through">{rpm(r)} rpm</span>)}
-                </div>
-                <div className="flex flex-wrap items-baseline gap-x-2 text-[10px]">
-                    <SimSourceLine sim={sim} matches={matches} elsewhere={tabs.elsewhere} earlier={tabs.earlier} />
-                    {cam && view !== 'base' && g.added.map(r => <span key={`sa${r}`} className="hidden font-mono text-sky-300 [@media(max-height:560px)]:inline">+{rpm(r)}</span>)}
-                    {cam && view !== 'base' && tabs.tables?.[layer].baseOnly.removed.map(r => <span key={`sr${r}`} className="hidden font-mono text-slate-500 line-through [@media(max-height:560px)]:inline">{rpm(r)}</span>)}
-                </div>
-                {sim && sim.estimate.limits.length > 0 && (
-                    <details className="text-slate-500 [@media(max-height:560px)]:hidden">
-                        <summary className="cursor-pointer max-[899px]:py-3">{t.limits}</summary>
-                        <ul className="mt-1 list-disc space-y-1 pl-4">{sim.estimate.limits.map(l => <li key={l}>{l}</li>)}</ul>
-                    </details>
-                )}
-            </div>
+        <div className="flex h-full w-full flex-col">
             <BadEstimates list={estimates} />
+            <div className="shrink-0 px-1 pb-2 min-[900px]:px-3 min-[900px]:pb-4 min-[900px]:pt-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-6">
+                    <Choices label={t.layers} value={layer} onChange={l => setMap({ ...map, layer: l })}
+                        items={LAYER_IDS.map(id => ({ id, label: t.layer[id] }))} />
+                    <Choices label={t.views} value={view} onChange={v => setMap({ ...map, view: v })}
+                        items={VIEW_IDS.map(id => ({ id, label: t.view[id], locked: id !== 'base' && !sim }))} />
+                </div>
+                <div className="flex items-center gap-2.5">
+                    <Title>{!sim ? shared.simulation.title : view === 'base' ? t.titleBase : t.titleSim(sim.version, mapView.changed)}</Title>
+                    {about.length > 0 && (
+                        <button type="button" aria-label={t.about} title={t.about} aria-expanded={aboutOn} onClick={() => setAboutOn(on => !on)}
+                            className={`-m-2.5 p-2.5 transition-colors ${aboutOn ? 'text-blue-400' : 'text-slate-500 hover:text-slate-300'}`}>
+                            <Info className="size-3.5" />
+                        </button>
+                    )}
+                    {layer === 've' && view !== 'base' && settings.length > 1 && (
+                        <div className="-my-2 ml-auto">
+                            <Choices label={t.settings} value={setting} onChange={s => setMap({ ...map, setting: s })} items={settings.map(id => ({ id, label: id }))} />
+                        </div>
+                    )}
+                </div>
+                {warning && <p className="mt-1 text-xs leading-[1.7] text-amber-400">{warning}</p>}
+                {aboutOn && about.length > 0 && (
+                    <ul className="mt-2 max-h-40 max-w-[70ch] space-y-1 overflow-y-auto border-l border-slate-700 pl-3 text-[11px] leading-[1.7] text-slate-400">
+                        {about.map(l => <li key={l}>{l}</li>)}
+                    </ul>
+                )}
+            </div>
             <div className="relative min-h-0 flex-1">
                 <MapEditor
                     mapData={mapView.map}
@@ -186,10 +173,10 @@ function CellReadout({ view, data, layer, sel, t, onHeight }: {
                     <span className="text-slate-400">{t.base} {f(base)}{u} · {t.notComputed}</span>
                 ) : (
                     <>
-                        <span className="text-slate-400">{layer === 've' ? t.base : t.baseOnAxis} {f(base)}{u}</span>
+                        <span className="text-slate-400">{t.base} {f(base)}{u}</span>
                         <span className="text-sky-200">{t.simv} {f(simOrBase(g, sel.row, sel.col))}{u}</span>
                         <span className={d === null || Math.abs(d) < 0.05 ? 'text-slate-500' : d > 0 ? 'text-red-300' : 'text-blue-300'}>
-                            {t.change} {d === null || Math.abs(d) < 0.05 ? t.same : fmtChange(layer, d)}
+                            {d === null || Math.abs(d) < 0.05 ? t.same : fmtChange(layer, d)}
                         </span>
                     </>
                 )}

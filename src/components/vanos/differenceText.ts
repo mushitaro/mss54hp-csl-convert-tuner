@@ -14,6 +14,8 @@ const names = (map: Record<string, string>, xs: readonly string[]) => [...new Se
 const ja = {
     bin: { over: '準備', title: '車のデータを読み込みます', sub: 'READ で DME のデータを読み込むか、保存した BIN を開きます。' },
     simulation: { over: '準備', title: 'シミュレーションがありません', sub: '家の PC で、この車のシミュレーションを行います。' },
+    written: { over: '書き込み後の走行', title: 'まだ走っていません', sub: '書き込んだ範囲を走って保存すると、空気量の変化がここに出ます。' },
+    fewData: { over: '書き込み後の走行', title: '走行データが足りません', sub: '書き込んだ範囲を、もう一度走って保存してください。' },
     nothing: { over: '測定の結果', title: 'まだ測定していません', sub: 'FIELD TEST で測定すると、書き込めるセルがここに出ます。' },
 
     title: (n: number) => `${n} セルを DME に書き込めます`,
@@ -72,8 +74,6 @@ const ja = {
         off: '実測との差（平均）', rise: '空気量が増え始める回転数', riseMeasured: '同、実測',
         toCells: '書き込めるセル', back: '前の版と比べる',
         ring: (n: number) => `第 ${n} 版を、車のナビに送ります。`,
-        fresh: (n: number, cells: number) => `第 ${n} 版で、${cells} セルが変わりました`,
-        freshLegend: (n: number) => `第 ${n} 版で値が変わったセル`,
     },
 
     write: {
@@ -84,7 +84,7 @@ const ja = {
         beforeTest: 'VANOS マップと ALPHA-N を、最初の書き込みの前に戻します。',
         restoreNote: 'そのあとに書き込んだ ALPHA-N の補正も、一緒に戻ります。',
         vanos: { intake: '吸気 VANOS', exhaust: '排気 VANOS' },
-        camCells: (n: number, deg: number) => `${n} セルを、最大 ${deg}° 変更`,
+        camCells: (n: number, deg: number, from: number | null) => (from ? `測定した ${from} セルから、マップの ${n} セルを、最大 ${deg}° 変更` : `${n} セルを、最大 ${deg}° 変更`),
         axis: '回転数の列', axisOf: (out: string, into: string) => `${out} rpm を ${into} rpm に変更`,
         ve: 'ALPHA-N',
         sameRange: (range: string) => `同じ範囲を ${range} % 変更`, veCells: (n: number, range: string) => `${n} セルを ${range} % 変更`,
@@ -110,7 +110,7 @@ const ja = {
         ok: 'OK',
     },
     restoreRow: {
-        previous: 'VANOS（前回の書き込み前）', beforeTest: 'VANOS（最初の書き込み前）',
+        previous: '前回の書き込みの前に戻す', beforeTest: '最初の書き込みの前に戻す',
         none: 'この車には、まだ VANOS を書き込んでいません。',
     },
     reset: '学習値をリセットします。',
@@ -119,6 +119,8 @@ const ja = {
 const en: typeof ja = {
     bin: { over: 'Setup', title: 'Load the car\'s data', sub: 'READ the DME, or open a BIN you saved.' },
     simulation: { over: 'Setup', title: 'No simulation yet', sub: 'The PC at home simulates this car.' },
+    written: { over: 'The drive after the write', title: 'Not driven yet', sub: 'Drive over what was written and save: the change in air appears here.' },
+    fewData: { over: 'The drive after the write', title: 'Not enough driving data', sub: 'Drive over what was written once more, and save.' },
     nothing: { over: 'Result', title: 'Nothing measured yet', sub: 'Measure in FIELD TEST and the cells you can write appear here.' },
 
     title: (n: number) => `${n} cells can be written`,
@@ -177,8 +179,6 @@ const en: typeof ja = {
         off: 'Off the measurement (mean)', rise: 'Air starts to rise at', riseMeasured: 'as measured',
         toCells: 'Cells to write', back: 'Compare the versions',
         ring: (n: number) => `Sends version ${n} to the car.`,
-        fresh: (n: number, cells: number) => `Version ${n} changed ${cells} cells`,
-        freshLegend: (n: number) => `Changed in version ${n}`,
     },
 
     write: {
@@ -189,7 +189,7 @@ const en: typeof ja = {
         beforeTest: 'Puts the VANOS maps and ALPHA-N back to before the first write.',
         restoreNote: 'ALPHA-N corrections written since then go back too.',
         vanos: { intake: 'Intake VANOS', exhaust: 'Exhaust VANOS' },
-        camCells: (n: number, deg: number) => `${n} cells, by up to ${deg}°`,
+        camCells: (n: number, deg: number, from: number | null) => (from ? `${n} map cells from ${from} measured, by up to ${deg}°` : `${n} cells, by up to ${deg}°`),
         axis: 'rpm column', axisOf: (out: string, into: string) => `${out} rpm becomes ${into} rpm`,
         ve: 'ALPHA-N',
         sameRange: (range: string) => `The same area by ${range} %`, veCells: (n: number, range: string) => `${n} cells by ${range} %`,
@@ -215,7 +215,7 @@ const en: typeof ja = {
         ok: 'OK',
     },
     restoreRow: {
-        previous: 'VANOS (before the last write)', beforeTest: 'VANOS (before the first write)',
+        previous: 'back to before the last write', beforeTest: 'back to before the first write',
         none: 'VANOS has not been written to this car yet.',
     },
     reset: 'Resets the adaptations.',

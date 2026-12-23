@@ -4,27 +4,28 @@ import { useCallback, useMemo, useState } from 'react';
 import type { VanosChange } from '@/hooks/useVanosChange';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import { onMapOf, type CamChoice } from '@/components/vanos/fieldTestCells';
-import { afterWrite, compareVersions, type AfterWrite, type ChangeChoice, type Versions } from '@/components/vanos/differenceCells';
+import { afterWrite, compareVersions, versionBefore, type AfterWrite, type ChangeChoice, type Versions } from '@/components/vanos/differenceCells';
 import { inPlanOrder, writeCells, type WriteCell } from '@/components/vanos/writeStandIn';
 import type { VEMap } from '@/lib/types';
 import { tablesFingerprint, withTables } from '@/lib/vanos/change';
-import { forCarImage, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 
 /**
  * One state for the three panes that show DIFFERENCE: MAIN's result, GRAPH's figure and the ring's
  * WRITE. Held by the page, like FIELD TEST's (useVanosFieldTest), so they cannot disagree.
  */
-export type DifferenceScreen = 'bin' | 'simulation' | 'nothing' | 'cells' | 'plan' | 'after' | 'versions';
+export type DifferenceScreen = 'bin' | 'simulation' | 'nothing' | 'written' | 'fewData' | 'cells' | 'plan' | 'after' | 'versions';
 
 interface Args {
     tabs: VanosTabs;
     change: VanosChange;
     estimates: readonly SessionEstimate[];
-    carSha256: string | null;
     binary: ArrayBuffer | null;
     /** The ALPHA-N table corrected from this session's drive, and the cells the drive gave a value. */
     corrected: VEMap | null;
     accepted: boolean[][] | null;
+    /** This session holds a drive, saved or not. */
+    driven: boolean;
     /** Two panes side by side: the versions are compared at the desk, not in the car. */
     wide: boolean;
 }
@@ -53,7 +54,7 @@ export interface DifferenceView {
     prepare: () => void;
 }
 
-export function useVanosDifference({ tabs, change, estimates, carSha256, binary, corrected, accepted, wide }: Args): DifferenceView {
+export function useVanosDifference({ tabs, change, estimates, binary, corrected, accepted, driven, wide }: Args): DifferenceView {
     const est = tabs.sim?.estimate ?? null;
     const { held, stepsVsSim, testFill } = tabs;
     const { gateOf, addFromStep, removeRow, rows, cancelRestore, setArmed, axesOf, plan, history } = change;
@@ -70,10 +71,7 @@ export function useVanosDifference({ tabs, change, estimates, carSha256, binary,
     const go = useMemo(() => cells.filter(c => c.why === null), [cells]);
     const choice: CamChoice = picked ?? (go[0] ?? cells[0])?.cam ?? 'intake';
 
-    const previous = useMemo(() => {
-        const v2 = forCarImage(estimates, carSha256).flatMap(e => (e.kind === 'v2' ? [e.estimate] : []));
-        return v2[0] === est ? v2[1] ?? null : null;
-    }, [estimates, carSha256, est]);
+    const previous = useMemo(() => versionBefore(estimates, tabs.sim), [estimates, tabs.sim]);
     const versions = useMemo(() => (est && previous ? compareVersions(est, previous, vsSim) : null), [est, previous, vsSim]);
 
     // Only while the car holds what the last write put there: once ALPHA-N is corrected, it is done.
@@ -100,7 +98,7 @@ export function useVanosDifference({ tabs, change, estimates, carSha256, binary,
             : after && !cells.length ? 'after'
                 : !est ? 'simulation'
                     : versions && wide && !cellsOn ? 'versions'
-                        : cells.length ? 'cells' : 'nothing';
+                        : cells.length ? 'cells' : written ? (driven ? 'fewData' : 'written') : 'nothing';
     const open = openAt ? cells.find(c => onMapOf(choice, c) && c.cam === openAt.cam && c.rpm === openAt.rpm && c.ro === openAt.ro) ?? null : null;
 
     return {

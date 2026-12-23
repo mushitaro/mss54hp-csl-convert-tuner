@@ -77,7 +77,7 @@ export function useFlowStandIn({ tabs, camTest, hasBin, cells, hasDriving, recor
         return { vin: null, ve: [], vanos };
     }, [est, tabs.matches, tabs.earlier, camTest.maps]);
     const facts: FlowFacts = {
-        hasBin, hasSimulation: !!est, matches: mismatch ? false : tabs.matches, hasDriving,
+        hasBin, hasSimulation: !!est, matches: mismatch ? false : tabs.earlier ? true : tabs.matches, hasDriving,
         idle: camTest.idlePassed && camTest.quickRelease ? 'passed' : slow ? 'slowOnce' : 'todo',
         followChecked: camTest.followChecked, cells,
     };

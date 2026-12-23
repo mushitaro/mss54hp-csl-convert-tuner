@@ -62,7 +62,8 @@ export function vanosRing(f: Facts): VanosRing {
     }
     switch (f.screen) {
         case 'bin': return ring('READ', 'read');
-        case 'mismatch': return ring('START', 'none', { disabled: true });
+        // A run is kept before anything else: here nothing more can be measured on it.
+        case 'mismatch': return f.unsaved ? ring('SAVE', 'save') : ring('START', 'none', { disabled: true });
         case 'idleTest': case 'idleRetry': return ring('CHECK', 'check', { parked: true, disabled: f.asking });
         case 'followCheck': case 'measure': return ring('START', 'start', { parked: true, disabled: f.asking });
         case 'releaseSlow': case 'finished': case 'stopped': case 'lost': return f.unsaved ? ring('SAVE', 'save') : ring('LOG', 'log');

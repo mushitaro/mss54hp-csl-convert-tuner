@@ -52,7 +52,8 @@ export function stepsOf(est: VanosEstimateV2, steps: readonly StepRatio[], cell:
 }
 
 function whyNot(cell: TestCell, step: StepRatio, gate: WriteGate): WhyNot | null {
-    if (gate.ok) return (gate.ratio ?? 1) > 1 ? null : 'noGain';
+    // Less than the screen's own rounding is no gain: a cell offered as "0 %" would say nothing.
+    if (gate.ok) return pct(gate.ratio ?? 1) >= 0.5 ? null : 'noGain';
     if (step.pull) return 'fullLoad';
     if (step.ratio === null) return 'runs';
     if (gate.runs === 0) return 'oldTable';
