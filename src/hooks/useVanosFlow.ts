@@ -127,6 +127,9 @@ const IDLE_HOLD_MS = 2000;
 const SAMPLES_WAIT_MS = 10000;
 const UNPLUG_WAIT_MS = 60000;
 const UNPLUG_LOOK_MS = 8000;
+/** How long a record still running after the pull is waited on for its samples: longer than the
+ *  minute the record itself keeps trying to reconnect (liveSupervisor `budgetMs`). */
+const UNPLUG_REPLUG_MS = 120000;
 const CAM_JA: Record<Cam, string> = { intake: '吸気', exhaust: '排気' };
 const sec = (s: number | null) => (s === null ? '—' : s.toFixed(1));
 const signed = (d: number) => (d === 0 ? '現在値' : `${d > 0 ? '+' : '−'}${Math.abs(d)}°`);
@@ -180,6 +183,7 @@ class FlowHost {
     private view: View = { prepared: null, running: null, unplug: null, last: null };
     private listeners = new Set<(v: View) => void>();
     private unplugSince = 0;
+    private replugWait = false;
     private seq = 0;
     /** The page's reason for the refusal being returned, when it has one. */
     private detail: string | undefined;
@@ -255,6 +259,8 @@ class FlowHost {
             });
         }
         // The two road kinds: one plan per cam over the cells today's driving reaches.
+        // A car that failed the pulled-cable check hears that first: nothing else it lacks matters.
+        if (a.camTest.unplugFailed) return this.no(NOT_A_TEST.unplugFailed!);
         if (!a.tabs.sim) return this.no(NOT_A_TEST.simulation!);
         if (a.tabs.match && !a.tabs.match.matches) return this.no(mismatchWords(a.tabs.match));
         if (a.tabs.today === null) return this.no(NOT_A_TEST.record!);
@@ -443,14 +449,40 @@ class FlowHost {
         this.put({ unplug: 'replug' });
     }
 
-    /** Connected again after the pull: look at what the car did with the held cam. */
+    /**
+     * The link is there after the pull: look at what the car did with the held cam.
+     *
+     * "There" is not "back". While a record runs, a lost link is reconnected in place for up to a
+     * minute (liveSupervisor) and the page stays connected all that time, so this is called the
+     * moment the cable is pulled (found by the screens, 2026-12-23: ten seconds of waiting ended the
+     * check before anyone had put the cable back). It waits for the samples the running record
+     * gives again, for as long as the record lives. A record that gave up has also dropped the
+     * link: the wait ends, and the next connect (the driver's 「挿した」, tuner_connect) calls this
+     * again, which then starts a record itself.
+     */
     async reconnected(): Promise<FlowOutcome | null> {
-        if (this.view.unplug !== 'replug') return null;
+        if (this.view.unplug !== 'replug' || this.replugWait) return null;
         const seq = ++this.seq;
-        this.put({ unplug: 'looking' });
         const cam = this.a!.camTest;
-        const why = await this.samples();
+        let why: string | null = null;
+        this.replugWait = true;
+        try {
+            const until = performance.now() + UNPLUG_REPLUG_MS;
+            this.tick();
+            const old = this.lastSample;                             // the last one before the pull still looks fresh for a moment
+            for (;;) {
+                this.tick();
+                const a = this.a!;
+                if (seq !== this.seq) return null;
+                if (!a.connected) return null;                       // the record gave up: wait for the connect
+                if (!a.record.running) { why = await this.samples(); break; }
+                if (this.lastSample !== old && this.fresh() && a.camTest.controller.mapHere()) break;
+                if (performance.now() > until) { why = '車からの値が届きません。接続を確かめてください。'; break; }
+                await this.sleep(200);
+            }
+        } finally { this.replugWait = false; }
         if (seq !== this.seq) return null;
+        this.put({ unplug: 'looking' });
         if (why) return this.no(`${why} ケーブルを抜いたときの確認は、完了していません。`, { unplug: null, running: null });
         // The controller looks at the samples that come after a stop it could not confirm (two in a
         // row, like every return) and, when the DME still holds the cam, ends the diagnostic mode.
