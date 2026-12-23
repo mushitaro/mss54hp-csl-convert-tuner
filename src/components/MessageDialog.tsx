@@ -32,7 +32,7 @@ export interface Message {
     /** Marks the confirm button as the dangerous one — a write, a discard. */
     danger?: boolean;
     /** One link under the text, opened in a new tab — a same-tab navigation would drop the cable
-     *  and any run not yet saved (config/links.ts). The ACW build's AI switch uses it for MESH. */
+     *  and any run not yet saved (config/links.ts). The ACW build's ACW switch uses it for MESH. */
     link?: { href: string; label: string };
     resolve: (ok: boolean) => void;
 }

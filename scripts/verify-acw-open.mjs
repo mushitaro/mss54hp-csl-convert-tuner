@@ -371,6 +371,9 @@ console.log('\n[one way out; a lapse needs a sign-in to have lapsed; the disclai
     check('ASSISTANT runs only while the gate says signed in',
         /const assistantAllowed = assistantOffered && gate\.state === 'active';/.test(page)
         && /useAssistantBridge\(\{\s*allowed: assistantAllowed,/.test(page));
+    // One word in the header, not two (operator, 2026-12-22): ACW is the switch where there is an assistant.
+    check('ACW is the switch: the badge stands down for it, and no AI stands beside it',
+        page.includes('{badgeLabel && !assistantOffered && (') && /aria-label=\{`\$\{badgeLabel\} ASSISTANT`\}/.test(page) && !/>\s*AI\s*<\/button>/.test(page));
     check('a lapse is heard from the gate only where somebody was signed in',
         page.includes("const lapsed = isPreviewBuild && (lapse !== null || (gate.state === 'expired' && signedInBefore()));"));
     const sync = read('src/hooks/useSessionSync.ts');
@@ -411,17 +414,17 @@ console.log('\n[the notice opens with who it is for; MOROMI is named only where 
         .map((f) => ({ name: f.replaceAll('\\', '/'), text: onScreen(readFileSync(join(src.pathname.replace(/^\/(\w:)/, '$1'), f), 'utf8')) }));
     // The credits' supporters line ("most MOROMI first") thanks those who brewed it; it asks nothing.
     const naming = files.filter((f) => /MOROMI|\.work\(/.test(f.text) && f.name !== 'components/CreditsDialog.tsx').map((f) => f.name).sort();
-    check('MOROMI is named in the family\'s sentences, the AI switch\'s words, and nowhere else (the credits aside)',
+    check('MOROMI is named in the family\'s sentences, the ACW switch\'s words, and nowhere else (the credits aside)',
         JSON.stringify(naming) === JSON.stringify(['app/page.tsx', 'lib/dialog-text.ts', 'lib/session-sync/acwCopy.ts']), naming.join(', '));
     const credits = files.find((f) => f.name === 'components/CreditsDialog.tsx').text.split('\n').filter((l) => /MOROMI/.test(l));
     check('...and the credits name it only in the supporters\' order', credits.length === 2 && credits.every((l) => /supportersAsOf/.test(l)), credits.join(' | '));
     const pageWork = files.find((f) => f.name === 'app/page.tsx').text.split('\n').filter((l) => /MOROMI/.test(l));
-    check('...on the page, only the AI switch says it', pageWork.length === 1 && /ASSISTANT:/.test(pageWork[0]), pageWork.join(' | '));
+    check('...on the page, only the ACW switch says it', pageWork.length === 1 && /ASSISTANT:/.test(pageWork[0]), pageWork.join(' | '));
     const dialog = files.find((f) => f.name === 'lib/dialog-text.ts').text;
-    check('...in the dialogs, only the AI switch\'s sign-in uses the line', (dialog.match(/ACW_COPY\.(ja|en)\.work\(/g) ?? []).length === 2
+    check('...in the dialogs, only the ACW switch\'s sign-in uses the line', (dialog.match(/ACW_COPY\.(ja|en)\.work\(/g) ?? []).length === 2
         && /assistantSignIn: \(lapsed: boolean\)/.test(dialog));
     const meshUsers = files.filter((f) => /\bmeshUrl\(/.test(f.text) && f.name !== 'config/links.ts').map((f) => f.name).sort();
-    check('MESH is linked from the AI switch and the credits\' colophon only',
+    check('MESH is linked from the ACW switch and the credits\' colophon only',
         JSON.stringify(meshUsers) === JSON.stringify(['app/page.tsx', 'components/CreditsDialog.tsx']), meshUsers.join(', '));
 }
 

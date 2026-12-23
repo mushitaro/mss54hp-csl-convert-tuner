@@ -43,7 +43,7 @@ export type FeatureStage = 'stable' | 'experimental' | 'preview-only';
 
 export type FeatureName =
     | 've' | 'rfKorr' | 'shape' | 'idle' | 'lls' | 'inertia' | 'calibration' | 'observe' | 'sessionSync' | 'assistantBridge'
-    | 'cowork' | 'vanos';
+    | 'cowork' | 'vanos' | 'bleDongle';
 
 export const FEATURES: Record<FeatureName, { stage: FeatureStage; tabs: readonly TabId[] }> = {
     // The trunk. WARMUP is inside it, not beside it: the warmup table is generated from the VE
@@ -131,6 +131,17 @@ export const FEATURES: Record<FeatureName, { stage: FeatureStage; tabs: readonly
      * time; RESULT and CHANGE, the write's plan, sit under it).
      */
     vanos: { stage: 'experimental', tabs: ['vanosmap', 'vanostest', 'vanosdiff'] },
+    /**
+     * BLE DONGLE — the K-line over TSUNAGI's own Bluetooth dongle (`dongle/`), for the iPhone.
+     *
+     * Experimental because neither the board nor the radio has met a car yet. It also adds a browser
+     * permission the production privacy policy does not mention, so promoting it is a change to that
+     * page as well as to this word. Owns no tab: it is one more answer from `detectTransportKind`.
+     *
+     * Separate from `BLE_HAZARDS_PROVEN` (webBleTransport.ts), which decides what the link may do once
+     * it is offered. Promoting this one opens nothing that erases.
+     */
+    bleDongle: { stage: 'experimental', tabs: [] },
 };
 
 /**

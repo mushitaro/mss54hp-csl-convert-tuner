@@ -32,7 +32,7 @@ import {
 } from '@/lib/log-engine/logProfile';
 import { bytesToHex, watchKey } from '@/lib/log-engine/observe';
 import { ServiceBlockPointers } from './serviceBlockReport';
-import { ByteTransport, createDmeTransport } from './byteTransport';
+import { ByteTransport, createDmeTransport, type TransportHazard } from './byteTransport';
 import {
     Ds2Frame, Ds2Control, Ds2ProgrammingControl, Ds2BaudRate, Ds2BaudRateSpec, Ds2SupportedBaud, ds2BaudSpecFor,
     Mss54HpDataTuneLayout, DS2_DEFAULT_ADDRESS,
@@ -394,7 +394,12 @@ export class WebSerialDmeLink implements DmeLink {
      * lives here rather than only in the UI, because the UI is not the thing that sends 0x91.
      */
     setWriteBaud(baud: Ds2SupportedBaud): void {
-        this.writeBaud = baud !== 9600 && !this.transport.reopenIsInPlace() ? 9600 : baud;
+        this.writeBaud = baud !== 9600 && !this.canBoostTo(baud) ? 9600 : baud;
+    }
+
+    /** On the open handle, and to a rate the hardware at this end is specified for. */
+    private canBoostTo(baud: number): boolean {
+        return this.transport.reopenIsInPlace() && (this.transport.supportsBaud?.(baud) ?? true);
     }
 
     getWriteBaud(): Ds2SupportedBaud {
@@ -412,7 +417,9 @@ export class WebSerialDmeLink implements DmeLink {
      */
     setFastRead(seed: SeedMap | null): void {
         this.fastEntrySeed = seed;
-        this.fastReadArmed = seed !== null && this.transport.reopenIsInPlace();
+        // Refused like a write, though it is only ever asked for by a read: it erases a sector and puts
+        // it back. The read itself is unaffected and runs at 9600.
+        this.fastReadArmed = seed !== null && this.canBoostTo(125000) && !this.refusal('erase');
     }
 
     getFastReadArmed(): boolean {
@@ -503,6 +510,23 @@ export class WebSerialDmeLink implements DmeLink {
 
     private assertConnected() {
         if (!this.connected) throw new DmeLinkError('Not connected to DME');
+    }
+
+    /** Why this link will not carry the operation, or null. See ByteTransport.refusalFor. */
+    refusal(hazard: TransportHazard): string | null {
+        return this.transport.refusalFor?.(hazard) ?? null;
+    }
+
+    /**
+     * Stops an operation the transport refuses, before its first byte.
+     *
+     * Called twice on the way to an erase: at the top of each public operation, so that a refusal
+     * costs the DME nothing, and again in the two methods every erase and every flash byte go
+     * through, so that an operation written later cannot forget the first call.
+     */
+    private assertAllowed(hazard: TransportHazard): void {
+        const why = this.refusal(hazard);
+        if (why) throw new DmeLinkError(why);
     }
 
     /**
@@ -863,6 +887,7 @@ export class WebSerialDmeLink implements DmeLink {
      * chunks would abandon a half-programmed ECU.
      */
     private async writeChunkTelegramWithRetry(address: number, data: Uint8Array, timeoutMs: number): Promise<Ds2Frame> {
+        this.assertAllowed('erase');
         let lastError: unknown;
         for (let attempt = 1; attempt <= WRITE_CHUNK_RETRY_ATTEMPTS; attempt++) {
             try {
@@ -922,6 +947,7 @@ export class WebSerialDmeLink implements DmeLink {
      * response payload is a legitimate positive acknowledgement.
      */
     private async sendProgrammingControl(segment: number, address: number, timeoutMs: number, requireProgrammingOk: boolean): Promise<void> {
+        this.assertAllowed('erase');
         const frame = await this.exchange(
             Ds2Control.WRITE_MEMORY,
             buildWriteMemoryPayload(segment, address, new Uint8Array(0)),
@@ -1333,6 +1359,7 @@ export class WebSerialDmeLink implements DmeLink {
 
     private async writePartialBinInner(buffer: ArrayBuffer, options: WriteOptions, onProgress?: TransferProgress): Promise<WriteVerification> {
         this.assertConnected();
+        this.assertAllowed('erase');
         // Clear a stale cancel, exactly as readPartialBin does. Without this, a user who pressed
         // Cancel Read earlier in the session left `aborted` latched true: the flash would then erase,
         // write and finalize completely — and the read-back verify would throw "Read cancelled" on the
@@ -1689,6 +1716,7 @@ export class WebSerialDmeLink implements DmeLink {
         boost = false,
     ): Promise<FlashCounterInfo> {
         this.assertConnected();
+        this.assertAllowed('erase');
         // Hard stop before anything is read, let alone erased. See FLASH_COUNTER_RESET_ENABLED: the
         // slave block read all-0xFF on a real car, so the addressing this whole sequence rests on is
         // not trustworthy, and the erase clears both processors at once.
@@ -1947,6 +1975,7 @@ export class WebSerialDmeLink implements DmeLink {
      */
     private async restoreServiceBlockInner(serviceBlockPair: ArrayBuffer, onProgress?: TransferProgress): Promise<FlashCounterInfo> {
         this.assertConnected();
+        this.assertAllowed('erase');
         const { master, slave, prepMarkerOffset } = ServiceBlockLayout;
         if (serviceBlockPair.byteLength !== SERVICE_BLOCK_PAIR_LENGTH) {
             throw new DmeLinkError(
@@ -3171,6 +3200,7 @@ export class WebSerialDmeLink implements DmeLink {
     async setVanosTarget(pin: VanosPinValue, angleDegKw: number): Promise<VanosAck> {
         return this.withGate(async () => {
             this.assertConnected();
+            this.assertAllowed('actuator');
             const frame = await this.exchange(Ds2Control.SET_IO_STATUS, buildVanosTargetPayload(pin, angleDegKw));
             if (!isPositiveResponse(frame)) {
                 throw new DmeLinkError(`DME rejected the VANOS command (status 0x${frame.controlOrStatus.toString(16)})`);

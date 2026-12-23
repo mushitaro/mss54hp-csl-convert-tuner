@@ -1,0 +1,22 @@
+Ref,Qty,Part,Value / rating,What matters if you substitute it,Source looked up on 2026-12-22 (price and stock change)
+U1,1,ST L9637D (E-L9637D013TR),"K-line driver, SO-8","ISO 9141 driver, VS to 36 V, VCC 3 to 7 V","RS Components 714-0528, sold in twos"
+,1,SO-8 to DIP adapter board,1.27 mm to 2.54 mm,"Only for building on perfboard",not looked up
+U2,1,RECOM R-78HE5.0-0.3,"6.5 to 72 V in, 5 V 300 mA out","Input of 40 V or more; idle current of 3 mA or less. A 7805 or a hobby buck converter is not a substitute",RS Components 193-1789 or 193-6473
+U3,1,Seeed Studio XIAO ESP32C3,with the antenna that comes in the bag,"The firmware is for this board's pins. Without the antenna the range is a few centimetres",Akizuki Denshi 117454
+J1,1,OBD-II plug (SAE J1962 type A),"male, 16 pin, with housing","Pins 4, 5, 7 and 16 must be fitted. The Delphi part is a bare housing: terminals are separate","RS Components 801-0991 (Delphi 12110252, housing only); plugs with a case are sold by many online shops"
+F1,1,Bourns MF-R030,"resettable fuse, 0.30 A hold, 0.60 A trip, 60 V","60 V rating",not looked up
+CR1,1,1N4007,"1 A, 1000 V","Reverse voltage: this is what stands against reversed polarity and negative spikes",not looked up
+CR2,1,P6KE27A,"TVS, unidirectional, 23 V standoff, 37.5 V max at 16 A","Standoff above 20 V; clamping below 40 V (U1 survives 40 V for 400 ms)",not looked up
+CR3,1,1N5819,"Schottky, 1 A, 40 V","A Schottky: the drop comes off U3's 5 V",not looked up
+CR4,1,P6KE27CA,"TVS, bidirectional","Bidirectional",not looked up
+R1,1,Metal-oxide resistor,"510 ohm, 1 W","1 W: it dissipates 0.41 W at 14.4 V when K is held low",not looked up
+R2,1,Resistor,"10 kohm, 1/4 W",,not looked up
+R4,1,Resistor,"10 kohm, 1/4 W","Holds the button's pin high during deep sleep. Without it noise can wake the dongle and drain the battery",not looked up
+R3,1,Resistor,"1 kohm, 1/4 W",,not looked up
+C1,1,Ceramic capacitor (X7R),"2.2 uF, 100 V","50 V or more",not looked up
+C2,1,Ceramic capacitor (X7R),"10 uF, 25 V","U2 allows 470 uF at most",not looked up
+C3,1,Ceramic capacitor,"100 nF, 100 V","50 V or more; as close to U1 pin 7 as it will go",not looked up
+C4,1,Ceramic capacitor,"100 nF, 16 V or more","As close to U1 pin 3 as it will go",not looked up
+SW1,1,Tactile switch,normally open,,not looked up
+LED1,1,LED,"red, 3 or 5 mm",,not looked up
+,1,Perfboard and insulated case,,"The case is not optional: pin 16 is live with the ignition off",not looked up

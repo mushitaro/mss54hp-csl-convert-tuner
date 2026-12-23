@@ -242,9 +242,30 @@ const JA = {
      */
     // 戻り値を string と明示しているのは、リテラル型に推論されると EN 側が JA のリテラル和型に
     // 代入できなくなるため。EN が JA から型付けされている(NativeDialogText)ことによる制約。
-    noTransport: (a: { android: boolean }): string => a.android
+    noTransport: (a: { android: boolean; bluefy: boolean }): string => a.bluefy
+        ? 'Safariからは DME に接続できません — CONNECTION を押すと、BLEドングルとつながる Bluefy で開けます。'
+        : a.android
         ? 'DMEに接続できません — USB OTGアダプタと、WebUSB対応ブラウザ(Chrome)が必要です。PRACTICEならオフラインで試せます。'
         : 'DMEに接続できません — Chrome/Edgeが必要です(Web Serial API)。PRACTICEならオフラインで試せます。',
+
+    /**
+     * iPhone の Safari で CONNECTION を押したとき。Safari には Bluetooth の API が無いので、開き直す先を
+     * 出す。Bluefy の中の保存領域は Safari と別なので、先に言わないと「記録が消えた」と読まれる。
+     */
+    titleBluefy: 'BLUEFY',
+    bluefy: (): string =>
+        'iPhone では、Bluetooth を使えるブラウザ Bluefy（無料）でこのページを開くと、自作の BLE ドングルを通して DME につながります。\n\n' +
+        'Safari に残したセッションは、Bluefy の中では見えません。引き継ぐときは、先にここで SYNC か DOWNLOAD をしてください。',
+    btnBluefy: 'Bluefy で開く',
+    linkBluefyStore: 'Bluefy を App Store で入れる',
+
+    /** BLE ドングルで WRITE を押したとき。リンク層（webBleTransport.ts の BLE_HAZARDS_PROVEN）が拒むのを、先に言う。 */
+    titleBleLocked: 'BLE では書き込めません',
+    bleLocked: (): string =>
+        'BLE ドングルからの書き込みは、机の上の DME で確かめるまで閉じています。機器には触っていません。\n\n' +
+        '消去と書き込みのあいだに無線が切れると、DME のデータ領域が空のまま残ります。' +
+        '画面ロックや着信のように、ケーブルには無い切れ方もあります。\n\n' +
+        '読み取りとログはこのまま使えます。書き込みは K+DCAN ケーブルで行ってください。',
 
     /**
      * 走行中のログでリンクが切れ、同じケーブルで再接続しているあいだ（liveSupervisor.ts）。
@@ -548,9 +569,25 @@ Send over it?`,
         "\nThe checksum is corrected automatically. Every telegram's verify byte is checked in both modes.\n\n" +
         'Continue?',
 
-    noTransport: (a: { android: boolean }) => a.android
+    noTransport: (a: { android: boolean; bluefy: boolean }) => a.bluefy
+        ? 'Safari cannot reach a DME — press CONNECTION to open this page in Bluefy, which can use the BLE dongle.'
+        : a.android
         ? 'Cannot reach a DME — a USB OTG adapter and a WebUSB-capable browser (Chrome) are required. PRACTICE works offline.'
         : 'Cannot reach a DME — Chrome or Edge is required (Web Serial API). PRACTICE works offline.',
+
+    titleBluefy: 'BLUEFY',
+    bluefy: (): string =>
+        'On an iPhone, open this page in Bluefy, a free browser that can use Bluetooth, to reach the DME through the self-built BLE dongle.\n\n' +
+        'Sessions kept in Safari are not visible inside Bluefy. To take them with you, SYNC or DOWNLOAD them here first.',
+    btnBluefy: 'Open in Bluefy',
+    linkBluefyStore: 'Get Bluefy from the App Store',
+
+    titleBleLocked: 'No writing over BLE',
+    bleLocked: (): string =>
+        'Writing through the BLE dongle stays locked until it has been proven on a bench DME. The device was not touched.\n\n' +
+        'If the radio drops between the erase and the write, the DME is left with an empty data area, ' +
+        'and a phone can end a radio link in ways a cable has no equivalent for: the screen locking, a call.\n\n' +
+        'Reading and logging work as they are. Write with the K+DCAN cable.',
 
     titleAssistantSignIn: 'ASSISTANT',
     assistantSignIn: (lapsed: boolean): string =>

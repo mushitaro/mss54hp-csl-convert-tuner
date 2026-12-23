@@ -2,6 +2,17 @@ import { DmeLinkError } from './types';
 import type { TransferTiming } from './transferTiming';
 import { WebSerialTransport } from './webSerialTransport';
 import { WebUsbFtdiTransport } from './webUsbFtdiTransport';
+import { WebBleTransport } from './webBleTransport';
+import { DEV_VARIANT_IS_PREVIEW, featureEnabled } from '../features';
+
+/**
+ * What a lost link does the most harm to.
+ *
+ *   - `erase` — anything that erases flash: WRITE, the flash-counter reset, the service-block
+ *     restore, and FAST READ, which erases and restores a sector in the middle of an ordinary read.
+ *   - `actuator` — holding the cams of a running engine at a commanded angle.
+ */
+export type TransportHazard = 'erase' | 'actuator';
 
 /**
  * The contract `webSerialTransport.ts` has always claimed to implement and never declared.
@@ -70,6 +81,20 @@ export interface ByteTransport {
      * it was doing before; it must never be able to fail a run.
      */
     setLatencyTimer?(mode: 'log' | 'idle'): Promise<void>;
+    /**
+     * Why this link must not carry an operation yet, in words for the screen; null when it may.
+     *
+     * Asked by the link before the first byte of each such operation, so no screen, voice command or
+     * later caller can reach one around it. Optional and permissive when absent, because the two
+     * cable backends have done these on the car; a NEW backend is what has to answer.
+     */
+    refusalFor?(hazard: TransportHazard): string | null;
+    /**
+     * Whether this link can run at a rate at all. Asked before arming anything that erases in order to
+     * reach a faster rate: finding out afterwards would mean the erase bought nothing. Absent means
+     * the rates of the DS2 table.
+     */
+    supportsBaud?(baudRate: number): boolean;
 }
 
 /**
@@ -78,7 +103,27 @@ export interface ByteTransport {
  * 'none' is a real answer, not an error: the file-upload workflow stays fully usable without any
  * hardware transport, so this only gates the direct-DME features.
  */
-export type TransportKind = 'web-serial' | 'web-usb-ftdi' | 'none';
+export type TransportKind = 'web-serial' | 'web-usb-ftdi' | 'web-ble' | 'none';
+
+/**
+ * iPhone, iPad or iPod. An iPad calls itself a Macintosh; a Mac has no touch screen.
+ *
+ * Every browser there is WebKit underneath, so this is what says that no cable can work, whatever
+ * the browser is called.
+ */
+export function isIosPlatform(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    return /iPhone|iPad|iPod/.test(navigator.userAgent)
+        || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1);
+}
+
+/** Whether this build offers the BLE dongle at all — see `bleDongle` in features.ts. Read from the tag
+ *  rather than through build-variant.ts, which is a React module and this is not. */
+export function bleDongleOffered(): boolean {
+    const variant = typeof document === 'undefined' ? ''
+        : document.querySelector('meta[name="app-variant"]')?.getAttribute('content') ?? '';
+    return featureEnabled('bleDongle', DEV_VARIANT_IS_PREVIEW || variant === 'preview');
+}
 
 /**
  * True on Android, which is the one platform where capability detection cannot decide for us.
@@ -104,7 +149,11 @@ export function isAndroidPlatform(): boolean {
  * difference shows up as an empty chooser after the user has already tapped through a permission
  * prompt. So Android is asked by name and routed to WebUSB.
  *
- * `?transport=webusb` / `?transport=webserial` overrides the choice. It costs nothing on a static
+ * An iPhone has neither, and gets the BLE dongle where the browser has Web Bluetooth (Bluefy; Safari
+ * and Chrome for iOS do not). Everywhere else a cable stays the default even when Bluetooth exists:
+ * it is the link that may write.
+ *
+ * `?transport=webusb` / `?transport=webserial` / `?transport=webble` overrides the choice. It costs nothing on a static
  * export, and it is what lets the WebUSB path be driven from a desktop bench rig — which matters a
  * great deal when the alternative is testing a new byte transport for the first time in a car.
  */
@@ -116,7 +165,10 @@ export function detectTransportKind(): TransportKind {
     const forced = new URLSearchParams(location.search).get('transport');
     if (forced === 'webusb') return WebUsbFtdiTransport.isSupported() ? 'web-usb-ftdi' : 'none';
     if (forced === 'webserial') return WebSerialTransport.isSupported() ? 'web-serial' : 'none';
+    const ble = WebBleTransport.isSupported() && bleDongleOffered();
+    if (forced === 'webble') return ble ? 'web-ble' : 'none';
 
+    if (isIosPlatform()) return ble ? 'web-ble' : 'none';
     if (isAndroidPlatform()) return WebUsbFtdiTransport.isSupported() ? 'web-usb-ftdi' : 'none';
     return WebSerialTransport.isSupported() ? 'web-serial' : 'none';
 }
@@ -131,8 +183,9 @@ export function createDmeTransport(): ByteTransport {
     switch (detectTransportKind()) {
         case 'web-serial': return new WebSerialTransport();
         case 'web-usb-ftdi': return new WebUsbFtdiTransport();
+        case 'web-ble': return new WebBleTransport();
         default: throw new DmeLinkError(
             'No serial transport is available in this browser. Chrome or Edge is required on desktop; ' +
-            'on Android, Chrome with a USB OTG adapter.');
+            'on Android, Chrome with a USB OTG adapter; on an iPhone, Bluefy with the BLE dongle.');
     }
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { isIosPlatform } from '@/lib/dme-link/byteTransport';
 
 /**
  * Installing the app to the device, on a control this app owns.
@@ -46,13 +47,6 @@ function runningStandalone(): boolean {
     return (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
-function isIos(): boolean {
-    if (typeof navigator === 'undefined') return false;
-    return /iphone|ipad|ipod/i.test(navigator.userAgent)
-        // iPadOS 13+ reports itself as a Mac; the touch points give it away.
-        || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-}
-
 /**
  * Both of these are read through useSyncExternalStore rather than set from an effect.
  *
@@ -74,7 +68,7 @@ const subscribeNever = () => () => { };
 
 export function useInstallPrompt() {
     const standalone = useSyncExternalStore(subscribeDisplayMode, runningStandalone, () => false);
-    const ios = useSyncExternalStore(subscribeNever, isIos, () => false);
+    const ios = useSyncExternalStore(subscribeNever, isIosPlatform, () => false);
     const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);
     /** Set only when the user has been through the browser's dialog, so a dismissal is not
      *  mistaken for "this browser never offered it". */

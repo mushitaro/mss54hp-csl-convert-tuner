@@ -1,0 +1,6 @@
+.pio/
+sdkconfig
+sdkconfig.*
+!sdkconfig.defaults
+# The merged image: dongle/README.md, "Flash it"
+dist/

@@ -390,6 +390,10 @@ export function useDmeLink() {
         }
     }, [mockMode, clearError, failWith, setState, setIdentity, settleIdle]);
 
+    /** Why this link will not write, or null. Asked of the live link rather than derived from the
+     *  transport's name: what a link may do is the link's answer. */
+    const eraseRefusal = useCallback(() => linkRef.current?.refusal?.('erase') ?? null, []);
+
     const disconnect = useCallback(async () => {
         pollingRef.current = false;
         try { await linkRef.current?.disconnect(); } catch { }
@@ -1222,7 +1226,9 @@ export function useDmeLink() {
     return {
         camLink,
         /** Whether the link up now can command the cams. A render-time fact, for enabling buttons. */
-        canCommandCams: state !== 'disconnected' && !!linkRef.current?.setVanosTarget,
+        canCommandCams: state !== 'disconnected' && !!linkRef.current?.setVanosTarget
+            && !linkRef.current.refusal?.('actuator'),
+        eraseRefusal,
         state,
         mockMode,
         setMockMode,
