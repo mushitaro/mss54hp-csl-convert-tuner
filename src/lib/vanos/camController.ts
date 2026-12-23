@@ -590,7 +590,7 @@ export class CamTestController {
         }
         const changes = plan.steps.some(st => (st.stage ?? 0) > 0);
         if (changes && !this.d.followChecked?.()) {
-            return this.refuse('followCheckFirst', '角度を変えるステップの前に、「カム追従の確認」の走行を一度済ませてください。角度は変えずに、アプリが車のマップの角度を指令し、カムが追従するかを確かめるだけの走行です。');
+            return this.refuse('followCheckFirst', 'カム角を変更する測定の前に、走行中の動作テストを一度済ませてください。カム角は変更せずに、アプリが車のマップの角度を指令し、カムが追従するかを確かめるだけの走行です。');
         }
         const window = this.checkFollow(plan, spec);
         if (window) return window;

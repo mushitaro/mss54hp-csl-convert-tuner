@@ -126,7 +126,7 @@ export interface FollowProgress {
 }
 
 /**
- * The first road run of the follow form ("カム追従の確認", design 0.13 §3.5): the app follows the
+ * The first road run of the follow form ("走行中の動作テスト", design §3.5): the app follows the
  * car's own map through the range, no angle changed, and what it measured. It passes with three
  * stretches of following or more, every let-go back on the map within 1.5 s, and no stop condition
  * met. Until it has passed on this car, a plan with a changed stage cannot be armed.

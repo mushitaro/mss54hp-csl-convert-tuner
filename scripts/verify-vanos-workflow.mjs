@@ -241,7 +241,7 @@ const report = { drive: { usualRoadSimulated: simDrive, realDrives: realDrive, r
     check('1.0e', '足を止めて踏んでいる間（部分ペダル）、1 サンプルの間に RO と、車自身のカムの目標がどれだけ動くかが、実走ログと同じくらい（RO が 5 より大きく動いた割合と、カムの目標が 2 度以内だった割合の差が、2 速と 3 速で 0.25 以内。実走は 21〜47 組しか無く、割合の誤差が ±0.1 ほどある）。アプリが 1 サンプルに 2 度までの指令で追従できるかを決める数字',
         [2, 3].every(g => near(g, 'intakeWithin2', 0.25) && near(g, 'exhaustWithin2', 0.25) && near(g, 'roStepOver5', 0.25)),
         `模擬 ${sf(simDrive, 2)}／${sf(simDrive, 3)}／${sf(simDrive, 4)}。実走 ${sf(realDrive, 2)}／${sf(realDrive, 3)}（実走の 4 速は 5 組しか無い）`);
-    note('1.0e', '試験で使う 4 速と 5 速の、ペダル一定の加速は、実走ログにほとんど無い。模擬の 4 速の数字は、2 速と 3 速で実走に近かった同じ車のモデルが出した予測で、実車ではまだ確かめていない。最初の走行（カム追従の確認）が、実車でこの数字を測る。');
+    note('1.0e', '試験で使う 4 速と 5 速の、ペダル一定の加速は、実走ログにほとんど無い。模擬の 4 速の数字は、2 速と 3 速で実走に近かった同じ車のモデルが出した予測で、実車ではまだ確かめていない。最初の走行（走行中の動作テスト）が、実車でこの数字を測る。');
     note('1.0', `実走の数字は ${realNow ? `VANOS_DRIVE_LOGS のログを読み直したもの` : '2026 年 7 月の 4 本のログから取っておいた数字（ログそのものはこのリポジトリに無い）'}。`
         + `実走は全サンプルの ${Math.round(realDrive.shareRoUnder2 * 100)} % が RO 2 未満（流しているか惰性）で、ペダル一定で加速した区間は ${realDrive.steadyStretches} 回、長さの中央値 ${realDrive.steadySecondsP50} 秒。`
         + `模擬の「いつもの道」は、ペダル一定で広い回転数の範囲を加速する走り方を多く含む（RO 2 未満 ${Math.round(simDrive.shareRoUnder2 * 100)} %、同じ区間 ${simDrive.steadyStretches} 回、中央値 ${simDrive.steadySecondsP50} 秒）。`);
@@ -675,7 +675,7 @@ await dr.park(3);
     // A plan with changed angles, before the app has ever followed this car's map on the road.
     const offered = page.tabs.order.filter(o => o.today.offered).map(o => o.cell);
     const early = await armOnScreen(page, followPlanFor(sim, 'intake', offered));
-    check('3.0', '角度を変える計画は、「カム追従の確認」の走行を済ませる前にはセットできない', early.ok === false && early.refusal === 'followCheckFirst', early.message);
+    check('3.0', '角度を変える計画は、走行中の動作テストを済ませる前にはセットできない', early.ok === false && early.refusal === 'followCheckFirst', early.message);
 }
 // The first road run: the screen hands over the same range with no angle changed.
 ran.first = await runFollow(W, 'A', { round: roundCalm, maxRounds: 4 });
@@ -686,10 +686,10 @@ check('3.0', '走行中の動作テストは声で始まる：AI が読み上げ
 {
     const r = ran.first, fc = page.cam.followCheck;
     const off = ticks.filter(x => x.phase === 'following').map(x => Math.abs(x.ist.intake - x.map.intake));
-    check('3.1', '最初の走行で画面が渡す計画は「カム追従の確認」だけ（ステップは一つ、どのセルの角度も変えない）。セットして、声の「次へ」で始まり、「止めて」でマップへ戻る',
+    check('3.1', '最初の走行で画面が渡す計画は「走行中の動作テスト」だけ（ステップは一つ、どのセルの角度も変えない）。セットして、声の「次へ」で始まり、「止めて」でマップへ戻る',
         r.plan.steps.length === 1 && (r.plan.steps[0].stage ?? 0) === 0 && r.armed.ok && r.said[0]?.out.sent === true && backConfirmed(r),
         `ステップ：${r.plan.steps.map(s => s.label).join('、')}。範囲 ${r.plan.follow.box.rpmMin}〜${r.plan.follow.box.rpmMax} rpm・RO ${r1(r.plan.follow.box.roMin)}〜${r1(r.plan.follow.box.roMax)}。${howStopped(r)}`);
-    check('3.1b', 'カム追従の確認が合格する：追従の開始が 3 回以上、指令を解除してマップに戻るのを確かめたのが 3 回以上、いちばん遅い戻りが 1.5 秒以内、安全の止めなし',
+    check('3.1b', '走行中の動作テストが合格する：追従の開始が 3 回以上、指令を解除してマップに戻るのを確かめたのが 3 回以上、いちばん遅い戻りが 1.5 秒以内、安全の止めなし',
         !!fc && fc.passed === true && fc.engagements >= 3 && fc.letGoes >= 3 && fc.worstReturnSeconds !== null && fc.worstReturnSeconds <= 1.5 && page.cam.followChecked,
         fc ? `追従の開始 ${fc.engagements} 回、戻りを確かめた ${fc.letGoes} 回、いちばん遅い戻り ${r1(fc.worstReturnSeconds)} 秒、指令の角度にカムが付いていた割合 ${Math.round(fc.trackedShare * 100)} %、サンプルの間隔 ${fc.periodSeconds} 秒${fc.why ? `。${fc.why}` : ''}` : '記録なし');
     const sorted = off.slice().sort((a, b) => a - b);
@@ -1176,7 +1176,12 @@ check('5.6', 'AI（声）：「結果は？」に、画面と同じ採点を返�
 
 // ── 6  the change, the check, the write ───────────────────────────────────────────────────────────
 section('6 変更の計画、書き込み前の照合、書き込みと読み返し');
-const near35 = (p) => Math.abs(p.rpm - 3500) <= 100 && Math.abs(p.ro - 30) < 2.5;
+// The point half-way from cell A (3,100 rpm) to the next breakpoint above it, on the axis the write
+// is on: 3,550 rpm while the map keeps the car's breakpoints (next is 4,000), 3,300 rpm once the
+// simulation's axis is written with it (next is 3,500), as on the real car.
+const upFromA = () => { const x = page.change.axesOf('intake')?.rpm ?? []; const next = x.find(v => v > 3100) ?? 4000; return (3100 + next) / 2; };
+let HALF_WAY = 3550;
+const near35 = (p) => Math.abs(p.rpm - HALF_WAY) <= 100 && Math.abs(p.ro - 30) < 2.5;
 // The write rule (lib/vanos/writeGate.ts), asked the way CHANGE asks it: every result the screen
 // lists carries the rule's answer, and only a result the rule lets in can be added.
 const offers6 = page.offers();
@@ -1241,7 +1246,7 @@ const flashes0 = flashesNow();
     // Neighbouring cells written together: the kf_rf_soll cells between them take both shares.
     const rows = page.change.rows;
     const reach = new Map();
-    for (const r of rows) for (const c of reachedRfCells(new Uint8Array(page.binaryBuffer), r.cam, r.row, r.col)) {
+    for (const r of rows) for (const c of reachedRfCells(new Uint8Array(page.binaryBuffer), r.cam, r.row, r.col, page.change.axesOf(r.cam) ?? undefined)) {
         const k = `${c.row}:${c.col}`; reach.set(k, [...(reach.get(k) ?? []), { w: c.weight, ratio: r.ratio }]);
     }
     const shared = [...reach.entries()].filter(([, v]) => v.length > 1);
@@ -1267,9 +1272,13 @@ await page.rerender();
 const plan = page.change.plan;
 check('6.1', '結果から行を足すと、計画が VANOS マップと kf_rf_soll のセルを名指す', !!plan && plan.refused.length === 0 && plan.cells.some(c => c.table === 'KF_EVAN1_SOLL') && plan.cells.some(c => c.table === 'kf_rf_soll'),
     plan ? `${plan.cells.length} セル：${[...new Set(plan.cells.map(c => c.table))].join('、')}` : 'なし');
-check('6.1b', '計画が「確かめに走る点」を名指す（変えるセルから隣の点までの中間。カムが変化の一部だけ動き、燃料は直線で埋める所。3,500 rpm・RO 30 の近くを含む）',
+HALF_WAY = upFromA();
+check('6.1b', '計画が「確かめに走る点」を名指す（変えるセルから隣の点までの中間。カムが変化の一部だけ動き、燃料は直線で埋める所。セル A から上の隣の点までの中間、RO 30 を含む）',
     !!plan && plan.checkAt.length > 0 && plan.checkAt.every(p => p.share > 0 && p.share < 1) && named35(plan.checkAt),
-    plan ? plan.checkAt.map(p => `${p.rpm}/${p.ro}（${Math.round(p.share * 100)} %）`).join('、') : 'なし');
+    plan ? `${plan.checkAt.map(p => `${p.rpm}/${p.ro}（${Math.round(p.share * 100)} %）`).join('、')}。上の隣の点までの中間は ${HALF_WAY} rpm` : 'なし');
+check('6.1c', '模擬のシミュレーションのファイルも、実物と同じ軸の差し替え（吸気の 7,000 rpm を外し、3,500 rpm を入れる）を出し、計画はその軸をセルと一緒に書く',
+    !!page.change.offered && page.change.onOffered && plan?.axes.length === 1 && plan.axes[0].table === 'KF_EVAN1_SOLL' && plan.axes[0].after.includes(3500) && !plan.axes[0].after.includes(7000) && plan.axes[0].before.includes(7000),
+    plan?.axes.map(x => `${x.table}：${x.before.filter(v => !x.after.includes(v)).join()} → ${x.after.filter(v => !x.before.includes(v)).join()} rpm`).join('、') || '軸の差し替えなし');
 // The usual road once more before the write, nothing commanded, so the next session can say
 // before → after at those points. Nobody drives "to" a point: the accelerations pass through them.
 const usualRoad = async (w) => {
@@ -1305,8 +1314,11 @@ const wr = await page.write();
 wr.at = car.t;
 check('6.6', '書き込み：照合が通り、焼いて読み返したバイトが組み立てたバイトと同じ', wr.written && wr.check?.ok && wr.readbackSame, `照合 ${wr.check?.ok}、読み返し ${wr.readbackSame}`);
 const newI = readVanosMap(car.image, 'intake');
-const rowI = plan.cells.find(c => c.table === 'KF_EVAN1_SOLL');
-check('6.7', '書いた車の吸気マップの、そのセルが計画の角度', newI.values[rowI.row][rowI.col] === rowI.after, `${rowI.before} → ${newI.values[rowI.row][rowI.col]}（計画 ${rowI.after}）`);
+// Cell A's own cell of the written map (the plan also names the cells the new breakpoints re-laid,
+// so "the first intake cell of the plan" is not it).
+const colA = newI.rpm.indexOf(cellA.rpm), rowA = newI.load.reduce((best, v, i) => (Math.abs(v - cellA.ro) < Math.abs(newI.load[best] - cellA.ro) ? i : best), 0);
+const rowI = plan.cells.find(c => c.table === 'KF_EVAN1_SOLL' && c.row === rowA && c.col === colA);
+check('6.7', '書いた車の吸気マップの、セル A（3,100 rpm・RO 30）が計画の角度', !!rowI && newI.values[rowI.row][rowI.col] === rowI.after && rowI.after !== rowI.before, `${rowI.before} → ${newI.values[rowI.row][rowI.col]}（計画 ${rowI.after}）`);
 const rfCell = plan.cells.find(c => c.table === 'kf_rf_soll');
 const rfNow = readRfGrid(car.image)[rfCell.row][rfCell.col];
 check('6.8', 'kf_rf_soll のそのセルが、書く前の値 × 通過ごとの比の平均になっている', Math.abs(rfNow * 1000 - rfCell.after) <= 1 && Math.abs(rfCell.after / rfCell.before - bestGate.ratio) <= 0.003,
@@ -1350,9 +1362,9 @@ const nx = await page.next();
 check('7.1', '次のセッションが、書いた車のバイトを BASE にして始まる', sha(new Uint8Array(page.binaryBuffer)) === sha(car.image), '');
 check('7.2', '次のセッションに、書く前の表で計算したシミュレーションが引き継がれ、比べる基準の表（書く前）が見つかる', !!page.tabs.sim && !!page.tabs.earlier?.at,
     `引き継いだシミュレーション ${nx.carried} 件、基準の表 ${page.tabs.earlier?.at ?? '見つからない'}`);
-check('7.2b', '次のセッションでも、この車の「試験の前」「一つ前」と、停車中の最初の確認、カム追従の確認の記録が残っている（車ごとに持つ）',
+check('7.2b', '次のセッションでも、この車の「試験の前」「一つ前」と、停車中の動作テスト、走行中の動作テストの記録が残っている（車ごとに持つ）',
     !!page.change.beforeTest && page.change.history.length === 1 && page.cam.idlePassed && page.cam.followChecked && page.change.hasCar,
-    `一つ前 ${page.change.history.length} 件、最初の確認 ${page.cam.idlePassed ? '済み' : '無し'}、カム追従の確認 ${page.cam.followChecked ? '済み' : '無し'}`);
+    `一つ前 ${page.change.history.length} 件、停車中の動作テスト ${page.cam.idlePassed ? '済み' : '無し'}、走行中の動作テスト ${page.cam.followChecked ? '済み' : '無し'}`);
 check('7.2c', '書く前の表の上で測った結果は、新しい表の計画には出てこない（別の表の上の結果は書き込みに使わない）',
     page.offers().length === 0 && page.cam.stepResults().length > 0, `画面が持っている結果 ${page.cam.stepResults().length}、変更に出る結果 ${page.offers().length}`);
 // D12 (owner, 2026-12-21): the plan named the points between VANOS breakpoints; the voice asks where.
@@ -1387,7 +1399,7 @@ check('7.4', 'いつもの道を通るだけで、名指した点のうち通っ
     read7.map(r => r.words.ja).join('／') || 'なし');
 {   // What λ said near 3,500 rpm · RO 30, against the car model's truth: what is left is the VE mode's.
     const r35 = read7.find(near35);
-    const at = r35 ?? { rpm: 3550, ro: 30 };
+    const at = r35 ?? { rpm: HALF_WAY, ro: 30 };
     const was = { rpm: car.rpm, ro: car.ro };
     car.rpm = at.rpm; car.ro = at.ro;        // read the car model at the point, then put it back
     const air = TRUTH.air(at.rpm, at.ro, car.target('intake'), car.target('exhaust'), car.baseTarget('intake'), car.baseTarget('exhaust'));
@@ -1453,10 +1465,10 @@ const offers7 = page.offers();
 const list7 = page.writeCells().filter(c => c.ok && !(c.rpm === cellA.rpm && c.ro === cellA.ro)).sort((a, b) => b.runs - a.runs);
 const d2 = list7.length ? offers7.find(o => o.step === list7[0].step) ?? null : null;
 note('7.8', `書き込める所（一覧）：${page.writeCells().map(c => `${c.cam === 'intake' ? '吸気' : '排気'} ${c.rpm}/${r1(c.ro)}：${c.ok ? `書ける（${pc(c.airPct)} %、${c.runs} 回）` : c.why}`).join('／') || 'なし'}`);
-// On the car whose air changes most, the only result the rule lets in after the first write is at
-// 3,500 rpm, where the map of this BIN has no column; the simulated simulation file does not offer
-// the axis rebuild the real file does (7,000 → 3,500 rpm), so nothing can be written a second time.
-const NO_SECOND = '書き込める所が、VANOS マップの点の上に無い（決まりを通ったのは 3,500 rpm のセルだけで、この BIN のマップには 3,500 rpm の列が無い。実物のファイルが出す軸の作り直しを、模擬のファイルはまだ出していない）';
+// Whether the second plan gives a cell the rule lets in is the drive's: around a written cell the
+// car's own map is steep and the cam is followed less often (design §3.5). With none, the second
+// write and what follows from it are printed as not run, with the list above as the reason.
+const NO_SECOND = '新しい表の上で走った結果に、書き込みの決まりを通ったセルが無かった（セルごとの理由は、すぐ上の「書き込める所（一覧）」のとおり）';
 if (!d2) couldNot('7.8', '新しい表の上で 3 回以上通って比べた所（セル A のほか）が、決まりを通る', NO_SECOND);
 else check('7.8', '新しい表の上で 3 回以上通って比べた所（セル A のほか）が、決まりを通る', offers7.every(o => o.step.table === d2.step.table),
     offers7.filter(o => o.step.pass).map(o => `${label(o.step)}：${o.gate.ok ? `書ける（${o.gate.runs} 回、比 ${o.gate.ratio.toFixed(3)}）` : `書けない：${o.gate.why}`}`).join('／') || 'この表の上の結果が無い');
@@ -1525,9 +1537,9 @@ if (wr2) check('8.6', '「試験の前」へ戻すと、三つの表が最初の
     // Another car (another chain of sessions) in the same browser: none of this car's tables, and no checks.
     const o = world({ sessionId: 'sim-other-car' });
     await clock.flush();
-    check('8.7', '同じブラウザで別の車のセッションを開くと、この車の「試験の前」「一つ前」も、最初の確認とカム追従の確認の記録も出てこない',
+    check('8.7', '同じブラウザで別の車のセッションを開くと、この車の「試験の前」「一つ前」も、停車中の動作テストと走行中の動作テストの記録も出てこない',
         o.page.change.beforeTest === null && o.page.change.history.length === 0 && !o.page.cam.idlePassed && !o.page.cam.followChecked && o.page.change.planRestore('beforeTest') !== null,
-        `試験の前 ${o.page.change.beforeTest ? 'あり' : 'なし'}、一つ前 ${o.page.change.history.length} 件、最初の確認 ${o.page.cam.idlePassed ? '済み' : '無し'}、カム追従の確認 ${o.page.cam.followChecked ? '済み' : '無し'}`);
+        `試験の前 ${o.page.change.beforeTest ? 'あり' : 'なし'}、一つ前 ${o.page.change.history.length} 件、停車中の動作テスト ${o.page.cam.idlePassed ? '済み' : '無し'}、走行中の動作テスト ${o.page.cam.followChecked ? '済み' : '無し'}`);
     for (const h of o.page.loops) clearInterval(h);
 }
 

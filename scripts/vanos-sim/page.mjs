@@ -29,6 +29,7 @@ import { BinaryParser } from '../../src/lib/binary-engine/parser.ts';
 import { readEgtTables } from '../../src/lib/ve-calculator/egtTables.ts';
 import { readRfPtKorrCurves } from '../../src/lib/ve-calculator/chargeTemp.ts';
 import { VECalculator } from '../../src/lib/ve-calculator/calculator.ts';
+import { proposalAxes } from '../../src/lib/vanos/estimateV2.ts';
 import { LIVE_RECONNECT_POLICY } from '../../src/lib/dme-link/liveSupervisor.ts';
 
 /** The record's own reconnect, with the app's numbers. */
@@ -183,6 +184,10 @@ export class SimPage {
         this.changeHost.render(this.carImage ?? this.binaryBuffer, this.carKey);
         this.renderTabs();
         this.renderFlow();
+        // page.tsx: the breakpoints the simulation puts the maps on are offered to CHANGE, which
+        // writes them with the values (on by default). Not from a simulation that is not this car's.
+        const est = this.tabs.matches === false ? null : this.tabs.sim?.estimate ?? null;
+        this.change.offerAxes(est ? proposalAxes(est) : null);
     }
     schedule() {
         if (this.dirty || this.dead) return;
