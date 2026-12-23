@@ -216,7 +216,10 @@ export type StopReason =
      *  on the map in time. From there it is a stop, by the ladder. */
     | 'notReleased'
     | 'noSamples'
-    | 'linkLost' | 'recordEnded' | 'arrivalTimeout' | 'refused' | 'exception' | 'operator';
+    | 'linkLost' | 'recordEnded' | 'arrivalTimeout' | 'refused' | 'exception' | 'operator'
+    /** The parked test's own end: the app moved the cam, saw it arrive, and lets go to time the
+     *  return (useVanosFlow). Nobody pressed anything, so it is not said as 'operator'. */
+    | 'testEnd';
 
 /** The sample fields the stop conditions read. */
 export interface StopSample extends CamReading {

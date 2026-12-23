@@ -39,10 +39,12 @@ import VanosSimMap, { VanosSimMapGraph } from '@/components/vanos/VanosSimMap';
 import VanosFieldTest, { VanosFieldTestGraph } from '@/components/vanos/VanosFieldTest';
 import VanosDifference, { VanosDifferenceGraph } from '@/components/vanos/VanosDifference';
 import { useVanosTabs } from '@/hooks/useVanosTabs';
-import { carriedEstimates, forCarImage, holdsEstimate, missedEstimates, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { carriedEstimates, holdsEstimate, missedEstimates, sessionEstimates, sha256Of, wantsNext, type SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import { proposalAxes } from '@/lib/vanos/estimateV2';
+import { chainVin } from '@/lib/vanos/match';
 import { useCamTest } from '@/hooks/useCamTest';
 import { useVanosChange } from '@/hooks/useVanosChange';
+import { useVanosFlow } from '@/hooks/useVanosFlow';
 import { CHANGE_TABLES, VANOS_PARAM_IDS, checkBuild, type CheckResult } from '@/lib/vanos/change';
 import { checkSamples, withBefore } from '@/lib/vanos/checkAt';
 import { readExcluded } from '@/lib/vanos/excluded';
@@ -1483,12 +1485,6 @@ export default function Home() {
   // The newest simulation on this car image puts the maps on its breakpoints: offered to CHANGE, which
   // writes them with the values (owner, 2026-12-18). Only the breakpoints cross here; every angle and
   // every byte still goes through CHANGE's plan and its check.
-  const vanosOfferedAxes = useMemo(() => {
-    const e = forCarImage(vanosEstimates, vanosCarSha).find(x => x.kind === 'v2');
-    return e && e.kind === 'v2' ? proposalAxes(e.estimate) : null;
-  }, [vanosEstimates, vanosCarSha]);
-  const offerVanosAxes = vanosChange.offerAxes;
-  useEffect(() => { offerVanosAxes(vanosOfferedAxes); }, [offerVanosAxes, vanosOfferedAxes]);
   // The three VANOS tabs (SIMULATION MAP, FIELD TEST, DIFFERENCE; owner, 2026-12-19) read one state,
   // held here so the grid in MAP and the surface in GRAPH never disagree about what is chosen. BASE is
   // the car image — the bytes the simulation was computed on and CHANGE writes over.
@@ -1497,7 +1493,22 @@ export default function Home() {
     () => [...(vanosChange.beforeTest ? [vanosChange.beforeTest] : []), ...vanosChange.history],
     [vanosChange.beforeTest, vanosChange.history],
   );
-  const vanosTabs = useVanosTabs({ binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn, earlierTables: vanosEarlierTables });
+  // Whose car the simulation is: the VIN the DME says against the one this session's chain was read
+  // with. Compared inside the app; only same / different goes on (lib/vanos/match.ts).
+  const vanosSessionVin = useMemo(() => chainVin(sessionDb.sessions, activeSessionId), [sessionDb.sessions, activeSessionId]);
+  const vanosVin = useMemo(() => ({ car: connectedVin, session: vanosSessionVin }), [connectedVin, vanosSessionVin]);
+  const vanosTabs = useVanosTabs({
+    binary: vanosCarBytes, estimates: vanosEstimates, carSha256: vanosCarSha, camTest, active: vanosTabOn, earlierTables: vanosEarlierTables,
+    sessionBase: binaryFileState.binaryBuffer, vin: vanosVin,
+  });
+  // The simulation the tabs use puts the maps on its breakpoints: offered to CHANGE, which writes
+  // them with the values (owner, 2026-12-18). Only the breakpoints cross here; every angle and
+  // every byte still goes through CHANGE's plan and its check. Not from a simulation that is not
+  // this car's.
+  const vanosSimEstimate = vanosTabs.matches === false ? null : vanosTabs.sim?.estimate ?? null;
+  const vanosOfferedAxes = useMemo(() => (vanosSimEstimate ? proposalAxes(vanosSimEstimate) : null), [vanosSimEstimate]);
+  const offerVanosAxes = vanosChange.offerAxes;
+  useEffect(() => { offerVanosAxes(vanosOfferedAxes); }, [offerVanosAxes, vanosOfferedAxes]);
   const coworkSteps = coworkPlan?.body.kind === 'plan' ? coworkPlan.body.steps : null;
   const coworkCounts = useMemo(() => stepCounts(notebook.entries, workspaceRun), [notebook.entries, workspaceRun]);
   const dialogLang = useDialogLang();
@@ -4592,6 +4603,15 @@ export default function Home() {
     if (missing.length) return `START TUNE would ask first, because ${missing.join(', ')} is not in the car. Write it, or start from the screen.`;
     return null;
   };
+  // The VANOS work's "what next, and start it" (hooks/useVanosFlow.ts): the FIELD TEST screen and
+  // the assistant start a test through the same two moves, so the driver's yes needs no press
+  // (owner, 2026-12-23). A write is not among them.
+  const vanosFlow = useVanosFlow({
+    camTest, tabs: vanosTabs, hasBin: !!vanosCarBytes,
+    connected: dmeLink.state === 'connected' || dmeLink.state === 'tuning',
+    record: { running: dmeLink.state === 'tuning', refusal: startRefusal, start: () => { void handleStartTune(); } },
+    clearVanos: dmeLink.state === 'connected' ? dmeLink.resetVanosAdaptations : null,
+  });
   /** The samples the assistant reads: the live run while one records, else the loaded log in seconds. */
   const facadeSamples = (): { points: readonly LogDataPoint[]; live: boolean; nowLogTime: number } | null => {
     const pts = liveRun.samplesRef.current;
@@ -4723,6 +4743,36 @@ export default function Home() {
       return null;
     },
     disconnect: async () => { await dmeLink.disconnect(); },
+    // A write made ready by voice (owner, 2026-12-23): the same switches the manifest has, turned
+    // on after the driver's yes, and the WRITE ring brought forward. Nothing here writes; WRITE is
+    // a person's press. RESET ADAPT is the dialog's own sequence (read, clear, read back, record).
+    writePrep: () => (patchStatus ? {
+      patches: () => {
+        const missing = missingPatches(LOG_PROFILES[logProcess], { patched: bytesPatched, tankVentShut: bytesTankVentShut });
+        return [
+          { id: 'patch' as const, on: applyPatch, inCar: bytesPatched, needed: missing.length > 0 },
+          // The VANOS work asks for it with PATCH (Motion design §3.9.1): λ stays closed-loop at full load.
+          { id: 'wot_th' as const, on: applyWotDisable, inCar: patchStatus.wotDisabled, needed: logProcess === 'VANOS' && !patchStatus.wotDisabled },
+        ];
+      },
+      setPatchOn: (id) => {
+        if (id === 'patch') { setApplyPatch(true); setApplyTankVentDisable(true); setApplyRfKorrHold(true); } else setApplyWotDisable(true);
+      },
+      alphaN: () => (newMap ? { cells: coverage.flat().filter(c => c.state === 'written').length, on: binaryFileState.writeVe } : null),
+      setAlphaNOn: () => { setWriteAlphaN(true); },
+      showWrite: () => { setNarrowPane('dash'); },
+      resetRefusal: () => (dmeLink.state === 'connected' ? null
+        : dmeLink.state === 'tuning' ? 'A log is recording. The adaptations are reset with the record stopped.'
+          : dmeLink.state === 'disconnected' ? 'Not connected. After a write: key off, 10 s, key on, then tuner_connect.'
+            : `The link is busy (${dmeLink.state}). Wait until it is idle.`),
+      resetAdaptations: async () => {
+        const before = await dmeLink.readAdaptations();
+        const after = await dmeLink.resetAdaptations();
+        if (!after) return null;
+        if (before) await handleAdaptationResetComplete(before, after);
+        return after;
+      },
+    } : null),
     // MONITORING ACW in this same window: the launcher's asset links name both builds, so it stays
     // full screen. Not over a running log or unsaved work; the cable is released first so MONITORING
     // can take it.
@@ -4958,6 +5008,22 @@ export default function Home() {
       sessionId: () => activeSessionId,
       loadRuns: vanosLoadRuns,
       checkAfterWrite: () => vanosChange.checkAfterWrite,
+      setToday: (today) => { vanosTabs.setToday(today); },
+      // CHANGE, asked the way the DIFFERENCE screen asks it (VanosDifference: the write rule with the
+      // simulation's cells), so the voice's write data is the screen's.
+      change: () => {
+        const all = camTest.stepResults();
+        const sim = vanosTabs.testFill ? { fill: vanosTabs.testFill, steps: vanosTabs.stepsVsSim() } : null;
+        return {
+          list: () => vanosChange.writeCells(all, sim),
+          take: (cam) => vanosChange.takeWriteCells(vanosChange.writeCells(all, sim), cam),
+          plan: () => vanosChange.plan,
+          armable: () => vanosChange.armable,
+          armed: () => vanosChange.armed,
+          setArmed: (on) => { vanosChange.setArmed(on); },
+        };
+      },
+      flow: () => vanosFlow.live,
       cam: () => ({
         state: () => camTest.controller.state,
         // As the simulation is compared with them: against the table before a write when the

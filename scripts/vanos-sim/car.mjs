@@ -169,7 +169,12 @@ export class SimCar {
      * A sample comes every 0.43 s (the July drives: median 0.426 s; it was 0.35 here until 2026-12-22).
      */
     constructor({ base, truth, seed = 7, sessionTimeoutMs = 2500, camRateDegS = 80, pollingHolds = true, samplePeriodMs = 430,
-        lanes = { stftLagMs: 300, engineLagMs: 200, camLagMs: 100, ignitionEvery: 8 }, integrator = INTEGRATOR, sensorDelayMs = 300 }) {
+        lanes = { stftLagMs: 300, engineLagMs: 200, camLagMs: 100, ignitionEvery: 8 }, integrator = INTEGRATOR, sensorDelayMs = 300, vin = 'SIMCAR00000000001' }) {
+        // What this car's DME says it is. Not a real number: the page compares it and shows it to nobody.
+        this.vin = vin;
+        // After a flash the DME answers no logon until the key was off and on again (assumed here:
+        // the app tells the owner to cycle the key and drops the link, page.tsx after a write).
+        this.awaitsKeyCycle = false;
         this.base = base.slice();
         this.baseMaps = { intake: readVanosMap(this.base, 'intake'), exhaust: readVanosMap(this.base, 'exhaust') };
         this.baseRf = readRfGrid(this.base);
@@ -203,6 +208,7 @@ export class SimCar {
 
     /** Key OFF and ON again: the diagnostic session and any override end, the integrators start from 1. */
     keyCycle() {
+        this.awaitsKeyCycle = false;
         this.cmd = { intake: null, exhaust: null };
         this.stft = [1, 1]; this.sawLean = [null, null]; this.delay = [];
         this.events.push({ t: this.t, what: 'key off / on' });
@@ -215,13 +221,21 @@ export class SimCar {
         return { fields: Object.entries(this.vanosAdapt).map(([name, value]) => ({ name, group: 'VANOS', value })) };
     }
 
+    /** The DS2 job behind RESET ADAPT: the mixture adaptations cleared and read back. The VANOS
+     *  adaptations are not among them (AdaptationResetDialog). */
+    async clearTuneAdaptations() {
+        if (!this.linkUp || this.awaitsKeyCycle) throw new Error('link lost');
+        this.events.push({ t: this.t, what: 'mixture adaptations reset' });
+        return { at: this.t, readings: ['ltft_add_1', 'ltft_add_2', 'ltft_mul_1', 'ltft_mul_2'].map(symbol => ({ symbol, label: symbol, unit: '', group: 'MIXTURE', value: 0, cleared: 0 })) };
+    }
+
     /** The bytes the DME now runs. */
     flash(bytes) {
         this.image = Uint8Array.from(bytes);
         this.maps = { intake: readVanosMap(this.image, 'intake'), exhaust: readVanosMap(this.image, 'exhaust') };
         this.rf = readRfGrid(this.image);
         this.curves = readRfPtKorrCurves(this.image.buffer.slice(this.image.byteOffset, this.image.byteOffset + this.image.byteLength));
-        this.events?.push({ t: this.t, what: 'flash' });
+        if (this.events) { this.events.push({ t: this.t, what: 'flash' }); this.awaitsKeyCycle = true; }
     }
     readback() { return this.image.slice(); }
 

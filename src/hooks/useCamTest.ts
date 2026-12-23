@@ -33,29 +33,87 @@ import { cellAngle } from '@/lib/vanos/follow';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 
 const IGNITION_KEYS = ['ignitionAngle1', 'ignitionAngle2', 'ignitionAngle3', 'ignitionAngle4', 'ignitionAngle5', 'ignitionAngle6'] as const;
-/** Per car: { [carKey]: IdleTestRecord }. */
-const IDLE_TEST_KEY = 'tuner.vanos.idleTest.v2';
+/** Per car: { [carKey]: IdleRecord }. Version 2 held one hand-confirmed record (① – ④ ticked on
+ *  the screen); it was never made on a car and is dropped. */
+const IDLE_TEST_KEY = 'tuner.vanos.idleTest.v3';
 /** Per car: { [carKey]: FollowCheckRecord } — the first road run (design 0.13 §3.5). */
 const FOLLOW_CHECK_KEY = 'tuner.vanos.followCheck.v1';
-/** The one record kept for the whole browser until 2026-12-21: not tied to a car, so dropped. */
-const IDLE_TEST_LEGACY_KEY = 'tuner.vanos.idleTest';
+/** Earlier records: one for the whole browser (until 2026-12-21), then the hand-confirmed one. */
+const IDLE_TEST_OLD_KEYS = ['tuner.vanos.idleTest', 'tuner.vanos.idleTest.v2'];
 
-/** What the first idle test found (design §3.5 ① – ④). */
-export interface IdleTestRecord {
+/**
+ * One try of the parked test (design §3.5 "最初の一回"): the app moved the intake cam 5°, saw it
+ * arrive, let go, and timed the return. Kept by the app when the try ends; nobody ticks anything.
+ */
+export interface IdleTry {
     at: string;
-    /** ① the command was accepted and the cam moved to it. */
-    moved: boolean;
-    /** ② seconds from the stop to the confirmed return. */
-    returnSeconds: number | null;
-    /** ③ which rung brought it back while the record kept polling. */
+    /** How this try let go first: by stopping the keep-alive, or (the second try) by ending the
+     *  diagnostic mode at once. */
+    way: 'keepAliveStopped' | 'diagnosticEnded';
+    /** What brought the cams back; null when the return was not confirmed. */
     releasedBy: CamState['releasedBy'];
-    /** ④ pulling the cable / closing the tab let go of the cams (seen from another device). */
-    unplugReleases: boolean;
-    /** ②' seconds from the rung that worked (③) to the confirmed return: how quickly this car lets
-     *  go of a hold. The follow form needs it within 1.5 s (design 0.13 §3.5); a record without it
-     *  (made before 2026-12-22) has not measured it. */
-    rungSeconds?: number | null;
+    /** From the stop to the confirmed return, s. */
+    totalS: number | null;
+    /** From the way that worked to the confirmed return, s: what the 1.5 s is asked of. */
+    rungS: number | null;
+    /** Of `rungS`: until the DME dropped the command, and from there until the cam was back. */
+    dmeReleaseS: number | null;
+    camMoveS: number | null;
 }
+
+/** What the parked test has found about one car. */
+export interface IdleRecord {
+    tries: IdleTry[];
+    /** When the VANOS adaptations were cleared for the test (once, before the first try). */
+    adaptationsClearedAt: string | null;
+    /** The cable pulled while the cam was held: whether the DME had let go when the app looked
+     *  again, and how long after the pull that was. Asked only of a car that lets go by ending the
+     *  diagnostic mode (see `needsUnplugCheck`). */
+    unplug: { at: string; released: boolean; seconds: number | null } | null;
+}
+
+export type IdleState = 'todo' | 'passed' | 'slowOnce' | 'slowTwice';
+
+/** The way a try let go within the time the follow form needs (1.5 s); null when it took longer. */
+function quickOfTry(t: IdleTry | undefined): 'keepAliveStopped' | 'diagnosticEnded' | null {
+    if (!t || t.rungS === null || t.rungS * 1000 > CAM_CONTROLLER_DEFAULTS.followReleaseMaxMs) return null;
+    return t.releasedBy === 'keepAliveStopped' || t.releasedBy === 'diagnosticEnded' ? t.releasedBy : null;
+}
+
+/** How this car lets go of a hold quickly: the last try's way, when it was within 1.5 s. */
+export function quickReleaseOf(rec: IdleRecord | null): 'keepAliveStopped' | 'diagnosticEnded' | null {
+    return quickOfTry(rec?.tries[rec.tries.length - 1]);
+}
+
+/**
+ * Where the parked test stands (owner, 2026-12-23: 「こうなった場合次はどうするのですか？」): not done;
+ * passed; slow once — the next try lets go the other way; slow twice — no road test on this car
+ * until the cause is found (a new series may be started after that).
+ */
+export function idleStateOf(rec: IdleRecord | null): IdleState {
+    const n = rec?.tries.length ?? 0;
+    if (!rec || n === 0) return 'todo';
+    return quickReleaseOf(rec) ? 'passed' : n === 1 ? 'slowOnce' : 'slowTwice';
+}
+
+/**
+ * Whether the cable has to be pulled once on this car before a road test (design §3.5 ④).
+ *
+ * A car that lets go when the keep-alive stops — with the record still polling — lets go the same
+ * way when the cable falls out: the DME then gets neither (an inference from the same mechanism,
+ * not a separate measurement). A car that lets go only when the diagnostic mode is ended has not
+ * shown what it does when nothing ends it, so there the pull is measured.
+ */
+export function needsUnplugCheck(rec: IdleRecord | null): boolean {
+    return quickReleaseOf(rec) === 'diagnosticEnded' && !rec?.unplug;
+}
+/** The cable was pulled and the DME still held the cam when the app looked again: no road test. */
+export function unplugFailed(rec: IdleRecord | null): boolean {
+    return quickReleaseOf(rec) === 'diagnosticEnded' && rec?.unplug?.released === false;
+}
+
+/** The parked test passed and nothing else is owed before a command goes out on the road. */
+export const idlePassedFor = (rec: IdleRecord | null) => idleStateOf(rec) === 'passed' && !needsUnplugCheck(rec) && !unplugFailed(rec);
 
 /** A running part-load plan's count of passes at its current stage (`followProgress`). */
 export interface FollowProgress {
@@ -113,6 +171,18 @@ class CamTestHost {
     /** How this car lets go of a hold quickly (the idle test), and whether its first road run passed. */
     private quick: 'keepAliveStopped' | 'diagnosticEnded' | null = null;
     private followOk = false;
+    /** The parked test in hand (useVanosFlow sets it before the plan is armed): how this try lets go
+     *  first, or 'unplug' — the cable is about to be pulled, and that stop is not a try. */
+    private idleRun: IdleTry['way'] | 'unplug' | null = null;
+    private idleArrived = false;
+    /** The try that ended last on this page (the flow reads it the moment the stop returns, before
+     *  the kept record has re-rendered). */
+    lastTry: IdleTry | null = null;
+    private idleTryListeners = new Set<(t: IdleTry) => void>();
+    /** Stretches of following the driver took back ("いまのは前が詰まった。なしにして"): their samples
+     *  stay, marked, and no result is read from them until they are put back. */
+    private undoneStretches: string[] = [];
+    private undoneListeners = new Set<() => void>();
     /** The samples taken while following a copy (passResult.ts reads the part-load results off
      *  them), the plan they belong to, and when the last one came (the record's period). */
     private followSamples: PassSample[] = [];
@@ -121,8 +191,6 @@ class CamTestHost {
     private lastFollowAt: number | null = null;
     private followCheckListeners = new Set<(r: FollowCheckRecord) => void>();
     private listeners = new Set<(s: CamState) => void>();
-    private idleMovedListeners = new Set<() => void>();
-    private idleReturnListeners = new Set<(r: IdleReturn) => void>();
     readonly controller: CamTestController;
     /** What step 1 measured (lib/vanos/stepResult): the samples with their λ integrators (~25 min
      *  at four samples a second), and when each step was held. Kept across plans: RESULT grades a
@@ -155,6 +223,7 @@ class CamTestHost {
             // tables the car holds now (design §3.5).
             partLoadCompared: (cam: Cam, rpm: number) => this.partLoadCompared(cam, rpm),
             quickRelease: () => this.quick,
+            releaseWith: () => (this.idleRun === 'unplug' ? null : this.idleRun),
             followChecked: () => this.followOk,
             onChange: next => {
                 if (next.plan !== prev?.plan) { this.planSeq++; this.followPeriods = []; this.lastFollowAt = null; }
@@ -163,11 +232,22 @@ class CamTestHost {
                 // step was sent, when it arrived and how it stopped.
                 if (this.mark && prev) this.markTransition(prev, next, this.mark);
                 if (prev) this.trackSteps(prev, next);
-                if (next.plan?.kind === 'idle' && next.phase === 'holding') this.idleMovedListeners.forEach(f => f());
-                if (next.plan?.kind === 'idle' && next.phase === 'stopped' && prev?.phase !== 'stopped'
-                    && (next.releasedBy === 'keepAliveStopped' || next.releasedBy === 'diagnosticEnded')) {
-                    const r: IdleReturn = { releasedBy: next.releasedBy, releasedAfterMs: next.releasedAfterMs, releasedRungMs: next.releasedRungMs };
-                    this.idleReturnListeners.forEach(f => f(r));
+                if (next.plan?.kind === 'idle' && next.phase === 'holding') this.idleArrived = true;
+                // A try of the parked test ended: the cam had arrived, and the stop ladder is done
+                // (back on the map, or left following the map because nothing let go).
+                const ended = next.phase === 'stopped' || next.phase === 'mapFollow';
+                if (next.plan?.kind === 'idle' && ended && prev && prev.phase !== next.phase && this.idleArrived && this.idleRun && this.idleRun !== 'unplug') {
+                    const s1 = (ms: number | null) => (ms === null ? null : ms / 1000);
+                    const back = next.phase === 'stopped' && next.releasedBy !== null && next.releasedBy !== 'none';
+                    const t: IdleTry = {
+                        at: new Date().toISOString(), way: this.idleRun, releasedBy: back ? next.releasedBy : null,
+                        totalS: back ? s1(next.releasedAfterMs) : null, rungS: back ? s1(next.releasedRungMs) : null,
+                        dmeReleaseS: back ? s1(next.releasedOverrideMs) : null,
+                        camMoveS: back && next.releasedRungMs !== null && next.releasedOverrideMs !== null ? (next.releasedRungMs - next.releasedOverrideMs) / 1000 : null,
+                    };
+                    this.idleRun = null;
+                    this.lastTry = t;
+                    this.idleTryListeners.forEach(f => f(t));
                 }
                 prev = next;
                 this.listeners.forEach(f => f(next));
@@ -199,12 +279,53 @@ class CamTestHost {
     }
     setMark(mark: ((text: string) => void) | undefined) { this.mark = mark; }
 
-    subscribe(f: (s: CamState) => void, moved: () => void, returned: (r: IdleReturn) => void, followChecked: (r: FollowCheckRecord) => void): () => void {
+    subscribe(f: (s: CamState) => void, idleTry: (t: IdleTry) => void, followChecked: (r: FollowCheckRecord) => void, undone: () => void): () => void {
         this.listeners.add(f);
-        this.idleMovedListeners.add(moved);
-        this.idleReturnListeners.add(returned);
+        this.idleTryListeners.add(idleTry);
         this.followCheckListeners.add(followChecked);
-        return () => { this.listeners.delete(f); this.idleMovedListeners.delete(moved); this.idleReturnListeners.delete(returned); this.followCheckListeners.delete(followChecked); };
+        this.undoneListeners.add(undone);
+        return () => { this.listeners.delete(f); this.idleTryListeners.delete(idleTry); this.followCheckListeners.delete(followChecked); this.undoneListeners.delete(undone); };
+    }
+
+    /** The parked test is about to arm its plan: how this one lets go first ('unplug': the cable
+     *  will be pulled). Null when the flow gives it up before a plan was armed. */
+    beginIdle(run: IdleTry['way'] | 'unplug' | null) { this.idleRun = run; this.idleArrived = false; this.lastTry = null; }
+
+    /** The samples results are read from: all but the stretches taken back. */
+    private counted(): PassSample[] {
+        return this.undoneStretches.length ? this.followSamples.filter(s => !this.undoneStretches.includes(s.stretch)) : this.followSamples;
+    }
+    /**
+     * Takes back the last stretch of following that is still counted — the acceleration the driver
+     * says was spoiled. A mark, not a deletion: `restoreLast` puts it back. Null when there is none.
+     */
+    undoLast(): UndoneStretch | null {
+        const last = [...this.followSamples].reverse().find(s => !this.undoneStretches.includes(s.stretch));
+        if (!last) return null;
+        this.undoneStretches.push(last.stretch);
+        this.undoneListeners.forEach(f => f());
+        return this.undone();
+    }
+    /** Puts back the stretch taken back last. Null when none is taken back. */
+    restoreLast(): UndoneStretch | null {
+        const was = this.undone();
+        if (!was) return null;
+        this.undoneStretches.pop();
+        this.undoneListeners.forEach(f => f());
+        return was;
+    }
+    /** The stretch taken back last, as the screen and the assistant say it; null when none is. */
+    undone(): UndoneStretch | null {
+        const key = this.undoneStretches[this.undoneStretches.length - 1];
+        const of = key ? this.followSamples.filter(s => s.stretch === key) : [];
+        if (!of.length) return null;
+        const rpm = of.map(s => s.rpm), ro = of.map(s => s.ro);
+        const cells = new Map<string, { rpm: number; ro: number }>();
+        for (const s of of) if (s.cell) cells.set(`${s.cell.rpm}:${s.cell.ro}`, { rpm: s.cell.rpm, ro: s.cell.ro });
+        return {
+            step: of[0].step, cam: of[0].cam, samples: of.length,
+            rpm: [Math.min(...rpm), Math.max(...rpm)], ro: [Math.min(...ro), Math.max(...ro)], cells: [...cells.values()],
+        };
     }
 
     /** A plan that only follows the car's own map has ended: what the first road run measured. */
@@ -301,10 +422,10 @@ class CamTestHost {
     }
     /** Held and pulled steps (stepResult.ts), then the part-load results read by visits (passResult.ts). */
     results(): StepRatio[] {
-        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now()), ...passResults(this.followSamples)];
+        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now()), ...passResults(this.counted())];
     }
     /** The samples taken while following, for a screen that shows the visits so far. */
-    passSamples(): readonly PassSample[] { return this.followSamples; }
+    passSamples(): readonly PassSample[] { return this.counted(); }
     /**
      * While a part-load plan runs: how many separate times each of its places has been passed at the
      * stage it is on, and how many places have the three a result needs. What the screen and the
@@ -314,7 +435,7 @@ class CamTestHost {
         const st = this.controller.state;
         const spec = st.plan?.kind === 'follow' ? st.plan.follow : undefined;
         if (!spec || st.step < 1) return null;
-        const seen = stepVisits(this.followSamples, `${this.planSeq}:`, st.step);
+        const seen = stepVisits(this.counted(), `${this.planSeq}:`, st.step);
         const need = PASS_RESULT_DEFAULTS.minVisits;
         const places = spec.cells.map(c => ({
             rpm: c.rpm, ro: c.ro,
@@ -353,23 +474,16 @@ class CamTestHost {
     }
 }
 
-/**
- * ② and ③ of the idle test: the last stop of an idle plan that was confirmed back on the map, and
- * by which rung. Kept apart from the controller's state because ④ (pulling the cable) is a stop too,
- * one that cannot confirm anything: read off the state, it wiped ② and ③ and the record could not be
- * saved without doing ① – ③ again (workflow simulation, verify:vanos-workflow 2.9).
- */
-export interface IdleReturn { releasedBy: 'keepAliveStopped' | 'diagnosticEnded'; releasedAfterMs: number | null; releasedRungMs: number | null }
-
-/** The rung by which this car lets go of a hold within the time the follow form needs; null when
- *  the idle test has not measured it, or it took longer. */
-export function quickReleaseOf(rec: IdleTestRecord | null): 'keepAliveStopped' | 'diagnosticEnded' | null {
-    if (!rec || !passed(rec) || typeof rec.rungSeconds !== 'number') return null;
-    if (rec.rungSeconds * 1000 > CAM_CONTROLLER_DEFAULTS.followReleaseMaxMs) return null;
-    return rec.releasedBy === 'keepAliveStopped' || rec.releasedBy === 'diagnosticEnded' ? rec.releasedBy : null;
+/** A stretch of following taken back: where it was, so it can be read back to the driver. */
+export interface UndoneStretch {
+    step: number;
+    cam: Cam;
+    samples: number;
+    rpm: [number, number];
+    ro: [number, number];
+    /** The plan's cells the stretch counted for. */
+    cells: { rpm: number; ro: number }[];
 }
-
-const passed = (rec: IdleTestRecord) => rec.moved && !!rec.releasedBy && rec.releasedBy !== 'none' && rec.unplugReleases;
 
 function loadPerCar<T>(key: string): Record<string, T> {
     try {
@@ -378,7 +492,8 @@ function loadPerCar<T>(key: string): Record<string, T> {
         return v && typeof v === 'object' ? (v as Record<string, T>) : {};
     } catch { return {}; }
 }
-const loadIdleTests = () => loadPerCar<IdleTestRecord>(IDLE_TEST_KEY);
+const loadIdleTests = () => loadPerCar<IdleRecord>(IDLE_TEST_KEY);
+const NO_IDLE: IdleRecord = { tries: [], adaptationsClearedAt: null, unplug: null };
 const loadFollowChecks = () => loadPerCar<FollowCheckRecord>(FOLLOW_CHECK_KEY);
 
 /**
@@ -402,9 +517,6 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
     useEffect(() => { host.setMark(onMark); }, [host, onMark]);
 
     const [state, setState] = useState<CamState>(() => ctl.state);
-    /** ① of the idle test: an idle plan's step arrived at least once since this page opened. */
-    const [idleMoved, setIdleMoved] = useState(false);
-    const [idleReturn, setIdleReturn] = useState<IdleReturn | null>(null);
     const [followChecks, setFollowChecks] = useState<Record<string, FollowCheckRecord>>(loadFollowChecks);
     // The first road run's record is kept for the car as soon as the run ends. A pass is not
     // taken away by a later run that fell short (a short second drive is not a worse car).
@@ -417,18 +529,36 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
             return next;
         });
     }, [carKey]);
-    useEffect(() => host.subscribe(setState, () => setIdleMoved(true), setIdleReturn, keepFollowCheck), [host, keepFollowCheck]);
 
-    const [idleTests, setIdleTests] = useState<Record<string, IdleTestRecord>>(loadIdleTests);
+    const [idleTests, setIdleTests] = useState<Record<string, IdleRecord>>(loadIdleTests);
     useEffect(() => {
-        try { localStorage.removeItem(IDLE_TEST_LEGACY_KEY); } catch { /* private mode */ }
+        try { for (const k of IDLE_TEST_OLD_KEYS) localStorage.removeItem(k); } catch { /* private mode */ }
     }, []);
-    const idleTest = carKey ? idleTests[carKey] ?? null : null;
+    /** Changes what is kept about this car's parked test. */
+    const keepIdle = useCallback((change: (rec: IdleRecord) => IdleRecord) => {
+        if (!carKey) return;
+        setIdleTests(prev => {
+            const next = { ...prev, [carKey]: change(prev[carKey] ?? NO_IDLE) };
+            try { localStorage.setItem(IDLE_TEST_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+            return next;
+        });
+    }, [carKey]);
+    // A try is kept the moment it ends. After two slow tries the next one starts a new series (the
+    // owner looked for the cause and tests again).
+    const keepIdleTry = useCallback((t: IdleTry) => {
+        keepIdle(rec => ({ ...rec, tries: idleStateOf(rec) === 'slowOnce' ? [...rec.tries, t] : [t], ...(idleStateOf(rec) === 'slowOnce' ? {} : { unplug: null }) }));
+    }, [keepIdle]);
+    const [undone, setUndone] = useState<UndoneStretch | null>(null);
+    useEffect(() => host.subscribe(setState, keepIdleTry, keepFollowCheck, () => setUndone(host.undone())), [host, keepIdleTry, keepFollowCheck]);
+
+    const idle = carKey ? idleTests[carKey] ?? null : null;
+    const idlePassed = idlePassedFor(idle);
     // The pass is this car's: opening another car's session takes it away until that car is tested.
-    useEffect(() => { ctl.setIdleTestPassed(!!idleTest && passed(idleTest)); }, [ctl, idleTest]);
-    const quickRelease = quickReleaseOf(idleTest);
+    useEffect(() => { ctl.setIdleTestPassed(idlePassed); }, [ctl, idlePassed]);
+    const quickRelease = quickReleaseOf(idle);
     const followCheck = carKey ? followChecks[carKey] ?? null : null;
-    useEffect(() => { host.setCar(quickRelease, !!followCheck?.passed); }, [host, quickRelease, followCheck]);
+    // A road command needs the whole parked test, the pulled cable included where it is owed.
+    useEffect(() => { host.setCar(idlePassed ? quickRelease : null, !!followCheck?.passed); }, [host, idlePassed, quickRelease, followCheck]);
 
     // The page going away (the app closed, a reload) stops the timers; the DME drops the override
     // itself once the session is gone.
@@ -445,14 +575,10 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
      *  by the DME, and the controller must not go on believing it holds an angle. */
     const onLinkLost = useCallback(() => { ctl.onLinkLost(); }, [ctl]);
 
-    const saveIdleTest = useCallback((rec: IdleTestRecord) => {
-        if (!carKey) return;
-        setIdleTests(prev => {
-            const next = { ...prev, [carKey]: rec };
-            try { localStorage.setItem(IDLE_TEST_KEY, JSON.stringify(next)); } catch { /* private mode */ }
-            return next;
-        });
-    }, [carKey]);
+    const beginIdle = useCallback((run: IdleTry['way'] | 'unplug' | null) => { host.beginIdle(run); }, [host]);
+    const lastIdleTry = useCallback(() => host.lastTry, [host]);
+    const undoLast = useCallback(() => host.undoLast(), [host]);
+    const restoreLast = useCallback(() => host.restoreLast(), [host]);
 
     const latest = useCallback(() => host.latest, [host]);
     const stepResults = useCallback(() => host.results(), [host]);
@@ -462,9 +588,10 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
     const mapSideAt = useCallback((t: string, rpm: number, ro: number) => host.mapSideAt(t, rpm, ro), [host]);
 
     return {
-        controller: ctl, state, latest, stepResults, passSamples, followProgress, partLoadCompared, mapSideAt, maps, idleMoved, idleReturn, idleTest,
-        idlePassed: !!idleTest && passed(idleTest), quickRelease, followCheck, followChecked: !!followCheck?.passed,
-        hasCar: !!carKey, saveIdleTest, onSample, onRecordEnd, onLinkLost,
+        controller: ctl, state, latest, stepResults, passSamples, followProgress, partLoadCompared, mapSideAt, maps,
+        idle, idleState: idleStateOf(idle), idlePassed, needsUnplugCheck: needsUnplugCheck(idle), unplugFailed: unplugFailed(idle), quickRelease, beginIdle, lastIdleTry, keepIdle,
+        followCheck, followChecked: !!followCheck?.passed, undone, undoLast, restoreLast,
+        hasCar: !!carKey, onSample, onRecordEnd, onLinkLost,
     };
 }
 

@@ -12,6 +12,10 @@
  *     parked test not passed         -> idleTest       CHECK
  *       slow the first way           -> idleRetry      CHECK again, letting go the other way
  *       slow both ways               -> releaseSlow    no road test; SAVE and look at it at the desk
+ *       lets go only when the        -> unplugCheck    the cable is pulled once while the cam is held
+ *       diagnostic mode is ended                       (useCamTest `needsUnplugCheck`)
+ *       held on after the pull       -> unplugFailed   no road test: nothing lets go of the cam when
+ *                                                      the cable falls out
  *     first road run not passed      -> followCheck    START, no angle changed
  *     cells of this driving          -> measure        START
  *     none                           -> nothingToday   drive and record more
@@ -19,7 +23,7 @@
 
 export type FlowStep =
     | 'bin' | 'simulation' | 'mismatch' | 'record'
-    | 'idleTest' | 'idleRetry' | 'releaseSlow'
+    | 'idleTest' | 'idleRetry' | 'releaseSlow' | 'unplugCheck' | 'unplugFailed'
     | 'followCheck' | 'measure' | 'nothingToday';
 
 export interface FlowFacts {
@@ -31,6 +35,11 @@ export interface FlowFacts {
     hasDriving: boolean;
     /** The parked test: passed only when the cam was back within the limit. */
     idle: 'todo' | 'passed' | 'slowOnce' | 'slowTwice';
+    /** The pulled-cable check is still owed on this car (only where the parked test passed by
+     *  ending the diagnostic mode). */
+    unplugOwed: boolean;
+    /** The cable was pulled and the DME had not let go of the cam when the app looked again. */
+    unplugFailed: boolean;
     /** The first road run (no angle changed) passed on this car. */
     followChecked: boolean;
     /** Test cells this driving reaches. */
@@ -45,6 +54,8 @@ export function flowStep(f: FlowFacts): FlowStep {
     if (f.idle === 'todo') return 'idleTest';
     if (f.idle === 'slowOnce') return 'idleRetry';
     if (f.idle === 'slowTwice') return 'releaseSlow';
+    if (f.unplugFailed) return 'unplugFailed';
+    if (f.unplugOwed) return 'unplugCheck';
     if (f.cells === 0) return 'nothingToday';
     return f.followChecked ? 'measure' : 'followCheck';
 }

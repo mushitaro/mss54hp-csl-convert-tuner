@@ -175,6 +175,7 @@ function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt
         async keepAlive() { car.lastKa = t; return true; },
         async endDiagnosticMode() { if (release !== 'never') car.cmd = { intake: null, exhaust: null }; },
     };
+    const io = { quiet: false };
     function tick() {
         t += 100;
         for (const [k, tm] of timers) if (t >= tm.due) { tm.due += tm.ms; tm.fn(); void k; }
@@ -184,6 +185,7 @@ function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt
             const d = target - car.pos[cam];
             car.pos[cam] += Math.abs(d) <= 8 ? d : Math.sign(d) * 8;
         }
+        if (io.quiet) return;   // no samples reach the app (the link is gone, or no record runs)
         ctl.onSample({
             rpm: car.rpm, rawLoad: car.load, coolantTemp: car.coolant, vehicleSpeed: car.speed, exhaustTemp: 400,
             stft1: car.lambda, stft2: car.lambda,
@@ -202,7 +204,7 @@ function world({ release = 'keepAlive', ignore = false, refuseAt = null, throwAt
     };
     const ctl = new CamTestController(deps, opts, false);
     const run = async (ms) => { for (let e = 0; e < ms; e += 100) { tick(); await null; } };
-    return { ctl, car, sent, timers, run, link, now: () => t };
+    return { ctl, car, sent, timers, run, link, io, now: () => t };
 }
 
 const idle = { kind: 'idle', steps: [{ n: 1, intake: 40, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: 40, exhaust: 20, moveMaxRo: 5 }] };
@@ -322,9 +324,36 @@ const inPlan = (sent, plan, map) => sent.filter(s => !s.follow).every(s => plan.
     await w.run(300);
     w.ctl.arm(idle);
     await w.ctl.next(1);
+    w.io.quiet = true;
     w.ctl.onLinkLost();
     await w.run(200);
-    check('a lost link stops the keep-alive and says the return cannot be confirmed from here', w.ctl.state.stopReason === 'linkLost' && w.timers.size === 0 && /確かめられません/.test(w.ctl.state.message));
+    check('a lost link stops the keep-alive and says the return cannot be confirmed from here', w.ctl.state.stopReason === 'linkLost' && w.timers.size === 0 && /確かめられません/.test(w.ctl.state.message)
+        && w.ctl.state.seenLater === null);
+    // The link is back and a record runs again: the samples say what the car did (2026-12-23).
+    await w.run(2600);
+    w.io.quiet = false;
+    await w.run(300);
+    check('…and when samples come again, two in a row with no override and the cams on the map are "seen back later"', w.ctl.state.phase === 'stopped' && w.ctl.state.seenLater === 'back'
+        && w.ctl.state.releasedBy === null && /戻っていることを確かめました/.test(w.ctl.state.message), w.ctl.state.message);
+}
+
+{
+    // A car that keeps the command when nothing reaches it: seen when the samples come again, and
+    // the diagnostic mode is ended then.
+    const w = world({ release: 'diag' });
+    await w.run(300);
+    w.ctl.arm(idle);
+    await w.ctl.next(1);
+    w.io.quiet = true;
+    w.ctl.onLinkLost();
+    await w.run(3000);
+    const heldWhileAway = w.car.cmd.intake !== null;
+    w.io.quiet = false;
+    await w.run(300);
+    const sawHeld = w.ctl.state.seenLater;
+    await w.run(400);
+    check('a car still holding the cam when samples come again has its diagnostic mode ended, and the account says so', heldWhileAway && (sawHeld === 'held' || sawHeld === 'heldThenBack')
+        && w.car.cmd.intake === null && w.ctl.state.seenLater === 'heldThenBack' && /診断モードを終えました/.test(w.ctl.state.message), `${sawHeld} → ${w.ctl.state.seenLater}: ${w.ctl.state.message}`);
 }
 
 {
@@ -332,6 +361,7 @@ const inPlan = (sent, plan, map) => sent.filter(s => !s.follow).every(s => plan.
     await w.run(300);
     w.ctl.arm(idle);
     await w.ctl.next(1);
+    w.io.quiet = true;
     w.ctl.onRecordEnded();
     await w.run(200);
     check('the record ending while held ends the diagnostic mode, and says the return was not seen', w.ctl.state.stopReason === 'recordEnded'

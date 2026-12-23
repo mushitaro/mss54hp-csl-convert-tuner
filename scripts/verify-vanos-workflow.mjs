@@ -56,9 +56,12 @@ const { scoreSteps, BETWEEN_WORDS } = await import('../src/lib/vanos/score.ts');
 const { compareTest, followPlanFor } = await import('../src/lib/vanos/estimateV2.ts');
 const { CHANGE_TABLES } = await import('../src/lib/vanos/change.ts');
 const { readVanosMap, vanosMapTarget } = await import('../src/lib/vanos/vanosMaps.ts');
-const { readRfGrid } = await import('../src/lib/vanos/change.ts');
+const { readRfGrid, reachedRfCells } = await import('../src/lib/vanos/change.ts');
 const { displayToDegKw } = await import('../src/lib/vanos/estimate.ts');
 const { TOOL_NAMES } = await import('../src/lib/bridge/tools.ts');
+const { readLogicPatches } = await import('../src/lib/binary-engine/patcher.ts');
+const { egtNotice } = await import('../src/lib/vanos/baseline.ts');
+const { STOP_LIMITS } = await import('../src/lib/vanos/camCommand.ts');
 
 const BASE = new Uint8Array(readFileSync(new URL('../public/mock/csl-0401-community-patch-v1.partial.bin', import.meta.url)));
 const reportPath = process.argv.includes('--report') ? process.argv[process.argv.indexOf('--report') + 1] : null;
@@ -73,30 +76,55 @@ function check(id, what, ok, got = '', expect = '') {
     results.push({ part, id, what, ok: !!ok, got: String(got), expect: String(expect) });
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${id} ${what}${got !== '' ? ` — ${got}` : ''}`);
 }
+/** A check this run could not make, said with the reason and counted apart: never counted as ok. */
+const notRun = [];
+function couldNot(id, what, why) {
+    notRun.push({ part, id, what, why });
+    console.log(`not run ${id} ${what} — ${why}`);
+}
 const r1 = (v) => (v === null || v === undefined ? '—' : (Math.round(v * 10) / 10).toString());
 const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 const pc = (v) => `${v > 0 ? '+' : ''}${r1(v)}`;
 const tablesOf = (img) => Object.values(CHANGE_TABLES).map(g => Buffer.from(img.slice(g.x, g.data + g.rows * g.cols * g.cell)).toString('hex')).join('|');
 
 // ── one world: a car, a page around it, a driver and a voice ──────────────────────────────────────
+const voices = [];
+/** `image`: what this car holds and the session's BASE was read from (the mock BIN unless given). */
 function world(opts = {}) {
-    const carOpts = { ...opts }; delete carOpts.sessionId;
-    const car = new SimCar({ base: BASE, truth: TRUTH, ...carOpts });
+    const carOpts = { ...opts }; delete carOpts.sessionId; delete carOpts.image;
+    const image = opts.image ?? BASE;
+    const car = new SimCar({ base: image, truth: TRUTH, ...carOpts });
     car.t = clock.now;   // the car's own clock is the page's
-    const page = new SimPage({ car, base: BASE, clock, ...(opts.sessionId ? { sessionId: opts.sessionId } : {}) });
-    return { car, page, dr: driver(car, clock), voice: new Voice(page, clock) };
+    const page = new SimPage({ car, base: image, clock, ...(opts.sessionId ? { sessionId: opts.sessionId } : {}) });
+    const voice = new Voice(page, clock);
+    voices.push({ voice, vin: car.vin });
+    return { car, page, dr: driver(car, clock), voice };
 }
-async function withEstimate(page) {
-    const est = buildEstimate(new Uint8Array(page.binaryBuffer), page.session);
+/** The simulation file in the session's notebook. `image`: the BIN the PC computed it on, when that
+ *  is not what the session holds; `ve`: a file that carries the VE table too (version 6). */
+async function withEstimate(page, { image = null, ve = false } = {}) {
+    const est = buildEstimate(image ?? new Uint8Array(page.binaryBuffer), page.session, { ve });
     await page.addNotebookEntry(notebookEntry(est, page.session));
     return est;
 }
-/** The person on the screen: arm a plan, parked. */
+/** The person on the screen: START with a plan, parked (the same controller the voice goes through). */
 async function armOnScreen(page, plan) { const out = page.cam.controller.arm(plan); await clock.flush(); return out; }
-/** A car whose first idle test was passed earlier, letting go of a hold in 0.6 s (what VanosCamTest's save button writes). */
+/** A car whose parked test was passed earlier: the cam back 0.4 s after the diagnostic mode was
+ *  ended, the cable pulled once and the DME seen to let go (what useVanosFlow keeps per car). */
 async function idlePassed(page) {
-    page.cam.saveIdleTest({ at: new Date().toISOString(), moved: true, returnSeconds: 1, rungSeconds: 0.6, releasedBy: 'diagnosticEnded', unplugReleases: true });
+    const at = new Date().toISOString();
+    page.cam.keepIdle(() => ({
+        tries: [{ at, way: 'keepAliveStopped', releasedBy: 'diagnosticEnded', totalS: 3.4, rungS: 0.4, dmeReleaseS: 0.2, camMoveS: 0.2 }],
+        adaptationsClearedAt: at, unplug: { at, released: true, seconds: 6 },
+    }));
     await clock.flush(); await page.rerender();
+}
+/** The driver's yes: the AI asks the app for the next test (and reads its answer out), then starts
+ *  it. `args`: a test named by the driver ("走行中の動作テストを") or a cam. */
+async function sayYes(w, args = {}) {
+    const prep = await w.voice.call('tuner_vanos_prepare', args);
+    const start = prep.prepared === true ? await w.voice.call('tuner_vanos_start', { confirmed: true }) : null;
+    return { prep, start };
 }
 /** A car whose first road run was passed earlier: the record useCamTest keeps per car, written before the page opens. */
 function followPassedEarlier(sessionId) {
@@ -119,11 +147,14 @@ await withEstimate(page);
 // ── 0  the simulation file on the session ─────────────────────────────────────────────────────────
 section('0 準備：シミュレーションのファイル');
 check('0.1', 'セッションのノートのシミュレーション（第 5 版）を VANOS のタブが読む', !!page.tabs.sim && page.tabs.sim.estimate.identity.version === 5, page.tabs.sim ? `第 ${page.tabs.sim.estimate.identity.version} 版` : 'なし');
-check('0.2', 'ファイルの二つの VANOS マップが、開いている BIN と同じ', page.tabs.matches === true, String(page.tabs.matches));
+check('0.2', 'シミュレーションがこの車のものかを、二つの VANOS マップ、VE テーブル、VIN で比べる。三つとも同じ（VE テーブルのバイトが無い第 5 版のファイルは、計算に使った BIN がこの端末にあるので、それで比べる）',
+    page.tabs.matches === true && page.tabs.match?.vin === true && page.tabs.match.veKnown && page.tabs.match.vanos.length === 0 && page.tabs.match.ve.length === 0,
+    `一致 ${page.tabs.matches}、VIN ${page.tabs.match?.vin === true ? '同じ' : page.tabs.match?.vin === false ? '違う' : '分からない'}、VE テーブル ${page.tabs.match?.veKnown ? '比べた' : '比べられない'}`);
 check('0.3', '試験のセルが十一並ぶ（吸気の部分負荷 8、排気の部分負荷 2、吸気の全開 1）', page.tabs.sim?.estimate.test.cells.length === 11, page.tabs.sim?.estimate.test.cells.map(c => `${c.rpm}/${c.ro} ${c.cam}`).join(', '));
-check('0.4', 'AI の道具に、計画をセットする・角度を選ぶ・書き込む道具が無い',
-    !TOOL_NAMES.some(n => /vanos/.test(n) && /arm|write|flash|angle|plan/.test(n)) && TOOL_NAMES.filter(n => /vanos/.test(n)).length === 5,
-    TOOL_NAMES.filter(n => /vanos/.test(n)).join(', '));
+check('0.4', 'AI の道具は、テストの準備・開始・取り消し・「次へ」・「止めて」と、書き込むデータの準備まで。角度を選ぶ道具、DME に書き込む道具、新しいケーブルを許可する道具は無い',
+    !TOOL_NAMES.some(n => /flash|angle|arm\b|allow|permit|grant/.test(n)) && TOOL_NAMES.filter(n => /write/.test(n)).join() === 'tuner_prepare_write'
+    && ['tuner_vanos_prepare', 'tuner_vanos_start', 'tuner_vanos_undo', 'tuner_vanos_next', 'tuner_vanos_stop', 'tuner_prepare_write', 'tuner_reset_adaptations', 'tuner_connect'].every(n => TOOL_NAMES.includes(n)),
+    TOOL_NAMES.filter(n => /vanos|write|adapt|connect/.test(n)).join(', '));
 
 const idOf = (o) => CELLS.find(x => x.rpm === o.cell.rpm && x.ro === o.cell.ro && x.cam === o.cell.cam)?.id;
 const cellOf = (id) => CELLS.find(x => x.id === id);
@@ -131,6 +162,42 @@ const whyNot = (o) => (o.today.offered ? '計画にできる' : `計画にでき
 check('0.5', 'いつもの道を走って記録する前は、どのセルも計画にできない（画面の PLAN は何も渡さない）',
     page.tabs.order.length === 11 && page.tabs.order.every(o => !o.today.offered && o.today.why === 'noBaseline') && page.tabs.takePlan(0) === false && page.tabs.draft === null,
     page.tabs.order.map(o => `${idOf(o)}：${whyNot(o)}`).join('、'));
+
+// ── 0b  getting ready (flow 1) ────────────────────────────────────────────────────────────────────
+section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、人が書き込み、キーを戻したら AI が接続し直す');
+{
+    const wotOn = () => page.toggles(new Uint8Array(page.binaryBuffer)).applyWotDisable;
+    const st0 = await voice.call('tuner_status');
+    const f0 = st0.vanos?.flow;
+    check('0.6', '「準備して」と言われた AI が、アプリから読むもの：シミュレーションと車が同じかどうか（VIN は「同じ」とだけ返り、番号は返らない）と、次に行うこと（まだ走行データが無いので、記録）',
+        f0?.mismatch?.matches === true && f0.mismatch.vin === 'same' && f0.step === 'record' && typeof f0.do === 'string' && !JSON.stringify(st0).includes(car.vin),
+        `次に行うこと ${f0?.step}、VIN ${f0?.mismatch?.vin}、VANOS の違うセル ${f0?.mismatch?.vanosCells}、VE テーブルの違うセル ${f0?.mismatch?.veCells}`);
+    const askW = await voice.call('tuner_prepare_write', { what: 'wot_th' });
+    check('0.7', '「WOT TH をオンにしますか」：AI が聞く文を返すだけで、何も変えない', askW.prepared === false && /オンにしますか/.test(askW.ask ?? '') && askW.needed === true && wotOn() === false && page.shown.length === 0,
+        `「${askW.ask}」。スイッチ ${wotOn() ? 'オン' : 'オフ'}`);
+    const onW = await voice.call('tuner_prepare_write', { what: 'wot_th', confirmed: true });
+    check('0.8', '「はい」：WOT TH がオンになり、AI が WRITE の画面を出す。書き込みは始まらない（書き込むのは人）',
+        onW.prepared === true && onW.wrote === false && wotOn() === true && page.shown.at(-1) === 'dash' && !car.events.some(e => e.what === 'flash') && readLogicPatches(car.image.buffer.slice(0)).applyWotDisable === false,
+        `「${onW.said}」`);
+    const w0 = await page.write();          // the person presses WRITE and confirms on the screen
+    check('0.9', '人が WRITE を押すと、WOT TH が車に書かれる。二つの VANOS マップと VE テーブルは 1 バイトも変わらない。書き込みが終わると接続が切れる',
+        w0.written && w0.readbackSame && readLogicPatches(car.image.buffer.slice(0)).applyWotDisable === true && tablesOf(car.image) === tablesOf(BASE) && page.connected === false,
+        `読み返し ${w0.readbackSame}、接続 ${page.connected ? 'あり' : '切れた'}`);
+    const tooEarly = await voice.call('tuner_connect');
+    check('0.10', 'キーを OFF にして戻す前に AI が接続しようとすると、接続できなかったと答える（接続したことにしない）', /Not connected/.test(tooEarly.error ?? '') && page.connected === false, tooEarly.error ?? JSON.stringify(tooEarly));
+    await clock.advance(10_000);            // key OFF, ten seconds
+    car.keyCycle();                         // key ON; the driver says 「戻した」
+    const re = await voice.call('tuner_connect');
+    check('0.11', 'キーを OFF にして 10 秒待ち、ON に戻して「戻した」と言うと、AI が接続し直す（人は CONNECTION を押さない）', re.connected === true && page.connected === true, re.error ?? re.note ?? '');
+    check('0.12', 'PATCH を書いて BIN 全体のハッシュが変わっても、シミュレーションはそのまま使える（比べるのは二つの VANOS マップ、VE テーブル、VIN だけ）',
+        page.carSha !== sha(BASE) && page.tabs.sim?.base === sha(BASE) && page.tabs.matches === true && page.tabs.match.earlier === null,
+        `車の BIN は書き込みで変わった。シミュレーション 第 ${page.tabs.sim?.estimate.identity.version} 版、一致 ${page.tabs.matches}`);
+    const notNew = new SimPage({ car: new SimCar({ base: BASE, truth: TRUTH }), base: BASE, clock, sessionId: 'sim-no-cable' });
+    notNew.connected = false; notNew.cableAllowed = false;
+    const refused = await new Voice(notNew, clock).call('tuner_connect');
+    check('0.13', 'この画面で一度も許可していないケーブルには、AI は接続できない（新しいケーブルの許可は、人が画面で行う）', /CONNECTION/.test(refused.error ?? '') && notNew.connected === false, refused.error ?? '');
+    notNew.dispose();
+}
 
 // ── 1  driving first ──────────────────────────────────────────────────────────────────────────────
 section('1 先に走ってもらう：模擬の運転と実走ログ、記録、三つの数え方、今回できる検証');
@@ -224,100 +291,257 @@ await page.readBaseline();
 const cov3 = await voice.call('tuner_vanos_coverage');
 check('1.10', '戻すと、外す前と同じ数に戻る', cov3.summary === cov.summary, cov3.summary);
 
-// ── 2  the first idle test ────────────────────────────────────────────────────────────────────────
-section('2 停車中の最初の確認（① 受理して動く ② 戻るまでの秒 ③ どの方法で戻ったか ④ 抜いたとき）');
-// Once, before the cam test: the VANOS adaptations (the learned offsets of the two cams) are
-// cleared from the screen, parked, with the record stopped, and read back.
-page.startRecord();
-const whileRecording = await page.clearVanos();
-page.stopRecord();
+// ── 2  the parked cam test, by voice ──────────────────────────────────────────────────────────────
+section('2 停車中のカム角の動作テスト（AI が確認を読み上げ、「はい」で始まる。秒数はアプリが測って保存する）');
 const adaptBefore = { ...car.vanosAdapt };
-const cleared = await page.clearVanos();
-check('2.0', 'カムの試験の前に一度、停車して記録を止めた状態で、画面から VANOS の学習値だけを消し、読み返すと 0 になっている（記録中は消せない）',
-    whileRecording === null && !!cleared && cleared.fields.length === 2 && cleared.fields.every(f => f.group === 'VANOS' && f.value === 0),
-    `消す前 吸気 ${adaptBefore.evan1_adap}°・排気 ${adaptBefore.avan1_adap}° → ${cleared ? cleared.fields.map(f => `${f.name} ${f.value}`).join('、') : '消せなかった'}`);
+const clearedCount = (c) => c.events.filter(e => /VANOS adaptations cleared/.test(e.what)).length;
+{
+    const st = await voice.call('tuner_status');
+    const f = st.vanos?.flow;
+    check('2.0', '「チューニングを始めたい」と言われた AI が、次に行うことをアプリから読む：停車中のカム角の動作テスト。AI への手引きは「確認を読み上げ、はいを待ってから始める」',
+        f?.step === 'idleTest' && /tuner_vanos_prepare/.test(f.do) && /yes/.test(f.do), `次に行うこと ${f?.step}`);
+}
 page.startRecord();
 await dr.park(5);
 const driveA = page.tabs.sim.estimate.test.cells.findIndex(c => c.rpm === 3100 && c.ro === 30);
 page.tabs.takePlan(driveA); await page.rerender();   // a part-load plan: the first road run
 let out = await armOnScreen(page, page.tabs.draft.plan);
-check('2.1', '最初の確認の前は、走行の計画をセットできない', out.refusal === 'idleTestFirst', out.message);
-// The plan the screen offers for the idle check (VanosCamTest.tsx examplePlan): both cams, intake
-// 5 degrees and exhaust 4 degrees from the map's angles where the engine idles (the controller's
-// mapHere: the mean of the last seconds, because one sample's lookup wanders at idle).
+{
+    const early = await voice.call('tuner_vanos_prepare', { what: 'driving_test' });
+    check('2.1', '停車中の動作テストの前は、走行のテストを始められない（画面の START でも、声でも）', out.refusal === 'idleTestFirst' && early.prepared === false && /先に、停車中の動作テスト/.test(early.said ?? ''),
+        `画面：${out.message}／声：${early.said}`);
+}
+// What the controller lets a plan hold, whoever starts it (the limits of design §3.5).
 const here = page.cam.controller.mapHere();
 const idleMap = here.intake;
-const toward = (v, by, lo, hi) => { const a = Math.round(v) - by; return a >= lo ? a : Math.min(hi, Math.round(v) + by); };   // examplePlan's own rule
-const idleI = toward(here.intake, 5, 0, 60), idleE = toward(here.exhaust, 4, 0, 45);
-const idlePlan = { kind: 'idle', steps: [{ n: 1, intake: idleI, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: idleI, exhaust: idleE, moveMaxRo: 5 }] };
-const idleLast = idlePlan.steps[1];
+const toward = (v, by, lo, hi) => { const a = Math.round(v) - by; return a >= lo ? a : Math.min(hi, Math.round(v) + by); };
+const idleI = toward(here.intake, 5, 0, 60);
 out = await armOnScreen(page, { kind: 'idle', steps: [{ n: 1, intake: Math.round(idleMap) - 9, exhaust: null, moveMaxRo: 5 }] });
-check('2.1b', 'シミュレーションの無いステップで、マップから 9 度動かす計画はセットできない（一度に 5 度まで）', out.refusal === 'stepTooLarge' && car.sent.length === 0, out.message);
+check('2.1b', 'シミュレーションの無いステップで、マップから 9 度動かす計画は始められない（一度に 5 度まで）', out.refusal === 'stepTooLarge' && car.sent.length === 0, out.message);
 out = await armOnScreen(page, { kind: 'idle', steps: [{ n: 1, intake: idleI, exhaust: null, moveMaxRo: 5 }, { n: 2, intake: idleI, exhaust: Math.round(here.exhaust) + 20, moveMaxRo: 5 }] });
-check('2.1c', 'マップから 15 度より離れた角度のある計画はセットできない', out.refusal === 'outsideWindow' || out.refusal === 'stepTooLarge', out.message);
-out = await armOnScreen(page, idlePlan);
-check('2.2', 'アイドルの計画（吸気と排気を一緒に動かす）は停車中にセットできる', out.ok, out.message);
-const sentBefore = car.sent.length;
-out = await clock.until(page.cam.controller.next(1));
-await dr.park(2);
-const out2 = await clock.until(page.cam.controller.next(2));
-check('2.3', '① 画面の「次へ」二回で、DME が受理して、まず吸気、次に排気のカムが指令の角度へ動く',
-    out.ok && out2.ok && Math.abs(car.cam.intake - idleLast.intake) < 1.5 && Math.abs(car.cam.exhaust - idleLast.exhaust) < 1.5 && car.overridden('intake') && car.overridden('exhaust'),
-    `吸気 指令 ${idleLast.intake}°・実際 ${r1(car.cam.intake)}°、排気 指令 ${idleLast.exhaust}°・実際 ${r1(car.cam.exhaust)}°、送った電文 ${car.sent.length - sentBefore}${out2.ok ? '' : `。ステップ 2：${out2.message}`}`);
-await dr.park(5);
-const stopAt = clock.now;
-let st = await clock.until(page.cam.controller.stop('operator'));
-const backTruth = car.events.find(e => e.t >= stopAt && /override dropped/.test(e.what));
-check('2.4', '② ③ 止めると、記録が動いたままでも指令が解除され、マップへ戻ったことを確かめる', st.phase === 'stopped' && st.releasedBy !== null && st.releasedBy !== 'none' && !car.overridden('intake') && !car.overridden('exhaust'),
-    `${st.releasedBy}、${r1(st.releasedAfterMs / 1000)} 秒（車の側：${backTruth?.what ?? '外れていない'}）`);
-check('2.5', '③ 記録のポーリングが診断を保つ車では、キープアライブを止めるだけでは外れず、診断モードを終えて外れる', st.releasedBy === 'diagnosticEnded', st.releasedBy);
-// ④ the cable pulled while held
-const rearm = await armOnScreen(page, idlePlan);
-await clock.until(page.cam.controller.next(1));
-check('2.5b', '止めたあと、同じ計画をもう一度セットして進められる', rearm.ok && page.cam.controller.state.phase === 'holding', rearm.message);
-const pullAt = clock.now;
-page.linkLost();
-await clock.advance(4000);
-st = page.cam.controller.state;
-const dropTruth = car.events.find(e => e.t >= pullAt && /override dropped/.test(e.what));
-check('2.6', '④ ケーブルを抜くと、車は 2.5 秒ほどで指令を解除する（別の端末から見た事実）', !!dropTruth && !car.overridden('intake'), dropTruth ? `${r1((dropTruth.t - pullAt) / 1000)} 秒後に ${dropTruth.what}` : 'まだ指令中');
-check('2.7', '④ 画面は「止まった」と言い、戻ったことは確かめていないと書く', st.phase === 'stopped' && st.releasedBy === null && /確かめられ/.test(st.message), st.message);
-const stopAfterPull = await voice.stop();
-check('2.8', '④ AI に「止めて」と言われても、確かめていないものを「マップに戻った」と言わない', stopAfterPull.backOnTheMap === false,
-    `backOnTheMap: ${stopAfterPull.backOnTheMap}、「${stopAfterPull.said}」`);
-car.linkUp = true;
-page.startRecord();
-await dr.park(3);
-check('2.9', '④ のあとも、② ③ の結果（確かめた戻り）が画面に残り、①〜④ の記録を保存できる',
-    !!page.cam.idleReturn && page.cam.idleMoved, page.cam.idleReturn ? `${page.cam.idleReturn.releasedBy}、${r1(page.cam.idleReturn.releasedAfterMs / 1000)} 秒` : '② ③ が消えた（①〜③ をやり直す必要がある）');
-// The person ticks ④ and presses SAVE (VanosCamTest.tsx, as written there).
-const ret = page.cam.idleReturn;
-page.cam.saveIdleTest({ at: new Date().toISOString(), moved: page.cam.idleMoved, returnSeconds: ret?.releasedAfterMs == null ? null : ret.releasedAfterMs / 1000, rungSeconds: ret?.releasedRungMs == null ? null : ret.releasedRungMs / 1000, releasedBy: ret?.releasedBy ?? null, unplugReleases: true });
-await clock.flush(); await page.rerender();
-check('2.10', '保存すると、最初の確認が済んだことになる。解除できた方法（診断モードを終える）からカムがマップに戻るまでが 1.5 秒以内だったので、この車は走行の試験に進める',
-    page.cam.controller.idleTestPassed && page.cam.quickRelease === 'diagnosticEnded' && page.cam.idleTest?.rungSeconds <= 1.5,
-    `最初の確認 ${page.cam.controller.idleTestPassed ? '済み' : '無し'}、解除できた方法を使ってから戻るまで ${r1(page.cam.idleTest?.rungSeconds)} 秒、速く戻す方法 ${page.cam.quickRelease ?? '無し'}`);
+check('2.1c', 'マップから 15 度より離れた角度のある計画は始められない', out.refusal === 'outsideWindow' || out.refusal === 'stepTooLarge', out.message);
+// The AI makes the test ready: the confirmation goes up and is read out. Nothing goes to the car.
+const prep2 = await voice.call('tuner_vanos_prepare');
+check('2.2', '準備：AI が頼むと、アプリが確認の画面を出し、読み上げる文と「いいですか」を返す。文は、最初の一回だけ VANOS の学習値を消すことも言う。この時点では車に何も送らない',
+    prep2.prepared === true && prep2.what === 'idleTest' && prep2.clearsVanosAdaptations === true && /VANOS の学習値を消してから、吸気カムを 5° 動かして、元に戻します/.test(prep2.readOut) && prep2.ask === 'いいですか'
+    && page.flow.prepared?.kind === 'idleTest' && car.sent.length === 0 && clearedCount(car) === 0,
+    `「${prep2.readOut}${prep2.ask}」`);
+const prepAngle = await voice.call('tuner_vanos_prepare', { what: 'parked_test', angle: 30, intake: 30, step: 12, plan: { steps: [{ n: 1, intake: 30 }] } });
+check('2.2a', 'AI が角度や計画を渡しても、アプリは読まない（角度はアプリが決める：停車中は 5°、走行は車のマップとシミュレーションのファイル）', prepAngle.prepared === true && prepAngle.readOut === prep2.readOut && car.sent.length === 0, prepAngle.readOut);
+const noYes = await voice.call('tuner_vanos_start', {});
+check('2.2b', '「はい」を聞く前（confirmed なし）に AI が開始を呼んでも、始まらない', noYes.started === false && car.sent.length === 0 && clearedCount(car) === 0, noYes.next ?? '');
+const whileRec = await voice.call('tuner_vanos_start', { confirmed: true });
+check('2.2c', '記録中は VANOS の学習値を消せないので、最初の一回は始まらず、記録を止めるように言う（アプリは、人が始めた記録を勝手に止めない）',
+    whileRec.started === false && /記録を止め/.test(whileRec.said) && car.sent.length === 0 && clearedCount(car) === 0, whileRec.said);
+page.stopRecord();
+await voice.call('tuner_vanos_prepare');
+const start2 = await voice.call('tuner_vanos_start', { confirmed: true });
+const try1 = page.cam.idle?.tries[0];
 {
-    // A car whose cams come back slowly once the hold is let go (2 degrees a second here; the other
-    // cars of this file 80): the hold ends at once, the cam is back on the map two seconds later.
-    const w = world({ camRateDegS: 2, sessionId: 'sim-slow-release' });
+    const firstSent = car.sent[0];
+    const clearedAt = car.events.find(e => /VANOS adaptations cleared/.test(e.what))?.t;
+    check('2.3', '「はい」で始まる：アプリが VANOS の学習値を消し（読み返すと 0）、記録を始め、吸気カムを 5° 動かす。排気は動かさない。人はボタンを押さない',
+        start2.started === true && clearedCount(car) === 1 && car.vanosAdapt.evan1_adap === 0 && car.vanosAdapt.avan1_adap === 0 && !!firstSent && clearedAt < firstSent.t
+        && car.sent.every(s => s.cam === 'intake' && Math.abs(s.angle - Math.round(idleMap)) <= 5) && Math.abs(Math.abs(car.sent.at(-1).angle - Math.round(idleMap)) - 5) < 0.01 && !!page.recording
+        && Math.max(...page.recording.map(s => Math.abs(s.evan1Ist - idleMap))) >= 4,
+        `学習値 吸気 ${adaptBefore.evan1_adap}°・排気 ${adaptBefore.avan1_adap}° → ${car.vanosAdapt.evan1_adap}・${car.vanosAdapt.avan1_adap}。送った角度 ${[...new Set(car.sent.map(s => s.angle))].join('、')}°（マップ ${r1(idleMap)}°）。実際に動いた量 ${r1(Math.max(...page.recording.map(s => Math.abs(s.evan1Ist - idleMap))))}°`);
+    check('2.4', '2 秒そのままにしたあと指令を解除し、元の角度に戻るまでの秒数をアプリが測る。この車は記録の通信が診断を保つので、キープアライブを止めても戻らず、診断モードを終えて戻った。その方法で 1.5 秒以内なので合格',
+        start2.passed === true && /合格/.test(start2.said) && !!try1 && try1.way === 'keepAliveStopped' && try1.releasedBy === 'diagnosticEnded' && try1.rungS <= 1.5 && try1.totalS > 3 && !car.overridden('intake'),
+        try1 ? `「${start2.said}」止めてから ${r1(try1.totalS)} 秒、診断モードを終えてから ${r1(try1.rungS)} 秒` : start2.said);
+    check('2.4b', '秒数は「DME が指令を解除するまで」と「カムが元の角度に動くまで」に分けて残る（足すと、解除の方法を使ってから戻るまでの秒数）',
+        !!try1 && try1.dmeReleaseS !== null && try1.camMoveS !== null && Math.abs(try1.dmeReleaseS + try1.camMoveS - try1.rungS) < 0.01,
+        try1 ? `DME ${r1(try1.dmeReleaseS)} 秒 ＋ カム ${r1(try1.camMoveS)} 秒 ＝ ${r1(try1.rungS)} 秒` : '');
+}
+// A car that lets go only when the diagnostic mode is ended has not shown what it does when nothing
+// ends it: the cable is pulled once, and the app looks again after it is put back.
+{
+    const st = await voice.call('tuner_status');
+    page.tabs.takePlan(driveA); await page.rerender();
+    const notYet = await armOnScreen(page, page.tabs.draft.plan);
+    check('2.5', '診断モードを終えて戻った車は、ケーブルが抜けたときの確認が済むまで、走行のテストを始められない。AI が次に提案するのは、その確認',
+        st.vanos?.flow?.step === 'unplugCheck' && page.cam.needsUnplugCheck && !page.cam.idlePassed && notYet.ok === false,
+        `次に行うこと ${st.vanos?.flow?.step}。走行の計画：${notYet.message}`);
+}
+const cable = await sayYes(W);
+{
+    const st = await voice.call('tuner_status');
+    check('2.6', 'ケーブルの確認：「はい」で、アプリが吸気カムを 5° 動かしたままにして、ケーブルを抜くように言う',
+        cable.prep.what === 'unplugCheck' && /ケーブルを抜き/.test(cable.prep.readOut) && cable.start?.started === true && car.overridden('intake') && st.vanos?.flow?.cableCheck === 'pull',
+        `「${cable.prep.readOut}${cable.prep.ask}」→「${cable.start?.said}」`);
+}
+const pullAt = clock.now;
+page.linkLost();                           // the driver pulls the cable
+await clock.advance(5000);
+let st = page.cam.controller.state;
+const dropTruth = car.events.find(e => e.t >= pullAt && /override dropped/.test(e.what));
+check('2.7', 'ケーブルを抜くと、車は 2.5 秒ほどで指令を解除する（模擬の車の側の事実）', !!dropTruth && !car.overridden('intake'), dropTruth ? `${r1((dropTruth.t - pullAt) / 1000)} 秒後に ${dropTruth.what}` : 'まだ指令中');
+check('2.8', '抜けている間、画面は「止まった」と言い、戻ったことは確かめていないと書く', st.phase === 'stopped' && st.releasedBy === null && /確かめられ/.test(st.message) && page.flow.unplug === 'replug', st.message);
+const stopAfterPull = await voice.stop();
+check('2.8b', '抜けている間に AI が「止めて」と言われても、確かめていないものを「マップに戻った」と言わない', stopAfterPull.backOnTheMap === false,
+    `backOnTheMap: ${stopAfterPull.backOnTheMap}、「${stopAfterPull.said}」`);
+car.linkUp = true;                         // the cable is back in; the driver says so
+const reCable = await voice.call('tuner_connect');
+await clock.advance(9000);
+{
+    const stA = await voice.call('tuner_status');
+    const f = stA.vanos?.flow;
+    const rec = page.cam.idle;
+    check('2.9', '挿し直して「挿した」と言うと、AI が接続し直し、アプリが記録を始めて、指令が解除されカムが元の角度にあることを確かめる。結果は AI が読める',
+        reCable.connected === true && rec?.unplug?.released === true && f?.parkedTest?.cablePulled?.dmeLetGo === true && f.last?.ok === true && /確認は合格/.test(f.last.said) && !!page.recording,
+        `「${f?.last?.said}」（抜いてから見るまで ${r1(rec?.unplug?.seconds)} 秒）`);
+    check('2.10', 'これで停車中の動作テストが済み、走行のテストに進める。走行中に指令を解除する方法は、合格した方法（診断モードを終える）',
+        page.cam.idlePassed && page.cam.controller.idleTestPassed && page.cam.quickRelease === 'diagnosticEnded' && f?.step === 'followCheck' && clearedCount(car) === 1,
+        `次に行うこと ${f?.step}、解除の方法 ${page.cam.quickRelease}、学習値を消した回数 ${clearedCount(car)}`);
+}
+{
+    // A car whose cam itself comes back slowly (2 degrees a second; the other cars of this file 80).
+    const w = world({ camRateDegS: 2, sessionId: 'sim-slow-cam' });
     const est = await withEstimate(w.page);
-    w.page.startRecord(); await w.dr.park(5);
-    const h = w.page.cam.controller.mapHere();
-    const a = Math.round(h.intake) - 5 >= 0 ? Math.round(h.intake) - 5 : Math.round(h.intake) + 5;
-    await armOnScreen(w.page, { kind: 'idle', steps: [{ n: 1, intake: a, exhaust: null, moveMaxRo: 5 }] });
-    await clock.until(w.page.cam.controller.next(1)); await w.dr.park(3);
-    const st2 = await clock.until(w.page.cam.controller.stop('operator'));
-    await w.dr.park(2);
-    const ret2 = w.page.cam.idleReturn;
-    w.page.cam.saveIdleTest({ at: new Date().toISOString(), moved: w.page.cam.idleMoved, returnSeconds: ret2?.releasedAfterMs == null ? null : ret2.releasedAfterMs / 1000, rungSeconds: ret2?.releasedRungMs == null ? null : ret2.releasedRungMs / 1000, releasedBy: ret2?.releasedBy ?? null, unplugReleases: true });
-    await clock.flush(); await w.page.rerender();
+    const t1 = await sayYes(w, { what: 'parked_test' });
+    const a1 = w.page.cam.idle?.tries.at(-1);
+    check('2.11', '元の角度に戻るのが 1.5 秒より遅い車：1 回目は不合格で、AI は「指令の解除方法を変えて、もう一度テストします」と言う',
+        t1.start?.started === true && t1.start.passed === false && /1\.5 秒以内に戻る必要があります。指令の解除方法を変えて、もう一度テストします/.test(t1.start.said) && w.page.cam.idleState === 'slowOnce' && !!a1 && a1.rungS > 1.5,
+        `「${t1.start?.said}」`);
+    // These side worlds have no drive recorded, so the test is named; in the main world the AI
+    // calls with no argument and the app picks it (2.2).
+    const p2 = await w.voice.call('tuner_vanos_prepare', { what: 'parked_test' });
+    const s2 = await w.voice.call('tuner_vanos_start', { confirmed: true });
+    const a2 = w.page.cam.idle?.tries.at(-1);
+    check('2.11b', '2 回目は、キープアライブを止めて待たずに、すぐ診断モードを終えて解除する（学習値はもう消さない）',
+        p2.prepared === true && p2.letsGoBy === 'diagnosticEnded' && p2.clearsVanosAdaptations === false && /指令の解除方法を変えて/.test(p2.readOut) && !!a2 && a2.way === 'diagnosticEnded' && w.page.cam.idle.tries.length === 2 && clearedCount(w.car) === 1,
+        p2.prepared ? `「${p2.readOut}」` : `準備できない：${p2.said}`);
     const plan = followPlanFor(est, 'intake', est.test.cells, { referenceOnly: true });
-    const out2 = await armOnScreen(w.page, plan);
-    check('2.11', '指令を解除してからカムがマップに戻るまでが 1.5 秒より長い車は、最初の確認は済んでも、走行の試験（部分負荷）をセットできない',
-        !!st2.releasedBy && w.page.cam.controller.idleTestPassed && w.page.cam.quickRelease === null && out2.ok === false && out2.refusal === 'releaseSlow',
-        `戻した方法 ${st2.releasedBy}、解除できた方法を使ってから戻るまで ${r1(w.page.cam.idleTest?.rungSeconds)} 秒。セットの結果：${out2.message}`);
+    const road = await armOnScreen(w.page, plan);
+    const byVoice = await w.voice.call('tuner_vanos_prepare', { what: 'driving_test' });
+    check('2.11c', '2 回目も遅いと、この車では走行のテストに進めない（画面でも声でも始められない）。秒数の内訳から、遅いのは DME ではなくカムの動きだと分かる',
+        s2.started === true && s2.passed === false && /2 回目も/.test(s2.said) && /進めません/.test(s2.said) && w.page.cam.idleState === 'slowTwice' && !w.page.cam.idlePassed && road.ok === false && byVoice.prepared === false
+        && a2.dmeReleaseS < 1 && a2.camMoveS > a2.dmeReleaseS && !w.car.overridden('intake'),
+        `「${s2.said}」走行の計画：${road.message}`);
     w.page.dispose();
+}
+{
+    // A car whose DME drops the command 2.05 s after the last telegram it got, and whose record does
+    // not keep the diagnostic session: stopping the keep-alive brings the cam back, but late.
+    const w = world({ pollingHolds: false, sessionTimeoutMs: 2050, sessionId: 'sim-late-drop' });
+    await withEstimate(w.page);
+    const t1 = await sayYes(w, { what: 'parked_test' });
+    const a1 = w.page.cam.idle?.tries.at(-1);
+    const t2 = a1?.releasedBy === 'keepAliveStopped' ? await sayYes(w, { what: 'parked_test' }) : null;
+    const a2 = t2 ? w.page.cam.idle?.tries.at(-1) : null;
+    check('2.12', 'キープアライブを止めると戻るが 1.5 秒より遅い車：1 回目は不合格、解除方法を変えた 2 回目は 1.5 秒以内で合格し、走行中はその方法（診断モードを終える）を使う',
+        !!a1 && a1.releasedBy === 'keepAliveStopped' && a1.rungS > 1.5 && t1.start.passed === false && !!a2 && a2.way === 'diagnosticEnded' && a2.rungS <= 1.5 && t2.start.passed === true && w.page.cam.quickRelease === 'diagnosticEnded',
+        a1 ? `1 回目：${a1.releasedBy}、${r1(a1.rungS)} 秒（DME ${r1(a1.dmeReleaseS)} 秒、カム ${r1(a1.camMoveS)} 秒）。2 回目：${a2 ? `${a2.releasedBy}、${r1(a2.rungS)} 秒` : '行っていない'}` : t1.start?.said ?? t1.prep.said);
+    note('2.12', 'キープアライブを止める方法の秒数は、キープアライブを 1 回送った直後に止めて測る（いちばん遅い場合）。走行中は毎サンプル指令を送るので、止める直前に DME が電文を受け取っているのが普通だから');
+    w.page.dispose();
+}
+{
+    // A car whose DME keeps the command when nothing reaches it any more.
+    const w = world({ sessionTimeoutMs: 1e12, sessionId: 'sim-holds-on' });
+    await withEstimate(w.page);
+    const t1 = await sayYes(w, { what: 'parked_test' });
+    const c1 = await sayYes(w, { what: 'cable_check' });
+    w.page.linkLost();
+    await clock.advance(5000);
+    const stillHeld = w.car.overridden('intake');
+    w.car.linkUp = true;
+    await w.voice.call('tuner_connect');
+    await clock.advance(12000);
+    const stA = await w.voice.call('tuner_status');
+    const road = await w.voice.call('tuner_vanos_prepare', { what: 'driving_test' });
+    check('2.13', 'ケーブルを抜いても DME が指令を解除しない車：アプリは挿し直したあとにそれを見つけ、診断モードを終えて指令を解除し、この車では走行のテストに進めないと言う',
+        t1.start?.passed === true && c1.start?.started === true && stillHeld && w.page.cam.idle?.unplug?.released === false && w.page.cam.unplugFailed && !w.page.cam.idlePassed
+        && stA.vanos?.flow?.last?.ok === false && /進めません/.test(stA.vanos.flow.last.said) && !w.car.overridden('intake') && road.prepared === false && /進めません/.test(road.said),
+        `抜いて 5 秒後も指令中：${stillHeld}。「${stA.vanos?.flow?.last?.said}」`);
+    w.page.dispose();
+}
+{
+    // Moving: neither move is made.
+    const w = world({ sessionId: 'sim-moving' });
+    await withEstimate(w.page);
+    await idlePassed(w.page);
+    w.page.startRecord();
+    await w.dr.park(3);
+    const parked = await w.voice.call('tuner_vanos_prepare', { what: 'parked_test' });
+    await w.dr.away(2); await w.dr.cruise(30, 6);
+    const sent0 = w.car.sent.length;
+    const goMoving = await w.voice.call('tuner_vanos_start', { confirmed: true });
+    const prepMoving = await w.voice.call('tuner_vanos_prepare', { what: 'parked_test' });
+    check('2.14', '走っている間は、準備も開始もできない（テストを始めるのは停車中だけ）。停車中に準備して、走り出してから「はい」と言っても始まらない',
+        parked.prepared === true && goMoving.started === false && /停車中/.test(goMoving.said) && prepMoving.prepared === false && /停車中/.test(prepMoving.said) && w.car.sent.length === sent0,
+        `走行中の開始：「${goMoving.said}」／走行中の準備：「${prepMoving.said}」（${Math.round(w.car.speed)} km/h）`);
+    w.page.dispose();
+}
+
+// ── 2b  a simulation that is not this car's ───────────────────────────────────────────────────────
+section('2b シミュレーションと車が違うとき（比べるのは二つの VANOS マップ、VE テーブル、VIN。違えば測定を始められない）');
+{
+    const gI = CHANGE_TABLES.KF_EVAN1_SOLL, gRf = CHANGE_TABLES.kf_rf_soll;
+    const blocked = async (w) => {
+        const stM = await w.voice.call('tuner_status');
+        const p = await w.voice.call('tuner_vanos_prepare');
+        const m = await w.voice.call('tuner_vanos_prepare', { what: 'measure' });
+        return { f: stM.vanos?.flow, p, m, screen: w.page.tabs.takePlan(0), raw: JSON.stringify(stM) + JSON.stringify(p) + JSON.stringify(m) };
+    };
+    {
+        // The car's intake map was changed by someone else since the PC computed the simulation.
+        const img = BASE.slice(); img[gI.data + 5 * 16 + 7] += 4;
+        const w = world({ image: img, sessionId: 'sim-vanos-differs' });
+        await withEstimate(w.page, { image: BASE, ve: true });
+        const b = await blocked(w);
+        const mm = w.page.flow.mismatch;
+        const carMap = readVanosMap(img, 'intake'), simMap = readVanosMap(BASE, 'intake');
+        const cell = mm?.vanos[0];
+        check('2b.1', '車の吸気の VANOS マップが 1 セル違う：アプリは測定を始めさせず（画面の PLAN も、声の準備も）、何が違うかを言う',
+            w.page.tabs.matches === false && b.f?.step === 'mismatch' && b.f.mismatch.vanosCells === 1 && b.f.mismatch.veCells === 0 && b.p.prepared === false && b.m.prepared === false && b.screen === false
+            && /吸気の VANOS マップの 1 セルが、シミュレーションをしたときと違います/.test(b.p.said) && /家の PC でシミュレーションをやり直してください/.test(b.p.said),
+            `「${b.p.said}」`);
+        check('2b.2', '違うセルの一覧を返す（表、回転数、RO、車の値、シミュレーションをしたときの値）', mm?.vanos.length === 1 && cell.table === 'intake' && cell.rpm === carMap.rpm[7] && cell.ro === carMap.load[5]
+            && cell.car === carMap.values[5][7] && cell.simulation === simMap.values[5][7] && cell.car !== cell.simulation,
+            cell ? `${cell.table}：${cell.rpm} rpm・RO ${r1(cell.ro)}、車 ${r1(cell.car)}°、シミュレーション ${r1(cell.simulation)}°` : 'なし');
+        w.page.dispose();
+    }
+    {
+        const img = BASE.slice(); img[gRf.data + 2 * (9 * gRf.cols + 6)] ^= 0x01; img[gRf.data + 2 * (9 * gRf.cols + 6) + 1] ^= 0x10;
+        const w = world({ image: img, sessionId: 'sim-ve-differs' });
+        await withEstimate(w.page, { image: BASE, ve: true });
+        const b = await blocked(w);
+        const mm = w.page.flow.mismatch;
+        check('2b.3', '車の VE テーブル（kf_rf_soll）が 1 セル違う：VANOS マップが同じでも、測定を始めさせない。違うセルを言う',
+            w.page.tabs.matches === false && mm?.vanos.length === 0 && mm.ve.length === 1 && mm.ve[0].car === readRfGrid(img)[9][6] && mm.ve[0].simulation === readRfGrid(BASE)[9][6]
+            && b.p.prepared === false && /VE テーブルの 1 セル/.test(b.p.said),
+            `「${b.p.said}」（${mm?.ve[0]?.rpm} rpm・RO ${r1(mm?.ve[0]?.ro)}：車 ${mm?.ve[0]?.car}、シミュレーション ${mm?.ve[0]?.simulation}）`);
+        w.page.dispose();
+    }
+    {
+        // Another car: the DME says a VIN that is not the one this session's BIN was read with.
+        const w = world({ sessionId: 'sim-other-vin' });
+        await withEstimate(w.page);
+        const other = 'SIMCAR00000000009';
+        w.page.session.baseOrigin.vin = other; await w.page.rerender();
+        const b = await blocked(w);
+        check('2b.4', 'VIN が違う車：表が同じでも、測定を始めさせない。AI には「違う」とだけ伝わり、VIN の番号は AI への答えのどこにも入らない',
+            w.page.tabs.matches === false && w.page.flow.mismatch.vin === false && b.f?.mismatch?.vin === 'different' && b.p.prepared === false && /VIN が、シミュレーションをしたときの車と違います/.test(b.p.said)
+            && !b.raw.includes(other) && !b.raw.includes(w.car.vin),
+            `「${b.p.said}」`);
+        w.page.connected = false; await w.page.rerender();
+        check('2b.5', '接続していない間は VIN を比べられない（分からない）。分からないことは、違うことにしない', w.page.flow.mismatch.vin === null && w.page.tabs.matches === true, `VIN ${w.page.flow.mismatch.vin}、一致 ${w.page.tabs.matches}`);
+        w.page.dispose();
+    }
+    {
+        // A byte outside the three tables differs (another table was edited), and the file is the
+        // old kind, with no VE table in it, computed on a BIN this device does not have.
+        const img = BASE.slice(); img[0x4100] ^= 0x5A;
+        const w5 = world({ image: img, sessionId: 'sim-old-file' });
+        await withEstimate(w5.page, { image: BASE });
+        const b5 = await blocked(w5);
+        const w6 = world({ image: img, sessionId: 'sim-new-file' });
+        await withEstimate(w6.page, { image: BASE, ve: true });
+        check('2b.6', '古いファイル（第 5 版まで。VE テーブルのバイトが無い）は、計算に使った BIN がこの端末に無いと VE テーブルを比べられないので、測定に使わない。VE テーブルのバイトを持つファイル（第 6 版）なら、ほかの表が違っていても使える',
+            w5.page.tabs.matches === false && w5.page.flow.mismatch.veKnown === false && b5.p.prepared === false && /ファイルが古く、VE テーブルを比べられません/.test(b5.p.said)
+            && w6.page.tabs.matches === true && w6.page.flow.mismatch.veKnown === true,
+            `第 5 版：「${b5.p.said}」／第 6 版：一致 ${w6.page.tabs.matches}`);
+        w5.page.dispose(); w6.page.dispose();
+    }
 }
 
 // ── 3  on the road ────────────────────────────────────────────────────────────────────────────────
@@ -352,18 +576,22 @@ const roundLow5 = async (w) => { await passes(w, [70, 74, 78, FIRM, 84], LOW5); 
 async function runFollow(w, id, { round = roundBoth, maxRounds = 2 } = {}) {
     const { page, dr, voice } = w;
     await dr.park(3);
-    // The person presses PLAN on a cell the list offers (`id`, or the first one offered of a cam).
-    const index = id === 'intake' || id === 'exhaust' ? page.tabs.order.find(o => o.today.offered && o.cell.cam === id && o.cell.ro < 85)?.index : iOf(w, id);
-    if (index === undefined || !page.tabs.takePlan(index)) return { armed: { ok: false, message: '計画にできるセルが無い' }, plan: null, said: [], stages: [], telegrams: [], stop: {}, after: null, follow: null, leftOut: [] };
-    await page.rerender();
-    const plan = page.tabs.draft.plan;
-    const leftOut = page.tabs.draft.leftOut ?? [];
+    // By voice (owner, 2026-12-23): the assistant makes the test ready for a cam, reads the
+    // confirmation out, and the driver's yes starts it. Nobody presses PLAN or START. The app
+    // chooses which test (the driving test until it has passed, then the measurement) and which
+    // cells; the first command of the plan goes out with the start.
+    const cam = id === 'intake' || id === 'exhaust' ? id : cellOf(id).cam;
     const sent0 = w.car.sent.length;
-    const armed = await armOnScreen(page, plan);
+    const byVoice = await sayYes(w, { cam });
+    const plan = byVoice.start?.started === true ? page.cam.controller.state.plan : byVoice.prep.prepared === true ? page.flow.prepared?.plan ?? null : null;
+    const armed = { ok: byVoice.start?.started === true, message: byVoice.start?.said ?? byVoice.prep.said ?? '' };
+    if (!plan) return { armed, byVoice, plan: null, said: [], stages: [], telegrams: [], stop: {}, after: null, follow: null, leftOut: [] };
+    const leftOut = [];
     const said = [], stages = [];
     if (armed.ok) for (let n = 1; n <= plan.steps.length; n++) {
         const t0 = clock.now;
-        const nx = await voice.next(); said.push(nx);
+        // Step 1 went out with the start; from step 2 it is the voice's 「次へ」.
+        const nx = n === 1 ? { step: 1, out: { sent: true, said: byVoice.start.said } } : await voice.next(); said.push(nx);
         if (nx.out.sent !== true) break;
         let prog = null, nPasses = 0, phase = null;
         for (let k = 0; k < maxRounds; k++) {
@@ -381,7 +609,7 @@ async function runFollow(w, id, { round = roundBoth, maxRounds = 2 } = {}) {
     await dr.lift(2);
     const after = { ...page.cam.controller.state };
     await dr.park(3);
-    return { plan, leftOut, armed, said, stop, after, stages, follow, telegrams: w.car.sent.slice(sent0) };
+    return { plan, leftOut, armed, byVoice, said, stop, after, stages, follow, telegrams: w.car.sent.slice(sent0) };
 }
 /**
  * A full-load cell (D9, D13: a fixed angle for the band, the pedal on the floor through it): two
@@ -431,6 +659,9 @@ await dr.park(3);
 // The first road run: the screen hands over the same range with no angle changed.
 ran.first = await runFollow(W, 'A', { round: roundCalm, maxRounds: 4 });
 await page.rerender();
+check('3.0', '走行中の動作テストは声で始まる：AI が読み上げる確認は「カム角は変更しません」と言い、「始めていいですか」と聞く。「はい」で、アプリが計画をセットして始める（人は PLAN も START も押さない）',
+    ran.first.byVoice.prep.what === 'followCheck' && /カム角は変更しません/.test(ran.first.byVoice.prep.readOut) && ran.first.byVoice.prep.ask === '始めていいですか' && ran.first.byVoice.start?.started === true,
+    `「${ran.first.byVoice.prep.readOut}${ran.first.byVoice.prep.ask}」→「${ran.first.byVoice.start?.said}」`);
 {
     const r = ran.first, fc = page.cam.followCheck;
     const off = ticks.filter(x => x.phase === 'following').map(x => Math.abs(x.ist.intake - x.map.intake));
@@ -473,6 +704,25 @@ const cellC = cellOf('C');
     check('3.3', '順番は部分負荷が先：全開のセル C を、同じ回転数の範囲の部分負荷で吸気を比べる前にセットしようとすると、アプリは断る', early.ok === false && early.refusal === 'partLoadFirst', early.message);
 }
 ran.I = await runFollow(W, 'A');
+check('3.4a', 'カム角の測定も声で始まる：確認は、角度を変える順（現在値、+5°、+10°、+15°、現在値）、セルの数、自動で中止する条件（排気温度は 850 ℃ で固定。上限を決めさせない）を言う。AI は角度を渡さない',
+    ran.I.byVoice.prep.what === 'measure' && ran.I.byVoice.prep.cam === 'intake' && /現在値、\+5°、\+10°、\+15°、現在値の順に変えて、\d+ セルを測定します/.test(ran.I.byVoice.prep.readOut)
+    && /排気温度が 850 ℃ を超えたときも中止します/.test(ran.I.byVoice.prep.readOut) && ran.I.byVoice.start?.started === true,
+    `「${ran.I.byVoice.prep.readOut}${ran.I.byVoice.prep.ask}」`);
+{
+    // 「いまのは前が詰まった。なしにして」: the last stretch the app followed is taken out of the
+    // results, and can be put back.
+    const before = JSON.stringify(page.cam.stepResults().map(x => [x.n, x.pass?.cell, x.pass?.visits.length ?? 0, x.pass?.baseVisits ?? 0, x.ratio, x.heldN, x.baseN])), nBefore = page.cam.passSamples().length;
+    const undo = await voice.call('tuner_vanos_undo', {});
+    await page.rerender();
+    const nDuring = page.cam.passSamples().length;
+    const stU = await voice.call('tuner_status');
+    const redo = await voice.call('tuner_vanos_undo', { restore: true });
+    await page.rerender();
+    const afterU = JSON.stringify(page.cam.stepResults().map(x => [x.n, x.pass?.cell, x.pass?.visits.length ?? 0, x.pass?.baseVisits ?? 0, x.ratio, x.heldN, x.baseN])), nAfter = page.cam.passSamples().length;
+    check('3.5c', '「いまのはなしにして」：直前に追従した区間のサンプルが結果から外れ（消さずに印を付ける）、「戻して」で元に戻る',
+        undo.changed === true && undo.takenBack?.samples > 0 && nDuring === nBefore - undo.takenBack.samples && !!stU.vanos?.flow?.lastTakenBack && redo.changed === true && afterU === before && nAfter === nBefore,
+        `外した区間：ステップ ${undo.takenBack?.step}、${undo.takenBack?.samples} サンプル、${undo.takenBack?.rpm?.join('〜')} rpm。結果に数えるサンプル ${nBefore} → ${nDuring} → ${nAfter}。「${undo.said}」→「${redo.said}」`);
+}
 await page.rerender();
 ran.I.heldAfter = page.cam.stepResults().filter(h => h.pass).map(h => ({ key: `${h.pass.cam} ${h.pass.cell.rpm}/${h.pass.cell.ro} ${h[h.pass.cam]}°`, ratio: h.ratio }));
 {
@@ -485,13 +735,20 @@ ran.I.heldAfter = page.cam.stepResults().filter(h => h.pass).map(h => ({ key: `$
         `セル ${f.cells.map(c => `${c.rpm}/${c.ro}：${c.angles.map(a => r1(a)).join('→')}°`).join('、')}。ステップ：${r.plan.steps.map(s => s.label).join(' → ')}${r.leftOut.length ? `。外したステップ：${r.leftOut.join('／')}` : ''}`);
     check('3.4b', '車のマップからちょうど 15 度のステップを持つセル（3,500 rpm・RO 30。BIN の軸が 29.9988 で、マップの角度は 14.9994 度）も、計画に入ってセットできる',
         !!h && Math.abs(h.angles.at(-1) - h.car - 15) < 0.01 && r.armed.ok, h ? `車のマップ ${h.car.toFixed(4)}°、最後のステップ ${h.angles.at(-1)}°（差 ${(h.angles.at(-1) - h.car).toFixed(4)} 度）。セットの結果：${r.armed.message}` : 'セルが計画に無い');
-    check('3.5', '吸気の計画：声の「次へ」で全ステップを進み、「止めて」でマップへ戻る。運転手は一度も開度を保たず、いつもの加速を繰り返すだけ',
-        r.said.length === r.plan.steps.length && r.said.every(s => s.out.sent === true) && backConfirmed(r), `ステップ ${r.said.map(s => s.step).join('→')}、${howStopped(r)}`);
+    // The app's own stop on a limit (the λ integrator past 1.15 at the largest change, on the car
+    // whose air changes most) ends the plan too: that is the design's stop, not a failure of it.
+    const ownStop = (x) => !!x.after?.stopReason && x.after.stopReason !== 'operator' && x.after.phase === 'stopped' && x.after.releasedBy !== null;
+    check('3.5', '吸気の計画：声の「次へ」でステップを進み、「止めて」か、上限を超えたときのアプリの自動停止で、マップへ戻る。運転手は一度も開度を保たず、いつもの加速を繰り返すだけ',
+        r.said.every(s => s.out.sent === true) && backConfirmed(r) && (r.said.length === r.plan.steps.length || ownStop(r)), `ステップ ${r.said.map(s => s.step).join('→')}、${howStopped(r)}`);
     check('3.5b', 'ステップごとに、AI は「3 回通った所が何か所で、どこが足りないか」を言える（回転数や開度を保てとは言わない）',
-        r.stages.length === r.plan.steps.length && r.stages.every(s => s.places !== null && s.placesDone !== null), stageLine(r));
+        r.stages.length === r.said.length && r.stages.every(s => s.places !== null && s.placesDone !== null), stageLine(r));
     note('3.5', `吸気の計画にかかった時間：${r1(r.stages.reduce((a, s) => a + s.minutes, 0))} 分、加速 ${r.stages.reduce((a, s) => a + s.passes, 0)} 本。ステップごとに足りないまま進んだ所：`
         + (r.stages.filter(s => s.stillShort.length).map(s => `${s.label}：${s.stillShort.map(x => `${x.rpm}/${x.ro}（${x.passes} 回）`).join('、')}`).join('／') || 'なし'));
-    if (r.after?.stopReason && r.after.stopReason !== 'operator') note('3.5', `安全の止めが働いた：${r.after.message}`);
+    if (r.after?.stopReason && r.after.stopReason !== 'operator') {
+        const rec = page.recording ?? page.runs.at(-1) ?? [];
+        const worst = rec.slice(-400).reduce((m, p) => (Math.max(p.stft1, p.stft2) > Math.max(m.stft1, m.stft2) ? p : m), rec.at(-1));
+        note('3.5', `安全の止めが働いた：${r.after.message} いちばん薄かったサンプル：${Math.round(worst.rpm)} rpm、RO ${r1(worst.rawLoad)}、λ 積分器 ${worst.stft1.toFixed(3)}／${worst.stft2.toFixed(3)}、吸気カム ${r1(worst.evan1Ist)}°（目標 ${r1(worst.evanSoll ?? NaN)}°）、${Math.round(worst.vehicleSpeed)} km/h`);
+    }
 }
 check('3.6', '部分負荷を比べ終えると、同じ回転数の範囲の全開（セル C の吸気）をセットできるようになる。排気はその近くで比べていないので、まだ',
     page.cam.partLoadCompared('intake', cellC.rpm) === true && page.cam.partLoadCompared('exhaust', cellC.rpm) === false, `吸気 ${page.cam.partLoadCompared('intake', cellC.rpm)}、排気 ${page.cam.partLoadCompared('exhaust', cellC.rpm)}`);
@@ -677,9 +934,16 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
         JSON.stringify(st2.vanos?.camTest ?? {}).slice(0, 160));
     // The link comes back: the record is started again, the car is stopped, and the plan can be armed anew.
     await w.dr.lift(2);
+    await w.dr.park(1);
     w.car.linkUp = true;
+    const relinked = await w.voice.call('tuner_connect');
     w.page.startRecord();
     await w.dr.park(4);
+    const s3 = w.page.cam.controller.state;
+    const st3 = await w.voice.call('tuner_status');
+    check('4.12a', '接続し直して記録を始めると、届いたサンプルで、指令が解除されカムがマップの角度に戻っていることを確かめ、画面と AI にそう言う（切れた時点では「確かめていない」のまま）',
+        relinked.connected === true && s3.seenLater === 'back' && /戻っていることを確かめました/.test(s3.message) && st3.vanos?.camTest?.backOnTheMap === true && st3.vanos.camTest.seenAfterReconnect === 'back',
+        s3.message);
     const first = w.page.tabs.order.find(o => o.today.offered && o.cell.cam === 'intake' && o.cell.ro < 85);
     w.page.tabs.takePlan(first.index); await w.page.rerender();
     const again = await armOnScreen(w.page, w.page.tabs.draft.plan);
@@ -928,6 +1192,50 @@ const pick = offers6.filter(o => o.gate.ok && o.step.pass?.cam === 'intake' && o
 check('6.0f', 'セル A（3 回以上通り、左右のバンクがそろい、シミュレーションと合うか同じ向きに大きい）のステップは、決まりを通る', pick.length > 0,
     offers6.filter(o => o.step.pass?.cell.rpm === cellA.rpm && o.step.pass.cell.ro === cellA.ro).map(o => `吸気 ${o.step.intake}°：${says(o.step)}`).join('／'));
 note('6.0', `決まりを通った所：${offers6.filter(o => o.gate.ok).map(o => `${label(o.step)}（${o.gate.runs} 回、比 ${o.gate.ratio.toFixed(3)}）`).join('、') || 'なし'}`);
+const flashesNow = () => car.events.filter(e => e.what === 'flash').length;
+const flashes0 = flashesNow();
+{
+    // The write data made ready by voice (design §3.9.4): the app picks, the assistant asks, the
+    // driver says yes, the WRITE screen comes up. Checked up to the press; the write this run then
+    // makes is the one cell A alone (sections 6.1 on), so what section 7 reads is one cell's doing.
+    const list = page.writeCells();
+    const okI = list.filter(c => c.ok && c.cam === 'intake');
+    const ask = await voice.call('tuner_prepare_write', { what: 'vanos' });
+    check('6.0g', '書き込むデータの準備（声）：アプリが、空気量が増えて書き込みの決まりを通ったセルを選び、AI は「用意しますか」と聞くだけ。この時点では何も変わらない',
+        ask.prepared === false && ask.cam === 'intake' && ask.cells.length === okI.length && okI.length > 0 && /吸気の \d+ セルで、空気量が増えました。DME に書き込むデータを用意しますか/.test(ask.ask) && page.change.rows.length === 0,
+        `「${ask.ask}」選ばれたセル：${okI.map(c => `${c.rpm}/${r1(c.ro)}（${c.angle}°KW、${c.airPct >= 0 ? '+' : ''}${r1(c.airPct)} %、${c.runs} 回）`).join('、')}`);
+    check('6.0h', '一覧は、試験のセルごとに 1 行：書き込まないセルには理由が付き、同じセルの角度は空気量がいちばん増えた 1 つ。書き込むのは、VANOS マップの点の上にあるセルで、空気量が 0.5 % 以上増えたものだけ',
+        list.every(c => c.ok || !!c.why) && new Set(list.map(c => `${c.cam}:${c.rpm}:${c.ro}`)).size === list.length
+        && new Set(okI.map(c => `${c.map.row}:${c.map.col}`)).size === okI.length && okI.every(c => c.airPct >= 0.5 && Math.abs(c.map.rpm - c.rpm) <= 25 && Math.abs(c.map.ro - c.ro) <= 1),
+        list.filter(c => !c.ok).slice(0, 4).map(c => `${c.cam === 'intake' ? '吸気' : '排気'} ${c.rpm}/${r1(c.ro)}：${c.why}`).join('／') || '書き込まないセルは無い');
+    const shownBefore = page.shown.length;
+    const yes = await voice.call('tuner_prepare_write', { what: 'vanos', confirmed: true });
+    await page.rerender();
+    const planV = page.change.plan;
+    check('6.0i', '「はい」で、選ばれたセルが全部、次の書き込みに載り、WRITE の画面が出る。AI は「WRITE を押してください」と言い、書き込みはしない',
+        yes.prepared === true && yes.wrote === false && /吸気 \d+ セルと、同じ範囲の ALPHA-N を用意しました。書き込むときは、WRITE を押してください/.test(yes.said)
+        && page.change.rows.length === okI.length && page.change.armed === true && page.shown.length > shownBefore && page.shown.at(-1) === 'dash' && flashesNow() === flashes0,
+        `「${yes.said}」`);
+    // Neighbouring cells written together: the kf_rf_soll cells between them take both shares.
+    const rows = page.change.rows;
+    const reach = new Map();
+    for (const r of rows) for (const c of reachedRfCells(new Uint8Array(page.binaryBuffer), r.cam, r.row, r.col)) {
+        const k = `${c.row}:${c.col}`; reach.set(k, [...(reach.get(k) ?? []), { w: c.weight, ratio: r.ratio }]);
+    }
+    const shared = [...reach.entries()].filter(([, v]) => v.length > 1);
+    const sumOk = shared.every(([k, v]) => {
+        const [row, col] = k.split(':').map(Number);
+        const cell = planV?.cells.find(c => c.table === 'kf_rf_soll' && c.row === row && c.col === col);
+        const want = 1 + v.reduce((a, x) => a + x.w * (x.ratio - 1), 0);
+        return !cell || Math.abs(cell.after / cell.before - want) <= 0.002;
+    });
+    check('6.0j', '隣り合うセルを一度に書ける：間にある kf_rf_soll のセルは、届く割合で二つの比を足し合わせた値になる（比が少しでも違うと断っていたのを直した）',
+        !!planV && planV.refused.length === 0 && (rows.length < 2 || shared.length > 0) && sumOk,
+        `${rows.length} セル、両方から届く kf_rf_soll のセル ${shared.length} 個、断り ${planV?.refused.length ?? '—'} 件`);
+    const dry = await page.write({ confirm: false });
+    check('6.0k', '声で用意したデータは、書き込む前の照合を通る（ここでは押さない。車には何も送っていない）', dry.written === false && dry.check?.ok === true && flashesNow() === flashes0, `照合 ${dry.check?.ok}`);
+    page.change.takeWriteCells([], 'intake'); await page.rerender();
+}
 const bestOffer = pick.reduce((a, b) => (b.step.intake > a.step.intake ? b : a), pick[0]);
 const best = bestOffer?.step;
 const bestGate = bestOffer ? page.add(best) : { ok: false, ratio: null };
@@ -954,8 +1262,10 @@ page.change.setArmed(true); await page.rerender();
 check('6.2', 'VANOS の行を載せられる', page.change.armed === true, String(page.change.armed));
 // review 09 (a): an edit the CALIBRATION apply skips
 const g = CHANGE_TABLES.KF_EVAN1_SOLL;
+const flashes = () => car.events.filter(e => e.what === 'flash').length;
+const flashedBefore = flashes();   // the PATCH write of section 0b
 let w1 = await page.write({ conflictSpans: [{ address: g.data, length: 256, owner: 'PATCH' }] });
-check('6.3', '照合：CALIBRATION の適用が編集を飛ばすと、機器に触る前に止まり、どれかを名指す', w1.refusedBeforeDevice && w1.check?.problems.some(p => p.kind === 'skipped' || p.kind === 'notPlanned') && !car.events.some(e => e.what === 'flash'),
+check('6.3', '照合：CALIBRATION の適用が編集を飛ばすと、機器に触る前に止まり、どれかを名指す', w1.refusedBeforeDevice && w1.check?.problems.some(p => p.kind === 'skipped' || p.kind === 'notPlanned') && flashes() === flashedBefore,
     w1.check ? w1.check.problems.slice(0, 2).map(p => p.kind + (p.reason ? `：${p.reason}` : '')).join('、') : '照合なし');
 // review 09 (b): the BIN the plan was made on is not the one the car holds
 const otherImg = BASE.slice(); otherImg[g.data + 3 * 16 + 9] ^= 0x01;
@@ -993,6 +1303,22 @@ const afterW1 = tablesOf(car.image);
 car.keyCycle();
 check('6.12', '書いたあとのキー OFF → ON で、VANOS の学習値は消されない（消すのはカムの試験の前の一度だけ）',
     !car.events.some(e => e.t > wr.at && /adaptations cleared/.test(e.what)) && car.events.filter(e => /adaptations cleared/.test(e.what)).length === 1, `学習値を消した回数 ${car.events.filter(e => /adaptations cleared/.test(e.what)).length}`);
+// The link dropped with the write. The assistant asks for key OFF, 10 s, ON; the driver says it is
+// back on; the assistant connects (design §3.9.4, owner 2026-12-23: 「最初の手順でAIが接続」).
+{
+    const off = await voice.call('tuner_status');
+    const relink = await voice.call('tuner_connect');
+    const on = await voice.call('tuner_status');
+    check('6.13', '書き込みのあと接続は切れている。キーを戻したと聞いた AI が接続し直す（人は CONNECTION を押さない）', off.connected === false && relink.connected === true && on.connected === true && page.connected,
+        `書き込み直後 connected: ${off.connected} → 接続し直したあと ${on.connected}`);
+    const askR = await voice.call('tuner_reset_adaptations', {});
+    const resets = () => car.events.filter(e => /mixture adaptations reset/.test(e.what)).length;
+    const none = resets();
+    const yesR = await voice.call('tuner_reset_adaptations', { confirmed: true });
+    check('6.14', '学習値のリセット（声）：AI が「学習値をリセットしますか」と聞き、「いいよ」でアプリがリセットして、消えたことを読んで確かめる。VANOS の学習値は、ここでは消さない',
+        askR.reset === false && askR.ask === '学習値をリセットしますか' && none === 0 && yesR.reset === true && resets() === 1 && car.events.filter(e => /VANOS adaptations cleared/.test(e.what)).length === 1,
+        `「${askR.ask}」→「${yesR.said}」`);
+}
 
 // ── 7  the next session, the corrected table ──────────────────────────────────────────────────────
 section('7 補正した表で走る（次のセッション）');
@@ -1078,11 +1404,15 @@ await page.rerender();
         return { h, raw, id: idAt(cam, h.pass.cell.rpm, h.pass.cell.ro), t, vsEarlier: t ? ((1 + t.pct / 100) * moved - 1) * 100 : null, was: table5.find(r => keyOf(r.h) === keyOf(h)) };
     });
     const rawOff = rows7.map(r => (r.t ? Math.abs((r.raw.ratio - 1) * 100 - r.t.pct) : Infinity));
-    check('7.6a', '新しい表の上で読んだ値も、車の本当の値に合う（±1.5 ポイント以内）', rows7.length >= 3 && rawOff.every(x => x <= 1.5),
-        rows7.map(r => `${r.id} ${angleOf(r.h)}°：${pc((r.raw.ratio - 1) * 100)}（本当 ${r.t ? pc(r.t.pct) : '—'}）`).join('、') + `。いちばん大きい差 ${r1(Math.max(...rawOff))} ポイント`);
+    // How far a result may be from the truth: 1.5 points, or the app's own account of how well it
+    // knows the value when that is wider (twice the standard error of its separate passes, the T
+    // the screen grades with). A value further off than the app itself says would be a wrong claim.
+    const ownT = (r) => { const v = (r.raw.pass?.visits ?? []).map(x => (x.ratio - 1) * 100); if (v.length < 2) return 0; const m = mean(v); return 2 * Math.sqrt(v.reduce((a, x) => a + (x - m) ** 2, 0) / (v.length - 1) / v.length); };
+    check('7.6a', '新しい表の上で読んだ値も、車の本当の値に合う（±1.5 ポイント以内。通過ごとのばらつきから出したアプリ自身の誤差の幅がそれより広い所は、その幅以内）', rows7.length >= 3 && rows7.every((r, i) => rawOff[i] <= Math.max(1.5, ownT(r))),
+        rows7.map((r, i) => `${r.id} ${angleOf(r.h)}°：${pc((r.raw.ratio - 1) * 100)}（本当 ${r.t ? pc(r.t.pct) : '—'}、誤差の幅 ±${r1(ownT(r))}、${r.raw.pass?.visits.length ?? 0} 回）`).join('、') + `。いちばん大きい差 ${r1(Math.max(...rawOff))} ポイント`);
     const carriedOff = rows7.map(r => (r.vsEarlier === null ? Infinity : Math.abs((r.h.ratio - 1) * 100 - r.vsEarlier)));
     check('7.6', 'その値を書く前の表に直したものが、車の本当の値（書く前の表の角度から見た空気の変化）に合う（±2 ポイント以内。書き込みをまたぐと、二つの表それぞれで読んだ λ 積分器の平均が加わるぶん、精度が落ちる）',
-        rows7.length >= 3 && carriedOff.every(x => x <= 2) && rows7.some(r => r.h.viaWrite === 'measured'),
+        rows7.length >= 3 && rows7.every((r, i) => carriedOff[i] <= Math.max(2, ownT(r) + 0.5)) && rows7.some(r => r.h.viaWrite === 'measured'),
         rows7.map(r => `${r.id} ${angleOf(r.h)}°：${pc((r.h.ratio - 1) * 100)}（本当 ${r.vsEarlier === null ? '—' : pc(r.vsEarlier)}。${r.h.viaWrite === 'measured' ? '書き込みのずれを測って直した' : '書き込みが正確だったとして直した'}。書く前に読んだ値 ${r.was ? pc((r.was.h.ratio - 1) * 100) : '—'}）`).join('、') + `。いちばん大きい差 ${r1(Math.max(...carriedOff))} ポイント`);
     const sum7 = await voice.call('tuner_vanos_summary');
     const screen7 = scoreSteps(page.tabs.testFill, vs).filter(r => r.models.length).length;
@@ -1093,19 +1423,54 @@ page.stopRecord();
 await page.rerender();
 // A second write, in this session, on the table the car holds now.
 const offers7 = page.offers();
-const d2 = offers7.filter(o => o.gate.ok && o.step.pass && !(o.step.pass.cell.rpm === cellA.rpm && o.step.pass.cell.ro === cellA.ro)).reduce((a, b) => (!a || b.gate.runs > a.gate.runs ? b : a), null);
-check('7.8', '新しい表の上で 3 回以上通って比べた所（セル A のほか）が、決まりを通る', !!d2 && offers7.every(o => o.step.table === d2.step.table),
+// From the list the screen shows (writePick.ts): a result is written only at a cell that is a point
+// of the map. Until 2026-12-23 this run took the result with the most passes whatever its cell, and
+// on the car whose air changes most that was a cell between two columns, written into the nearer one.
+const list7 = page.writeCells().filter(c => c.ok && !(c.rpm === cellA.rpm && c.ro === cellA.ro)).sort((a, b) => b.runs - a.runs);
+const d2 = list7.length ? offers7.find(o => o.step === list7[0].step) ?? null : null;
+note('7.8', `書き込める所（一覧）：${page.writeCells().map(c => `${c.cam === 'intake' ? '吸気' : '排気'} ${c.rpm}/${r1(c.ro)}：${c.ok ? `書ける（${pc(c.airPct)} %、${c.runs} 回）` : c.why}`).join('／') || 'なし'}`);
+// On the car whose air changes most, the only result the rule lets in after the first write is at
+// 3,500 rpm, where the map of this BIN has no column; the simulated simulation file does not offer
+// the axis rebuild the real file does (7,000 → 3,500 rpm), so nothing can be written a second time.
+const NO_SECOND = '書き込める所が、VANOS マップの点の上に無い（決まりを通ったのは 3,500 rpm のセルだけで、この BIN のマップには 3,500 rpm の列が無い。実物のファイルが出す軸の作り直しを、模擬のファイルはまだ出していない）';
+if (!d2) couldNot('7.8', '新しい表の上で 3 回以上通って比べた所（セル A のほか）が、決まりを通る', NO_SECOND);
+else check('7.8', '新しい表の上で 3 回以上通って比べた所（セル A のほか）が、決まりを通る', offers7.every(o => o.step.table === d2.step.table),
     offers7.filter(o => o.step.pass).map(o => `${label(o.step)}：${o.gate.ok ? `書ける（${o.gate.runs} 回、比 ${o.gate.ratio.toFixed(3)}）` : `書けない：${o.gate.why}`}`).join('／') || 'この表の上の結果が無い');
+check('7.8b', 'マップの点に無いセルの結果を、いちばん近い列に入れようとしても、アプリは足さない（測定した角度は、測定したセルの角度）',
+    offers7.filter(o => o.gate.ok && o.step.pass && !page.writeCells().some(c => c.ok && c.step === o.step) && page.writeCells().some(c => c.rpm === o.step.pass.cell.rpm && c.ro === o.step.pass.cell.ro && /VANOS マップに、このセルの点がありません/.test(c.why ?? '')))
+        .every(o => { const g = page.add(o.step); return g.ok === false && /VANOS マップに、このセルの点がありません/.test(g.why); }) && page.change.rows.length === 0,
+    `${offers7.filter(o => o.gate.ok && o.step.pass).map(o => label(o.step)).join('、') || '決まりを通った結果なし'}`);
 let wr2 = null;
 if (d2) {
     page.add(d2.step); await page.rerender();
     page.change.setArmed(true); await page.rerender();
     wr2 = await page.write();
 }
-check('7.9', '二度目の書き込みも、同じ照合を通って焼かれ、「一つ前」が二件になる', !!wr2 && wr2.written && wr2.check?.ok && wr2.readbackSame && page.change.history.length === 2 && tablesOf(car.image) !== afterW1,
+if (!wr2) couldNot('7.9', '二度目の書き込みも、同じ照合を通って焼かれ、「一つ前」が二件になる', NO_SECOND);
+else check('7.9', '二度目の書き込みも、同じ照合を通って焼かれ、「一つ前」が二件になる', !!wr2 && wr2.written && wr2.check?.ok && wr2.readbackSame && page.change.history.length === 2 && tablesOf(car.image) !== afterW1,
     wr2 ? `${label(d2.step)} を書いた。照合 ${wr2.check?.ok}、読み返し ${wr2.readbackSame}、一つ前 ${page.change.history.length} 件` : '書いていない');
 const afterW2 = tablesOf(car.image);
 await page.next();
+{
+    // Two writes in a row (flow 5): after the VANOS cells, the ALPHA-N correction is written (here a
+    // kf_rf_soll cell changed by a write that carries no VANOS row), and the work goes on in the
+    // session after it. The simulation computed on the first BIN has to be there, and usable.
+    const gRf = CHANGE_TABLES.kf_rf_soll;
+    // The simulated page derives no VE correction (it builds with no TUNED map), so the write is
+    // made as section 8 makes its "another table" write: the bytes, flashed, become the car image.
+    const at = gRf.data + 2 * (6 * gRf.cols + 5);
+    const ve = car.readback(); ve[at + 1] ^= 0x04;
+    car.flash(ve); page.carImage = ve.buffer.slice(0); page.connected = false; await page.rerender();
+    const wrVe = { written: true };
+    await clock.advance(10_000); car.keyCycle();
+    await voice.call('tuner_connect');
+    const nx2 = await page.next();
+    const stN = await voice.call('tuner_status');
+    check('7.10', '書き込みを二回続けたあと（VANOS のセル、次に ALPHA-N の補正）のセッションにも、最初の BIN で計算したシミュレーションが引き継がれ、車と同じと判定される（TUNER 自身の書き込みは、違いに数えない）',
+        wrVe.written && readRfGrid(car.image)[6][5] !== readRfGrid(BASE)[6][5] && !!page.tabs.sim && page.tabs.sim.base === sha(BASE) && page.tabs.matches === true && !!page.tabs.match?.earlier
+        && stN.vanos?.flow?.mismatch?.matches === true && stN.vanos.flow.step !== 'simulation',
+        `引き継いだシミュレーション ${nx2.carried} 件、一致 ${page.tabs.matches}、基準の表 ${page.tabs.match?.earlier?.at ?? 'なし'}、次に行うこと ${stN.vanos?.flow?.step}`);
+}
 
 // ── 8  back ───────────────────────────────────────────────────────────────────────────────────────
 section('8 戻す（一つ前・試験の前、同じ組み立てと照合で）');
@@ -1113,18 +1478,24 @@ section('8 戻す（一つ前・試験の前、同じ組み立てと照合で）
 const corrected = car.readback(); corrected[0x4100] ^= 0x5A;
 car.flash(corrected); page.carImage = corrected.buffer.slice(0); await page.rerender();
 const why = page.change.planRestore('previous'); await page.rerender();
-check('8.1', '「一つ前」（二度目の書き込みの前）に戻す計画が作れ、変えるセルを名指す', why === null && !!page.change.plan && page.change.plan.cells.length > 0, why ?? `${page.change.plan.cells.length} セル${page.change.restoreNote ? `。${page.change.restoreNote}` : ''}`);
+check('8.1', '「一つ前」（最後の書き込みの前）に戻す計画が作れ、変えるセルを名指す', why === null && !!page.change.plan && page.change.plan.cells.length > 0, why ?? `${page.change.plan.cells.length} セル${page.change.restoreNote ? `。${page.change.restoreNote}` : ''}`);
 page.change.setArmed(true); await page.rerender();
 const back = await page.write();
 check('8.2', '戻す書き込みも、同じ照合を通って焼かれる', back.written && back.check?.ok && back.readbackSame, `照合 ${back.check?.ok}`);
-check('8.3', '三つの表が、一度目の書き込みのあと（二度目の前）とバイト単位で同じ', tablesOf(car.image) === afterW1 && afterW1 !== afterW2, '');
+if (wr2) check('8.3', '三つの表が、一度目の書き込みのあと（二度目の前）とバイト単位で同じ', tablesOf(car.image) === afterW1 && afterW1 !== afterW2, '');
+else check('8.3', '書き込みが一度だけだった車では、「一つ前」に戻すと、三つの表が最初の BASE とバイト単位で同じになる', tablesOf(car.image) === tablesOf(BASE) && afterW1 !== tablesOf(BASE), '');
 check('8.4', 'ほかの表で直したバイトは残る（戻すのは三つの表だけ）', car.image[0x4100] === corrected[0x4100], `0x4100：${car.image[0x4100].toString(16)}`);
 await page.next();
 const why2 = page.change.planRestore('beforeTest'); await page.rerender();
-check('8.5', '「試験の前」に戻す計画が作れ、まだ違っているセルを名指す', why2 === null && !!page.change.plan && page.change.plan.cells.length > 0 && page.change.armable, why2 ?? `${page.change.plan?.cells.length} セル`);
+if (!wr2) {
+    couldNot('8.5', '「試験の前」に戻す計画が作れ、まだ違っているセルを名指す', '書き込みが一度だけだったので、「一つ前」に戻した時点で「試験の前」と同じになっている');
+    couldNot('8.6', '「試験の前」へ戻すと、三つの表が最初のセッションの BASE とバイト単位で同じになり、ほかの表で直したバイトは残る', '同じ理由');
+    check('8.5b', '戻すものが無いときは、「試験の前」に戻す計画に変えるセルが無く、書き込みに載せられない', !page.change.armable && (page.change.plan?.cells.length ?? 0) === 0, why2 ?? `${page.change.plan?.cells.length ?? 0} セル`);
+}
+if (wr2) check('8.5', '「試験の前」に戻す計画が作れ、まだ違っているセルを名指す', why2 === null && !!page.change.plan && page.change.plan.cells.length > 0 && page.change.armable, why2 ?? `${page.change.plan?.cells.length} セル`);
 page.change.setArmed(true); await page.rerender();
-const back2 = await page.write();
-check('8.6', '「試験の前」へ戻すと、三つの表が最初のセッションの BASE とバイト単位で同じになり、ほかの表で直したバイトは残る',
+const back2 = wr2 ? await page.write() : null;
+if (wr2) check('8.6', '「試験の前」へ戻すと、三つの表が最初のセッションの BASE とバイト単位で同じになり、ほかの表で直したバイトは残る',
     back2.written && back2.check?.ok && back2.readbackSame && tablesOf(car.image) === tablesOf(BASE) && car.image[0x4100] === corrected[0x4100], `照合 ${back2.check?.ok}、読み返し ${back2.readbackSame}`);
 {
     // Another car (another chain of sessions) in the same browser: none of this car's tables, and no checks.
@@ -1157,10 +1528,10 @@ section('9 シミュレーションのファイルが無い車（D8）');
 
 // ── the end ──────────────────────────────────────────────────────────────────────────────────────
 const failed = results.filter(r => !r.ok);
-console.log(`\n${results.length - failed.length} / ${results.length} ok（模擬の時間 ${Math.round(clock.now / 60000)} 分）`);
+console.log(`\n${results.length - failed.length} / ${results.length} ok${notRun.length ? `、行えなかった検査 ${notRun.length}` : ''}（模擬の時間 ${Math.round(clock.now / 60000)} 分）`);
 if (reportPath) {
     writeFileSync(reportPath, JSON.stringify({
-        at: new Date().toISOString(), design: '0.13', simulatedMinutes: Math.round(clock.now / 60000), truth: TRUTH.width, results, notes,
+        at: new Date().toISOString(), design: '0.15', simulatedMinutes: Math.round(clock.now / 60000), truth: TRUTH.width, results, notRun, notes,
         drive: report.drive,
         plans: Object.fromEntries(Object.entries({ first: ran.first, intake: ran.I, exhaust: ran.X, intakeAfterWrite: ran.I2 }).map(([k, r]) => [k, r?.plan ? {
             cam: r.plan.follow.cam, cells: r.plan.follow.cells.map(c => ({ id: idAt(r.plan.follow.cam, c.rpm, c.ro), rpm: c.rpm, ro: c.ro, car: c.car, angles: c.angles })),

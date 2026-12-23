@@ -398,7 +398,26 @@ console.log('\n[rows to a plan: the ratio reaches every cell, and disagreements 
     const p = planChange(base, input);
     check('...and plan without refusals', p.refused.length === 0 && p.rfSeed !== null, JSON.stringify(p.refused[0]));
     const bad = rowsToInput(base, [rows[0], { ...rows[1], ratio: 0.97 }]);
-    check('two cells giving one rf cell different ratios: refused, naming it', bad.refused.some(r => r.what.startsWith('kf_rf_soll[')));
+    check('intake and exhaust, measured apart, giving one rf cell different ratios: refused, naming it', bad.refused.some(r => r.what.startsWith('kf_rf_soll[') && /吸気と排気の両方/.test(r.why)));
+    // Two neighbouring cells of one cam with different measured ratios (they are never equal on a
+    // car): written together, the rf cells between them take both shares (2026-12-23).
+    const two = [
+        { id: 'c', cam: 'intake', row: 10, col: 9, degKw: 30, ratio: 1.04, why: 'cell c' },
+        { id: 'd', cam: 'intake', row: 10, col: 10, degKw: 28, ratio: 1.02, why: 'cell d' },
+    ];
+    const both = rowsToInput(base, two);
+    const rc = reachedRfCells(base, 'intake', 10, 9), rd = reachedRfCells(base, 'intake', 10, 10);
+    const shared = rc.filter(x => rd.some(y => y.row === x.row && y.col === x.col));
+    const sumOk = shared.every(x => {
+        const y = rd.find(z => z.row === x.row && z.col === x.col);
+        const got = both.input.rf.find(z => z.row === x.row && z.col === x.col)?.ratio;
+        return x.weight + y.weight <= 1 + 1e-9 && Math.abs(got - (1 + x.weight * 0.04 + y.weight * 0.02)) < 1e-9;
+    });
+    check('two neighbouring cells of one cam with different ratios: not refused; a shared rf cell is 1 + Σ weight × (ratio − 1)', both.refused.length === 0 && shared.length > 0 && sumOk
+        && planChange(base, both.input).refused.length === 0, `${shared.length} shared rf cells`);
+    const alone = rowsToInput(base, [two[0]]).input.rf;
+    check('...and an rf cell only one of them reaches is as it was for that cell alone', rc.filter(x => !rd.some(y => y.row === x.row && y.col === x.col))
+        .every(x => Math.abs(both.input.rf.find(z => z.row === x.row && z.col === x.col).ratio - alone.find(z => z.row === x.row && z.col === x.col).ratio) < 1e-12));
     const noRatio = rowsToInput(base, [{ ...rows[0], ratio: null }]);
     check('a row without a ratio: refused', noRatio.refused.length === 1 && noRatio.input.rf.length === 0);
 }

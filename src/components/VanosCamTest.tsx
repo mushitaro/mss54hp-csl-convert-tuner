@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Octagon, Play, ShieldCheck } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
-import type { CamTest, IdleTestRecord } from '@/hooks/useCamTest';
+import type { CamTest, IdleTry } from '@/hooks/useCamTest';
 import { CAM_CONTROLLER_DEFAULTS, GATE_UNCHECKED, type CamPlan, type CamStep } from '@/lib/vanos/camController';
 import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
 import { VANOS_ST_DS2_OVERRIDE } from '@/lib/vanos/camCommand';
@@ -170,7 +170,6 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
     const [notNow, setNotNow] = useState<string[]>([]);
     const [outcome, setOutcome] = useState<string | null>(null);
     const [latest, setLatest] = useState<LiveMeasurement | null>(null);
-    const [unplug, setUnplug] = useState(false);
 
     // The last sample, on this tab's own clock — the page does not re-render per sample.
     useEffect(() => {
@@ -178,7 +177,6 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
         return () => clearInterval(h);
     }, [cam]);
 
-    const moved = cam.idleMoved;
     const held = st.keepAliveOn || ['moving', 'holding', 'following', 'releasing', 'mapFollow', 'stopping'].includes(st.phase);
     /** A part-load plan follows a copy (follow.ts): its cells and angles are the file's and are not typed here. */
     const follow = initialPlan?.kind === 'follow' && initialPlan.follow ? initialPlan : null;
@@ -234,10 +232,8 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
         );
     };
 
-    const rung = (r: IdleTestRecord['releasedBy']) => (r === 'keepAliveStopped' ? t.rungKa : r === 'diagnosticEnded' ? t.rungDiag : t.rungNone);
-    // ② ③ from the last confirmed return of an idle plan, not from the last stop: ④ is a stop too.
-    const ret = cam.idleReturn;
-    const idleReady = moved && !!ret && unplug;
+    const rung = (r: IdleTry['releasedBy']) => (r === 'keepAliveStopped' ? t.rungKa : r === 'diagnosticEnded' ? t.rungDiag : t.rungNone);
+    const last = cam.idle?.tries[cam.idle.tries.length - 1] ?? null;
 
     return (
         <section className="space-y-3 rounded bg-slate-900 p-3">
@@ -381,26 +377,10 @@ export default function VanosCamTest({ cam, canCommand, recording, initialPlan, 
             <div className="space-y-1 border-t border-slate-800 pt-2">
                 <div className={`${LABEL} text-slate-500`}>{t.idleTitle}</div>
                 {!cam.hasCar && <p className="text-[11px] text-amber-400">{t.noCar}</p>}
+                {/* The parked test is run and kept by the app (useVanosFlow): this panel only says where it stands. */}
                 {cam.idlePassed
-                    ? <p className="text-[11px] text-emerald-400">{t.passed}{cam.idleTest ? ` (${cam.idleTest.at.slice(0, 10)}, ${rung(cam.idleTest.releasedBy)}${cam.idleTest.returnSeconds !== null ? `, ${cam.idleTest.returnSeconds.toFixed(1)} s` : ''})` : ''}</p>
-                    : (
-                        <>
-                            <p className="text-[11px] text-slate-500">{t.idleWhy}</p>
-                            <div className="text-[11px] text-slate-300">{moved ? '✓' : '○'} {t.i1}</div>
-                            <div className="text-[11px] text-slate-300">{ret?.releasedAfterMs != null ? '✓' : '○'} {t.i2}：<span className="font-mono">{ret?.releasedAfterMs != null ? (ret.releasedAfterMs / 1000).toFixed(1) : '—'}</span></div>
-                            <div className="text-[11px] text-slate-300">{ret ? '✓' : '○'} {t.i3}：{rung(ret?.releasedBy ?? null)}</div>
-                            <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                                <input type="checkbox" checked={unplug} onChange={e => setUnplug(e.target.checked)} />{t.i4}
-                            </label>
-                            <button type="button" disabled={!idleReady || !cam.hasCar}
-                                className={`${LABEL} text-blue-400 hover:text-blue-300 disabled:opacity-30 max-[899px]:min-h-[40px]`}
-                                onClick={() => cam.saveIdleTest({
-                                    at: new Date().toISOString(), moved, returnSeconds: ret?.releasedAfterMs == null ? null : ret.releasedAfterMs / 1000,
-                                    releasedBy: ret?.releasedBy ?? null, unplugReleases: unplug,
-                                    rungSeconds: ret?.releasedRungMs == null ? null : ret.releasedRungMs / 1000,
-                                })}>{t.save}</button>
-                        </>
-                    )}
+                    ? <p className="text-[11px] text-emerald-400">{t.passed}{last ? ` (${last.at.slice(0, 10)}, ${rung(last.releasedBy)}${last.rungS !== null ? `, ${last.rungS.toFixed(1)} s` : ''})` : ''}</p>
+                    : <p className="text-[11px] text-slate-500">{t.idleWhy}</p>}
             </div>
         </section>
     );
