@@ -8,7 +8,7 @@ import type { DifferenceView } from '@/hooks/useVanosDifference';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { VanosEstimateV2 } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
-import { angleRows, blockOf, tableChange, type ChangedCell, type Versions } from './differenceCells';
+import { angleRows, blockOf, tableChange, WHY_NOT, type ChangedCell, type ResultCell, type Versions, type WhyNot } from './differenceCells';
 import { DIFFERENCE_TEXT, type DifferenceText } from './differenceText';
 import { expectedAt, gridAxes, isFullLoad, onMapOf, sameCell, signed } from './fieldTestCells';
 import { Awaiting, BandGraph, Figure, measuredKey, simKey } from './fieldTestGraphs';
@@ -17,7 +17,6 @@ import { FIELD_TEST_TEXT } from './fieldTestText';
 import { BadEstimates, LABEL } from './shared';
 import { Grid } from './VanosFieldTest';
 import { Legend, VanosGrid } from './VanosGrid';
-import { WHY_NOT, type WhyNot, type WriteCell } from './writeStandIn';
 
 /**
  * DIFFERENCE — what the drive measured, and what of it can be written (owner, 2026-12-23: 「これでOK」).
@@ -75,7 +74,7 @@ function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: Vanos
     const reasons = WHY_NOT.map(id => ({ id, n: not.filter(c => c.why === id).length })).filter(r => r.n > 0);
     const full = choice === 'full';
     // Two cams share the full-load line of the map; the one that was measured is shown.
-    const at = (cells: readonly WriteCell[], rpm: number, ro: number) => cells.find(c => sameCell(c, { rpm, ro }));
+    const at = (cells: readonly ResultCell[], rpm: number, ro: number) => cells.find(c => sameCell(c, { rpm, ro }));
 
     if (asked && reasons.length) {
         const reason = reasons.some(r => r.id === asked) ? asked : reasons[0].id;
@@ -138,7 +137,7 @@ function placeOf(est: VanosEstimateV2, c: { rpm: number; ro: number }) {
 }
 
 /** One cell's angles: what was simulated, what was measured, how often. */
-function CellPanel({ c, est, tabs, onClose, t, cam, full }: { c: WriteCell; est: VanosEstimateV2; tabs: VanosTabs; onClose: () => void; t: T; cam: string; full: string }) {
+function CellPanel({ c, est, tabs, onClose, t, cam, full }: { c: ResultCell; est: VanosEstimateV2; tabs: VanosTabs; onClose: () => void; t: T; cam: string; full: string }) {
     const rows = angleRows(est, c.cell, tabs.stepsVsSim());
     const verdict = tabs.compared.find(x => x.cam === c.cam && sameCell(x, c) && Math.abs(x.angle_display - c.angle) <= 1)?.verdict;
     const says = c.why && c.why !== 'simulation' ? t.why[c.why].how : verdict ? t.verdict[verdict] : c.why ? t.why[c.why].how : '';

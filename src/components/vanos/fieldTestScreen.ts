@@ -1,6 +1,7 @@
 import type { StopReason } from '@/lib/vanos/camCommand';
 import type { CamPlan, CamState } from '@/lib/vanos/camController';
 import type { FlowStep } from '@/lib/vanos/flowStep';
+import type { UnplugPhase } from '@/hooks/useVanosFlow';
 
 /**
  * Which FIELD TEST screen is up, as a pure function of the car, the log and the work's next step
@@ -10,6 +11,10 @@ import type { FlowStep } from '@/lib/vanos/flowStep';
 export type FieldTestScreen =
     // Before a run: the work's own steps.
     | FlowStep
+    // The driver said yes, and the car has not been commanded yet.
+    | 'starting'
+    // The pulled-cable check, by where the cable is.
+    | 'unplugPull' | 'unplugReplug' | 'unplugLooking'
     // While a log records.
     | 'recording' | 'idleMoving' | 'following' | 'measuring' | 'waiting' | 'enough' | 'fullLoad'
     // A run ending, and what it left.
@@ -17,6 +22,10 @@ export type FieldTestScreen =
 
 export interface ScreenFacts {
     step: FlowStep;
+    /** A test is being started (useVanosFlow `running`). */
+    starting: boolean;
+    /** Where the pulled-cable check is; null when none runs. */
+    unplug: UnplugPhase | null;
     /** A log is running. */
     recording: boolean;
     /** The cable is up. */
@@ -37,13 +46,16 @@ export const isMeasure = (plan: CamPlan | null) => !!plan && plan.kind !== 'idle
 export const hasResult = (plan: CamPlan | null, step: number) => isMeasure(plan) && step >= 2;
 
 /** Ended because someone ended it, not because a condition was met. */
-export const endedByPerson = (r: StopReason | null) => r === null || r === 'operator' || r === 'recordEnded';
+export const endedByPerson = (r: StopReason | null) => r === null || r === 'operator' || r === 'recordEnded' || r === 'testEnd';
 /** No sample came after the stop: whether the cam went back is not known. */
 export const endedByLink = (r: StopReason | null) => r === 'linkLost' || r === 'noSamples';
 
 export function fieldTestScreen(f: ScreenFacts): FieldTestScreen {
     const { phase, plan, stopReason, releasedBy } = f.cam;
     const commanded = phase !== 'idle' && phase !== 'armed';
+
+    if (f.unplug) return f.unplug === 'pull' ? 'unplugPull' : f.unplug === 'replug' ? 'unplugReplug' : 'unplugLooking';
+    if (f.starting && (!commanded || phase === 'stopped')) return 'starting';
 
     if (f.recording && plan && commanded) {
         if (plan.kind === 'idle') return phase === 'stopped' ? f.step : 'idleMoving';

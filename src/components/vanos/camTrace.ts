@@ -38,6 +38,7 @@ const KEEP_S = 62;
 /** What the parked test's graph shows around the move itself. */
 const IDLE_BEFORE_S = 2, IDLE_AFTER_S = 5;
 const COMMANDING: readonly CamPhase[] = ['moving', 'holding', 'following'];
+const RESTING: readonly CamPhase[] = ['idle', 'armed', 'stopping', 'stopped'];
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 export class CamTrace {
@@ -48,6 +49,8 @@ export class CamTrace {
     private idleFrom: number | null = null;
     private idleEnd: number | null = null;
     private idleBase: number | null = null;
+    /** The cable was pulled in the test: nothing was timed, so no end is given. */
+    private idlePulled = false;
     private readonly listeners = new Set<() => void>();
 
     readonly subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -56,11 +59,12 @@ export class CamTrace {
 
     /** Takes the newest sample once. */
     read(sample: LiveMeasurement | null, state: CamState, maps: { intake: VanosMap; exhaust: VanosMap } | null, nowMs: number): void {
-        const stopped = (state.phase === 'stopping' || state.phase === 'stopped') && !['stopping', 'stopped', 'idle', 'armed'].includes(this.phase);
-        const started = this.phase !== state.phase && state.phase === 'moving' && state.step <= 1;
-        this.phase = state.phase;
         if (!sample || sample === this.last) return;
         this.last = sample;
+        // Judged from sample to sample, so a change that falls between two of them is not lost.
+        const stopped = (state.phase === 'stopping' || state.phase === 'stopped') && !RESTING.includes(this.phase);
+        const started = RESTING.includes(this.phase) && !RESTING.includes(state.phase) && state.step <= 1;
+        this.phase = state.phase;
         this.t0 ??= nowMs;
         const t = (nowMs - this.t0) / 1000;
         const rpm = num(sample.rpm) ?? 0, ro = num(sample.rawLoad) ?? 0;
@@ -73,25 +77,28 @@ export class CamTrace {
         this.view = {
             points: [...this.view.points.filter(p => t - p.t <= KEEP_S), point],
             stoppedAt: stopped ? t : started ? null : this.view.stoppedAt,
-            idle: state.plan?.kind === 'idle' ? this.idleOf(t, started, stopped) : this.view.idle,
+            idle: state.plan?.kind === 'idle' ? this.idleOf(t, started, stopped, state.stopReason === 'linkLost') : this.view.idle,
         };
         this.listeners.forEach(fn => fn());
     }
 
-    private idleOf(t: number, started: boolean, stopped: boolean): TraceView['idle'] {
+    private idleOf(t: number, started: boolean, stopped: boolean, pulled: boolean): TraceView['idle'] {
         const seen = [...this.view.points].filter(p => p.intake !== null);
         if (started) {
             this.idleFrom = t - IDLE_BEFORE_S;
             this.idleEnd = null;
-            const before = seen.filter(p => p.t >= this.idleFrom! && p.t < t);
+            // The test begins on the record's first samples: with none before it, this one is where
+            // the cam stood.
+            const earlier = seen.filter(p => p.t >= this.idleFrom! && p.t < t);
+            const before = earlier.length ? earlier : seen.slice(-1);
             this.idleBase = before.length ? before.reduce((a, p) => a + p.intake!, 0) / before.length : null;
         }
-        if (stopped) this.idleEnd = t;
+        if (stopped) { this.idleEnd = t; this.idlePulled = pulled; }
         if (this.idleFrom === null || this.idleBase === null) return this.view.idle;
         if (this.idleEnd !== null && t - this.idleEnd > IDLE_AFTER_S) return this.view.idle;
         const from = this.idleFrom, base = this.idleBase;
         // The intake's degrees KW and the screen's angles differ by a constant: a move is the same in both.
-        return { points: seen.filter(p => p.t >= from).map(p => ({ t: p.t - from, deg: p.intake! - base })), endedAt: this.idleEnd === null ? null : this.idleEnd - from };
+        return { points: seen.filter(p => p.t >= from).map(p => ({ t: p.t - from, deg: p.intake! - base })), endedAt: this.idleEnd === null || this.idlePulled ? null : this.idleEnd - from };
     }
 
     /** A new record: an older one's angles are not this one's. */

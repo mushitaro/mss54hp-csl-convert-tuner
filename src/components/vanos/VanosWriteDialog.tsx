@@ -4,6 +4,7 @@ import React from 'react';
 import { Check, ChevronRight, Zap } from 'lucide-react';
 import { DialogFrame } from '@/components/DialogFrame';
 import { useDialogLang } from '@/hooks/useDialogLang';
+import type { Cam } from '@/lib/vanos/camCommand';
 import { signed } from './fieldTestCells';
 import { DIFFERENCE_TEXT } from './differenceText';
 import { FIELD_TEST_TEXT } from './fieldTestText';
@@ -19,8 +20,10 @@ export interface WriteRequest {
     summary: WriteSummary;
     /** Measured cells the write is made from. Two can stand on one cell of the map. */
     measured: number;
-    /** Measured cells that are not in the write. */
+    /** Measured cells of the same cam that are not in the write. */
     left: number;
+    /** The other cam has cells to write too: not in this write. */
+    later: Cam | null;
     verifyMode: 'full' | 'quick';
     /** PATCH and the switches that go with it stay in the car after this write. */
     patchOn: boolean;
@@ -62,6 +65,7 @@ export function VanosWriteDialog({ ask, onAnswer }: { ask: WriteRequest; onAnswe
                         </div>
                     ))}
                 </dl>
+                {s.kind === 'change' && ask.later && <p className="text-xs leading-5 text-slate-200">{t.later(f.cam[ask.later])}</p>}
                 {back && <p className="text-xs leading-5 text-slate-200">{t.restoreNote}</p>}
                 <Rule />
                 <div className="flex flex-col gap-0.5 text-xs leading-5 text-slate-200 min-[900px]:gap-1">{lines.map(x => <p key={x}>{x}</p>)}</div>

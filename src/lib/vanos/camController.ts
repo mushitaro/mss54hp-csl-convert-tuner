@@ -236,6 +236,19 @@ export interface CamState {
     /** From the rung that worked (the keep-alive stopped, or the diagnostic mode ended) to the
      *  confirmed return, ms: how quickly this car lets go, which the follow form stands on. */
     releasedRungMs: number | null;
+    /** Of `releasedRungMs`, the part until the DME itself dropped the command: from the rung that
+     *  worked to the first sample with neither override bit up. The rest is the cam moving back.
+     *  One sample period (0.43 s) is as fine as it can be told (the screen shows the two apart, so
+     *  a slow return can be put down to the DME or to the cam: owner, 2026-12-23). */
+    releasedOverrideMs: number | null;
+    /**
+     * After a stop nothing could confirm (a lost link, an ended record, samples that stopped): what
+     * the samples that came later showed, two in a row. 'back' = no override bit and the cams at the
+     * map's angle; 'held' = the DME still had the command, and this side ended the diagnostic mode;
+     * 'heldThenBack' = the same, and the cams were then seen back. Null until samples say, and for
+     * every stop that was confirmed when it happened (`releasedBy`).
+     */
+    seenLater: 'back' | 'held' | 'heldThenBack' | null;
     /** A follow plan's account of itself; null for the other plans. */
     follow: FollowStatus | null;
     /** Plain words for the screen, Japanese. Always says what is happening and what to do. */
@@ -301,6 +314,11 @@ export interface CamDeps {
      *  cams back within `followReleaseMaxMs`, or null when none did (or the test is not done). A
      *  follow plan is armed only with one, and uses it from the start (design §3.5). */
     quickRelease?(): 'keepAliveStopped' | 'diagnosticEnded' | null;
+    /** The way THIS stop lets go first, whatever the car is known for: a try of the parked test
+     *  times one way by itself — the first try stopping the keep-alive, the second ending the
+     *  diagnostic mode at once, after the first took longer than 1.5 s (owner, 2026-12-23:
+     *  「こうなった場合次はどうするのですか？」). Null for every other stop. */
+    releaseWith?(): 'keepAliveStopped' | 'diagnosticEnded' | null;
     /** The first road run (following the car's own map, no angle changed) passed on this car. A
      *  follow plan with a changed stage is armed only after it. */
     followChecked?(): boolean;
@@ -335,6 +353,7 @@ const STOP_WORDS: Record<StopReason, string> = {
     refused: 'DME が指令を受けませんでした',
     exception: '指令の途中で例外が起きました',
     operator: '「止める」が押されました',
+    testEnd: '動作テストの手順が終わりました',
 };
 
 export class CamTestController {
@@ -352,6 +371,8 @@ export class CamTestController {
     private overrideDownRun = 0;
     /** A lost link or an ended record that arrived while the stop ladder was still waiting. */
     private stopInterrupt: 'linkLost' | 'recordEnded' | null = null;
+    /** A stop that ended unconfirmed: when, and why it stopped, until later samples say what the car did. */
+    private late: { atMs: number; why: string; ended: boolean } | null = null;
     private idlePassed: boolean;
     private s: CamState;
     // ── Following a copy (a 'follow' plan) ──
@@ -381,7 +402,7 @@ export class CamTestController {
         this.idlePassed = idleTestPassed;
         this.s = {
             phase: 'idle', plan: null, step: 0, sent: { intake: null, exhaust: null }, command: null,
-            keepAliveOn: false, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null, follow: null,
+            keepAliveOn: false, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null, releasedOverrideMs: null, seenLater: null, follow: null,
             message: '計画がありません。停車中に計画をセットしてください。',
         };
     }
@@ -424,6 +445,7 @@ export class CamTestController {
             if (this.readings.length > 400) this.readings.splice(0, this.readings.length - 400);
         }
         this.fTick = null;
+        if (this.late && this.s.phase === 'stopped') { this.lookLater(); return; }
         if (this.s.plan?.kind === 'follow' && (this.s.phase === 'waiting' || this.s.phase === 'following' || this.s.phase === 'releasing')) {
             this.followSample(r);
             return;
@@ -510,6 +532,7 @@ export class CamTestController {
         if (!['idle', 'armed', 'stopped'].includes(this.s.phase) || this.s.command) {
             return this.refuse('notIdle', '指令が出ている間は計画をセットできません。先に止めてください。');
         }
+        this.late = null;
         if (plan.steps.length === 0) return this.refuse('emptyPlan', 'ステップの無い計画です。');
         if (plan.steps.some((st, i) => st.n !== i + 1)) return this.refuse('badNumbering', 'ステップの番号は 1 から順に振ってください。');
         if (plan.kind === 'follow') return this.armFollow(plan);
@@ -530,7 +553,7 @@ export class CamTestController {
             }
         }
         if (plan.kind === 'drive' && !this.idlePassed) {
-            return this.refuse('idleTestFirst', '走行の計画の前に、アイドルでの最初の確認（受理・戻り・ログ中の解除・抜いたとき）を済ませてください。');
+            return this.refuse('idleTestFirst', '走行のテストの前に、停車中のカム角の動作テストを済ませてください。');
         }
         const window = this.checkWindow(plan);
         if (window) return window;
@@ -539,7 +562,7 @@ export class CamTestController {
             return this.refuse('notParked', has(v) ? '計画は停車中にセットしてください。' : '車速が読めていません。接続して記録を始めてから、停車中にセットしてください。');
         }
         this.set({
-            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null, follow: null,
+            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAfterMs: null, releasedRungMs: null, releasedOverrideMs: null, follow: null,
             sent: { intake: null, exhaust: null },
             message: `計画をセットしました（${plan.steps.length} ステップ）。「次へ」でステップ 1 へ進みます。`,
         });
@@ -559,7 +582,7 @@ export class CamTestController {
             return this.refuse('noFollow', 'この計画には、試験用マップ（変えるセルと、ステップごとの角度）がありません。');
         }
         if (!this.idlePassed) {
-            return this.refuse('idleTestFirst', '走行の計画の前に、アイドルでの最初の確認（受理・戻り・ログ中の解除・抜いたとき）を済ませてください。');
+            return this.refuse('idleTestFirst', '走行のテストの前に、停車中のカム角の動作テストを済ませてください。');
         }
         if (!this.d.quickRelease?.()) {
             return this.refuse('releaseSlow', `アイドルでの確認で、指令を解除してからカムがマップの角度に戻るまでが ${(this.o.followReleaseMaxMs / 1000).toFixed(1)} 秒以内だった車だけが、走行の試験に進めます。`
@@ -577,7 +600,7 @@ export class CamTestController {
         }
         this.fPrev = null; this.fSteady = 0; this.fEngagement = 0; this.fRelease = null; this.fStats = { followed: 0, tracked: 0 }; this.fTick = null;
         this.set({
-            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, releasedAfterMs: null, releasedRungMs: null,
+            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAfterMs: null, releasedRungMs: null,
             sent: { intake: null, exhaust: null },
             follow: { cam: spec.cam, engagements: 0, lastLetGo: null, letGoes: 0, worstReturnMs: null },
             message: `計画をセットしました（${plan.steps.length} ステップ、${spec.cells.length} か所）。「次へ」でステップ 1 へ進みます。`,
@@ -1058,6 +1081,7 @@ export class CamTestController {
             if (this.d.link.endDiagnosticMode) {
                 try { await this.d.link.endDiagnosticMode(); ended = true; } catch { /* said below */ }
             }
+            this.late = { atMs: this.d.now(), why, ended: false };
             this.set({
                 phase: 'stopped', stopReason: reason, command: null, releasedBy: null,
                 sent: { intake: null, exhaust: null },
@@ -1069,6 +1093,7 @@ export class CamTestController {
         if (reason === 'linkLost') {
             // Nothing can be sent or read. The DME drops the override itself once the session is
             // gone (b_diag falls); this side cannot confirm it, and says so instead of pretending.
+            this.late = { atMs: this.d.now(), why, ended: false };
             this.set({
                 phase: 'stopped', stopReason: reason, command: null, releasedBy: null,
                 sent: { intake: null, exhaust: null },
@@ -1084,9 +1109,15 @@ export class CamTestController {
         // A car whose idle test found that it lets go only when the diagnostic mode ends (the rung a
         // let-go of the follow form uses) is not made to wait three seconds on the first rung: a
         // stop for a lean mixture or a hot exhaust takes the quickest way this car is known to have.
-        const quick = this.d.quickRelease?.() === 'diagnosticEnded' && !!this.d.link.endDiagnosticMode;
+        const quick = (this.d.releaseWith?.() ?? this.d.quickRelease?.()) === 'diagnosticEnded' && !!this.d.link.endDiagnosticMode;
         let v: CamVerdict = { ok: false, run: 0, problem: null };
         if (!quick) {
+            // The parked test times the slowest case of this way. The DME counts from the last
+            // telegram it got, and on the road a stop can come right after one (a command goes out
+            // every sample while following), so one keep-alive is sent at the moment of stopping.
+            // Without it the time measured depended on where in the keep-alive's two seconds the
+            // stop happened to fall (found 2026-12-23).
+            if (reason === 'testEnd') { try { await this.d.link.keepAlive(); } catch { /* the wait below still runs */ } }
             v = await this.waitReturn(stoppedAt);
             if (v.ok) return this.released('keepAliveStopped', why, stoppedAt, stoppedAt);
             if (this.stopInterrupt) return this.unconfirmed(why);
@@ -1104,6 +1135,7 @@ export class CamTestController {
             // Not one sample since the stop: there is nothing to follow the map with (the map's
             // angle is read from the samples), and an angle from an old sample would be a new hold
             // at the wrong place. Both rungs were done; say what is not known.
+            this.late = { atMs: this.d.now(), why, ended: false };
             this.set({
                 phase: 'stopped', command: null, releasedBy: null, sent: { intake: null, exhaust: null },
                 message: `${why}。キープアライブを止め、診断モードを終えました。サンプルが届かないので、カムがマップに戻ったことは確かめていません。`
@@ -1128,12 +1160,58 @@ export class CamTestController {
     private unconfirmed(why: string): CamState {
         const cut = this.stopInterrupt === 'linkLost' ? STOP_WORDS.linkLost : STOP_WORDS.recordEnded;
         this.stopInterrupt = null;
+        this.late = { atMs: this.d.now(), why, ended: false };
         this.set({
             phase: 'stopped', command: null, releasedBy: null, sent: { intake: null, exhaust: null },
             message: `${why}。戻るのを確かめている途中で、${cut}。通信が途絶えると DME は指令を解除しますが、戻ったことは確かめられていません。`
                 + 'つなぎ直して記録を始め、カムが DME のマップの角度にあることを見てください。',
         });
         return this.state;
+    }
+
+    /**
+     * Samples have come again after a stop nothing could confirm (the link is back, a new record
+     * runs): they say what the car did, and the screen and the assistant can then say "back on the
+     * map" of a stop that had only been "stopped" (asked by the screens, 2026-12-23). Judged like
+     * every return, on two samples in a row. A car that still shows the override then is not left
+     * so: the diagnostic mode is ended once, and the account says it.
+     */
+    private lookLater() {
+        const u = this.late;
+        if (!u) return;
+        const late = this.readings.filter(r => r.atMs > u.atMs);
+        if (judgeReturn(u.atMs, this.readings).ok) {
+            this.late = null;
+            this.set({
+                seenLater: u.ended ? 'heldThenBack' : 'back',
+                message: u.ended
+                    ? `${u.why}。そのあとも DME がカム角の指令を続けていたので、診断モードを終えました。カムは DME のマップの角度に戻りました。`
+                    : `${u.why}。そのあと届いたサンプルで、指令が解除され、カムが DME のマップの角度に戻っていることを確かめました。`,
+            });
+            return;
+        }
+        const held = late.slice(-2);
+        if (u.ended || held.length < 2 || !held.every(r => has(r.evan1St) && has(r.avan1St) && !overrideGone(r))) return;
+        u.ended = true;
+        const epoch = this.epoch;
+        void this.endSession().then(done => {
+            if (epoch !== this.epoch || this.late !== u) return;
+            this.set({
+                seenLater: 'held',
+                message: `${u.why}。そのあと届いたサンプルでは、DME がまだカム角の指令を続けていました。`
+                    + (done ? '診断モードを終えて、指令を解除しています。' : '診断モードを終えられませんでした。停車して、キーを OFF にしてください。'),
+            });
+        });
+    }
+
+    /**
+     * Ends the diagnostic mode while this side commands nothing: for a car that still shows an
+     * override it was not given by a running plan (the pulled-cable check found the DME had not let
+     * go by itself). False when the link cannot, or a plan is running — that goes through `stop`.
+     */
+    async endSession(): Promise<boolean> {
+        if (this.s.command || this.s.keepAliveOn || !this.d.link.endDiagnosticMode) return false;
+        try { await this.d.link.endDiagnosticMode(); return true; } catch { return false; }
     }
 
     /** Drop everything, e.g. on unmount. Stops timers without waiting. */
@@ -1149,8 +1227,11 @@ export class CamTestController {
         // The return is judged on two samples in a row; the first of them is when it happened.
         const back = this.readings.filter(r => r.atMs > rungAt).slice(-2)[0]?.atMs ?? this.d.now();
         const after = Math.max(0, back - stoppedAt);
+        // When the DME dropped the command: the first sample after the rung with no override bit.
+        const gone = this.readings.find(r => r.atMs > rungAt && overrideGone(r))?.atMs ?? back;
         this.set({
-            phase: 'stopped', releasedBy: rung, releasedAfterMs: after, releasedRungMs: Math.max(0, back - rungAt), sent: { intake: null, exhaust: null },
+            phase: 'stopped', releasedBy: rung, releasedAfterMs: after, releasedRungMs: Math.max(0, back - rungAt),
+            releasedOverrideMs: Math.max(0, Math.min(gone, back) - rungAt), sent: { intake: null, exhaust: null },
             message: `${why}。カムは DME のマップに戻りました（${rung === 'keepAliveStopped' ? 'キープアライブを止めて' : '診断モードを終えて'}、`
                 + `${(after / 1000).toFixed(1)} 秒で確かめました）。`,
         });

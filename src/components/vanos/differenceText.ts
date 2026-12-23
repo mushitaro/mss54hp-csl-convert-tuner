@@ -1,5 +1,5 @@
 import type { StepComparison } from '@/lib/vanos/estimateV2';
-import type { WhyNot } from './writeStandIn';
+import type { WhyNot } from './differenceCells';
 
 /**
  * DIFFERENCE's words and the write's, as the owner approved them on 2026-12-23. The same rules as
@@ -34,6 +34,7 @@ const ja = {
         simulation: { label: 'シミュレーションと合わない', short: '合わない', how: '実測がシミュレーションと合いません。家の PC でシミュレーションをやり直します。' },
         spread: { label: '測定ごとの差が大きい', short: '差が大きい', how: '測定するたびに結果が違います。もう一度測定すると、書き込めることがあります。' },
         banks: { label: '左右のバンクで違う', short: '左右で違う', how: '左右のバンクで空気量の増減が違うか、片方のデータがありません。もう一度測定します。' },
+        offMap: { label: 'マップに点がない', short: '点がない', how: 'VANOS マップに、この回転数と RO の点がありません。書き込めるのは、マップの点にあるセルだけです。' },
         fullLoad: { label: '全開', short: '全開', how: '全開の測定結果は、シミュレーションと比べるだけで、書き込みには使いません。' },
         oldTable: { label: '書き込み前の測定', short: '書き込み前', how: '書き込み前のマップで測定した結果です。いまのマップで、もう一度測定します。' },
     } satisfies Record<WhyNot, { label: string; short: string; how: string }>,
@@ -89,6 +90,7 @@ const ja = {
         ve: 'ALPHA-N',
         sameRange: (range: string) => `同じ範囲を ${range} % 変更`, veCells: (n: number, range: string) => `${n} セルを ${range} % 変更`,
         unchanged: '変更なし', full: '全開', few: (n: number) => `書き込めない ${n} セル`,
+        later: (cam: string) => `${cam}は、この書き込みのあとに、もう一度測定してから書き込みます。`,
         also: 'ほかの変更',
         key: 'エンジンを止め、キーを ON にしてください。',
         time: { full: '約 4 分半かかります。電源とケーブルを抜かず、このタブを閉じないでください。', quick: '約 2 分半かかります。電源とケーブルを抜かず、このタブを閉じないでください。' },
@@ -139,6 +141,7 @@ const en: typeof ja = {
         simulation: { label: 'Not as simulated', short: 'Not as simulated', how: 'The measurement does not match. Run the simulation again on the PC at home.' },
         spread: { label: 'Runs differ', short: 'Runs differ', how: 'Each run gave another result. Measuring again may settle it.' },
         banks: { label: 'Banks differ', short: 'Banks differ', how: 'The two banks changed differently, or one has no data. Measure again.' },
+        offMap: { label: 'Not on the map', short: 'No point', how: 'The VANOS map has no point at this rpm and RO. Only cells on a point of the map can be written.' },
         fullLoad: { label: 'Full load', short: 'Full load', how: 'Full-load results are compared with the simulation and not written.' },
         oldTable: { label: 'Before the write', short: 'Before the write', how: 'Measured on the map before the write. Measure again on the current one.' },
     },
@@ -194,6 +197,7 @@ const en: typeof ja = {
         ve: 'ALPHA-N',
         sameRange: (range: string) => `The same area by ${range} %`, veCells: (n: number, range: string) => `${n} cells by ${range} %`,
         unchanged: 'Not changed', full: 'full load', few: (n: number) => `${n} cells that cannot be written`,
+        later: (cam: string) => `${cam} is measured again after this write, then written.`,
         also: 'Also written',
         key: 'Stop the engine and turn the key ON.',
         time: { full: 'It takes about 4.5 minutes. Keep the power and the cable connected and this tab open.', quick: 'It takes about 2.5 minutes. Keep the power and the cable connected and this tab open.' },

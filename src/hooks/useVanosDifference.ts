@@ -4,11 +4,12 @@ import { useCallback, useMemo, useState } from 'react';
 import type { VanosChange } from '@/hooks/useVanosChange';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import { onMapOf, type CamChoice } from '@/components/vanos/fieldTestCells';
-import { afterWrite, compareVersions, versionBefore, type AfterWrite, type ChangeChoice, type Versions } from '@/components/vanos/differenceCells';
-import { inPlanOrder, writeCells, type WriteCell } from '@/components/vanos/writeStandIn';
+import { afterWrite, compareVersions, resultCells, versionBefore, type AfterWrite, type ChangeChoice, type ResultCell, type Versions } from '@/components/vanos/differenceCells';
 import type { VEMap } from '@/lib/types';
-import { tablesFingerprint, withTables } from '@/lib/vanos/change';
+import type { Cam } from '@/lib/vanos/camCommand';
+import { tablesFingerprint, withTables, type VanosRow } from '@/lib/vanos/change';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { camsToWrite } from '@/lib/vanos/writePick';
 
 /**
  * One state for the three panes that show DIFFERENCE: MAIN's result, GRAPH's figure and the ring's
@@ -32,14 +33,15 @@ interface Args {
 
 export interface DifferenceView {
     screen: DifferenceScreen;
-    cells: WriteCell[];
-    /** Cells that can be written, both cams. */
+    cells: ResultCell[];
+    /** Cells of the map that is up that can be written. The two cams are not written together: each
+     *  was measured with the other on the car's own map. */
     writable: number;
     choice: CamChoice;
     setChoice: (c: CamChoice) => void;
     /** The cell whose angles are open, on the map of `choice`. */
-    open: WriteCell | null;
-    setOpen: (c: WriteCell | null) => void;
+    open: ResultCell | null;
+    setOpen: (c: ResultCell | null) => void;
     /** What the write would change, by table. */
     planChoice: ChangeChoice;
     setPlanChoice: (c: ChangeChoice) => void;
@@ -50,14 +52,18 @@ export interface DifferenceView {
     versions: Versions | null;
     /** From the versions to the cells, and back. */
     showCells: (on: boolean) => void;
-    /** Puts every writable cell into the write and arms it. The plan is there on the next render. */
+    /** Puts the writable cells of the map that is up into the write and arms it. The plan is there on
+     *  the next render. */
     prepare: () => void;
+    /** What of the measurement a write carries: its cells, the ones of its cam that stay out, and the
+     *  other cam where that has something to write too. */
+    inWrite: (rows: readonly VanosRow[]) => { measured: number; left: number; later: Cam | null };
 }
 
 export function useVanosDifference({ tabs, change, estimates, binary, corrected, accepted, driven, wide }: Args): DifferenceView {
     const est = tabs.sim?.estimate ?? null;
     const { held, stepsVsSim, testFill } = tabs;
-    const { gateOf, addFromStep, removeRow, rows, cancelRestore, setArmed, axesOf, plan, history } = change;
+    const { gateOf, writeCells, takeWriteCells, setArmed, plan, history } = change;
     const [picked, setChoice] = useState<CamChoice | null>(null);
     const [openAt, setOpenAt] = useState<{ cam: string; rpm: number; ro: number } | null>(null);
     const [planChoice, setPlanChoice] = useState<ChangeChoice>('intake');
@@ -67,9 +73,11 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     // `held` is polled and only changes with its content, so it is what these are computed from.
     const vsSim = useMemo(() => (held ? stepsVsSim() : []), [stepsVsSim, held]);
     const sim = useMemo(() => (testFill ? { fill: testFill, steps: vsSim } : null), [testFill, vsSim]);
-    const cells = useMemo(() => (est ? writeCells(est, held, s => gateOf(s, held, sim)) : []), [est, held, gateOf, sim]);
-    const go = useMemo(() => cells.filter(c => c.why === null), [cells]);
-    const choice: CamChoice = picked ?? (go[0] ?? cells[0])?.cam ?? 'intake';
+    // The list the write is made from and the assistant reads; `cells` is how the map shows it.
+    const list = useMemo(() => writeCells(held, sim), [writeCells, held, sim]);
+    const cells = useMemo(() => (est ? resultCells(est, held, list, s => gateOf(s, held, sim)) : []), [est, held, list, gateOf, sim]);
+    const choice: CamChoice = picked ?? camsToWrite(list)[0] ?? cells[0]?.cam ?? 'intake';
+    const writable = list.filter(c => c.ok && c.cam === choice).length;
 
     const previous = useMemo(() => versionBefore(estimates, tabs.sim), [estimates, tabs.sim]);
     const versions = useMemo(() => (est && previous ? compareVersions(est, previous, vsSim) : null), [est, previous, vsSim]);
@@ -87,11 +95,15 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     }, [est, binary, written, corrected, accepted]);
 
     const prepare = useCallback(() => {
-        cancelRestore();
-        for (const r of rows) removeRow(r.id);
-        for (const c of inPlanOrder(go, axesOf)) addFromStep(c.step, held, sim);
-        setArmed(true);
-    }, [cancelRestore, rows, removeRow, go, axesOf, addFromStep, held, sim, setArmed]);
+        if (choice !== 'full' && takeWriteCells(list, choice)) setArmed(true);
+    }, [takeWriteCells, list, choice, setArmed]);
+    const inWrite = useCallback((rows: readonly VanosRow[]) => {
+        const cam = rows[0]?.cam;
+        return {
+            measured: rows.length, left: cells.filter(c => c.cam === cam && c.why !== null).length,
+            later: camsToWrite(list).find(c => cam && c !== cam) ?? null,
+        };
+    }, [cells, list]);
 
     const screen: DifferenceScreen = !binary ? 'bin'
         : planOn && plan ? 'plan'
@@ -102,8 +114,8 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     const open = openAt ? cells.find(c => onMapOf(choice, c) && c.cam === openAt.cam && c.rpm === openAt.rpm && c.ro === openAt.ro) ?? null : null;
 
     return {
-        screen, cells, writable: go.length, choice, setChoice, open,
+        screen, cells, writable, choice, setChoice, open,
         setOpen: c => setOpenAt(c && { cam: c.cam, rpm: c.rpm, ro: c.ro }),
-        planChoice, setPlanChoice, showPlan: setPlanOn, writtenAt: written?.at ?? null, after, versions, showCells, prepare,
+        planChoice, setPlanChoice, showPlan: setPlanOn, writtenAt: written?.at ?? null, after, versions, showCells, prepare, inWrite,
     };
 }

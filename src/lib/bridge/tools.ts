@@ -63,7 +63,8 @@ import { findRecipes, recipeParams, type Recipe, type RecipeStep, type Words } f
 import { cutMoment } from './moment';
 import { veOverview, type VeOverviewInput } from './veOverview';
 import { runOverview } from './runOverview';
-import { vanosCoverage, vanosNext, vanosRuns, vanosStatus, vanosStop, vanosSummary, type VanosBridge } from './vanosTools';
+import { vanosCoverage, vanosNext, vanosPrepare, vanosRuns, vanosStart, vanosStatus, vanosStop, vanosSummary, vanosUndo, type VanosBridge } from './vanosTools';
+import { adaptationsReset, prepareWrite, type WritePrepBridge } from './writePrep';
 import {
     OBSERVE_MAX_READS, OBSERVE_MAX_STEPS, activeSteps, observeHz, parseAddress, planProblems,
     stepMark, watchKey, type ObservePlan,
@@ -83,6 +84,8 @@ export const TOOL_NAMES = [
     'tuner_new_session', 'tuner_discard_edits', 'tuner_ram', 'tuner_ve_map', 'tuner_run_overview',
     'tuner_connect', 'tuner_disconnect', 'tuner_open_monitoring',
     'tuner_vanos_coverage', 'tuner_vanos_summary', 'tuner_vanos_runs', 'tuner_vanos_next', 'tuner_vanos_stop',
+    'tuner_vanos_prepare', 'tuner_vanos_start', 'tuner_vanos_undo',
+    'tuner_prepare_write', 'tuner_reset_adaptations',
 ] as const;
 
 /** A calibration parameter as the tab reads it off the open session's BASE and its edits. */
@@ -190,6 +193,8 @@ export interface TabFacade {
     disconnectRefusal?(): string | null;
     /** Releases the cable, as disconnecting on the screen does. */
     disconnect?(): Promise<void>;
+    /** The switches a WRITE reads, for making it ready by voice (bridge/writePrep.ts). No write. */
+    writePrep?(): WritePrepBridge | null;
     /** Why switching to MONITORING ACW is refused now (a log, a busy link, unsaved work), or null. */
     switchRefusal?(): string | null;
     /** Releases the cable and opens MONITORING ACW in this window. */
@@ -546,7 +551,7 @@ function entryBrief(e: NotebookEntry, all: readonly NotebookEntry[]) {
     }
 }
 
-export function bridgeHandlers(f: TabFacade): Record<ToolName, Handler> {
+export function bridgeHandlers(f: TabFacade, latest: () => TabFacade = () => f): Record<ToolName, Handler> {
     return {
         tuner_status: async () => {
             const s = f.status();
@@ -566,6 +571,15 @@ export function bridgeHandlers(f: TabFacade): Record<ToolName, Handler> {
             return vanosNext(vanosOf(f), Math.trunc(step));
         },
         tuner_vanos_stop: async () => vanosStop(vanosOf(f)),
+        // A test by voice (owner, 2026-12-23): made ready and read out, then started on the yes.
+        tuner_vanos_prepare: async (args) => vanosPrepare(vanosOf(f), { what: text(args.what, 20) || undefined, cam: text(args.cam, 10) || undefined }),
+        tuner_vanos_start: async (args) => vanosStart(vanosOf(f), { confirmed: args.confirmed === true, cancel: args.cancel === true }),
+        tuner_vanos_undo: async (args) => vanosUndo(vanosOf(f), { restore: args.restore === true }),
+        // A write made ready by voice, and RESET ADAPT after it (owner, 2026-12-23). Neither writes.
+        // `latest`: the plan made from the rows just added is read after the page has rendered again.
+        tuner_prepare_write: async (args) => prepareWrite(f.writePrep?.() ?? null, () => latest().vanos?.()?.change?.() ?? null,
+            { what: text(args.what, 20) || undefined, cam: text(args.cam, 10) || undefined, confirmed: args.confirmed === true }),
+        tuner_reset_adaptations: async (args) => adaptationsReset(f.writePrep?.() ?? null, { confirmed: args.confirmed === true }),
 
         tuner_moment: async (args) => {
             const book = f.notebook ? await f.notebook().catch(() => null) : null;

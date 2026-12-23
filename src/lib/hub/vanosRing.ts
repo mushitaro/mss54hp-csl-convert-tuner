@@ -42,6 +42,8 @@ interface Facts {
 const ring = (label: VanosRing['label'], action: VanosRingAction, o: Partial<VanosRing> = {}): VanosRing => ({ label, action, disabled: false, parked: false, ...o });
 
 export function vanosRing(f: Facts): VanosRing {
+    // A test already asked for is on its way: nothing to press until the log runs.
+    if (f.screen === 'starting' && !f.recording) return ring('START', 'none', { disabled: true });
     if (f.recording) {
         // The app has already ended the test and the cams are back: SAVE ends the log too, one press.
         if (f.screen === 'stopped' || f.screen === 'finished') return ring('SAVE', 'save');
@@ -51,7 +53,7 @@ export function vanosRing(f: Facts): VanosRing {
     if (f.tab === 'vanosdiff' && f.toSend && !f.unsaved) return ring('SYNC', 'sync');
     if (!f.connected) {
         // A finished run can be kept without the car, and a measurement is worth keeping first.
-        if (f.unsaved && (f.screen === 'finished' || f.screen === 'stopped' || f.screen === 'releaseSlow')) return ring('SAVE', 'save');
+        if (f.unsaved && (f.screen === 'finished' || f.screen === 'stopped' || f.screen === 'releaseSlow' || f.screen === 'unplugFailed')) return ring('SAVE', 'save');
         return ring('CONNECTION', 'connect');
     }
     if (f.tab === 'vanosdiff') {
@@ -64,9 +66,9 @@ export function vanosRing(f: Facts): VanosRing {
         case 'bin': return ring('READ', 'read');
         // A run is kept before anything else: here nothing more can be measured on it.
         case 'mismatch': return f.unsaved ? ring('SAVE', 'save') : ring('START', 'none', { disabled: true });
-        case 'idleTest': case 'idleRetry': return ring('CHECK', 'check', { parked: true, disabled: f.asking });
+        case 'idleTest': case 'idleRetry': case 'unplugCheck': return ring('CHECK', 'check', { parked: true, disabled: f.asking });
         case 'followCheck': case 'measure': return ring('START', 'start', { parked: true, disabled: f.asking });
-        case 'releaseSlow': case 'finished': case 'stopped': case 'lost': return f.unsaved ? ring('SAVE', 'save') : ring('LOG', 'log');
+        case 'releaseSlow': case 'unplugFailed': case 'finished': case 'stopped': case 'lost': return f.unsaved ? ring('SAVE', 'save') : ring('LOG', 'log');
         default: return ring('LOG', 'log');
     }
 }

@@ -3,7 +3,7 @@
 import React, { useState, useSyncExternalStore } from 'react';
 import { ChevronRight, TriangleAlert, X } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
-import type { CamTest } from '@/hooks/useCamTest';
+import type { CamTest, IdleTry } from '@/hooks/useCamTest';
 import type { FieldTestView } from '@/hooks/useVanosFieldTest';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { Cam } from '@/lib/vanos/camCommand';
@@ -11,6 +11,7 @@ import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 import { CHECK_DEFAULTS, type NotPossibleReason } from '@/lib/vanos/checks';
 import { degKwToDisplay } from '@/lib/vanos/estimate';
 import type { VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import type { MismatchCell } from '@/lib/vanos/match';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { CamTrace } from './camTrace';
 import {
@@ -21,7 +22,6 @@ import { AngleGraph, angleKeys, Awaiting, BandGraph, Figure, IdleGraph, measured
 import { CheckList, Choices, DrivingHeading, Heading, MapBox, Pane, StepBar, Sub, TextAction, Title, type RowState } from './fieldTestParts';
 import { endedByPerson, hasResult, isDriving, isFollowCheck, type FieldTestScreen } from './fieldTestScreen';
 import { FIELD_TEST_TEXT, type FieldTestText } from './fieldTestText';
-import type { MismatchCell } from './flowStandIn';
 import { BadEstimates, LABEL } from './shared';
 import { Legend, VanosGrid, type CellLook } from './VanosGrid';
 import { VanosStartDialog } from './VanosStartDialog';
@@ -46,6 +46,7 @@ interface Props {
 
 const REASONS: readonly NotPossibleReason[] = ['notSteady', 'pullsTooFast', 'noUsable', 'notDriven'];
 const rpmS = (v: number) => v.toLocaleString('en-US');
+const range = ([lo, hi]: readonly [number, number]) => (Math.round(lo) === Math.round(hi) ? rpmS(Math.round(lo)) : `${rpmS(Math.round(lo))}〜${rpmS(Math.round(hi))}`);
 const WITHIN_S = CAM_CONTROLLER_DEFAULTS.followReleaseMaxMs / 1000;
 const ENGAGEMENTS = 3;
 
@@ -73,7 +74,10 @@ function Screen(p: ScreenProps) {
         case 'simulation': return <Heading {...t.simulation} />;
         case 'record': return <><Heading {...t.record} />{est && <MapBox><Grid est={est} t={t} cell={() => ({ kind: 'driven', quiet: true })} /></MapBox>}</>;
         case 'recording': return <RecordingScreen {...p} />;
-        case 'idleTest': case 'idleRetry': case 'releaseSlow': case 'followCheck': return <CheckScreen {...p} />;
+        case 'idleTest': case 'idleRetry': case 'releaseSlow': case 'unplugCheck': case 'followCheck': return <CheckScreen {...p} />;
+        case 'starting': return <DrivingHeading over={t.starting.over} mark="measuring" title={t.starting.title}><Sub>{t.starting.sub}</Sub></DrivingHeading>;
+        case 'unplugPull': case 'unplugReplug': case 'unplugLooking': return <UnplugScreen {...p} />;
+        case 'unplugFailed': return <DrivingHeading over={<><TriangleAlert className="size-3.5" />{t.unplug.failed.over}</>} overTone="red" title={t.unplug.failed.title}><Sub>{t.unplug.failed.sub}</Sub></DrivingHeading>;
         case 'idleMoving': return <IdleMovingScreen {...p} />;
         case 'following': return <FollowingScreen {...p} />;
         case 'measure': case 'nothingToday': return <CellsScreen {...p} />;
@@ -129,12 +133,12 @@ function CheckScreen({ view, t }: ScreenProps) {
     const cells = t.row.drivingN(drivenCells(driving.today));
     const last = flow.idleTries.at(-1);
     if (screen === 'idleRetry' || screen === 'releaseSlow') {
-        const h = screen === 'idleRetry' ? t.idleRetry((last?.totalS ?? 0).toFixed(1)) : t.releaseSlow;
+        const h = screen === 'releaseSlow' ? t.releaseSlow : typeof last?.rungS === 'number' ? t.idleRetry(last.rungS.toFixed(1)) : t.idleRetryUnseen;
         const slow = (s: number | null | undefined): RowState => (typeof s === 'number' && s > WITHIN_S ? 'failed' : 'done');
         const parts = last && last.dmeReleaseS !== null && last.camMoveS !== null;
         const rows: { state: RowState; text: string; value: string }[] = screen === 'idleRetry'
             ? parts ? [{ state: slow(last.dmeReleaseS), text: t.row.dme, value: sec(last.dmeReleaseS) }, { state: slow(last.camMoveS), text: t.row.camMove, value: sec(last.camMoveS) }] : []
-            : flow.idleTries.slice(-2).map((x, i) => ({ state: 'failed', text: i === 0 ? t.row.first : t.row.second, value: sec(x.totalS) }));
+            : flow.idleTries.slice(-2).map((x, i) => ({ state: 'failed', text: i === 0 ? t.row.first : t.row.second, value: sec(x.rungS) }));
         return (
             <>
                 <DrivingHeading over={<><TriangleAlert className="size-3.5" />{h.over}</>} overTone="red" title={h.title}><Sub>{h.sub}</Sub></DrivingHeading>
@@ -142,17 +146,29 @@ function CheckScreen({ view, t }: ScreenProps) {
             </>
         );
     }
-    const first = screen === 'idleTest';
+    const first = screen === 'idleTest', pull = screen === 'unplugCheck';
+    // A log still runs after a parked test, and the ring is its STOP: the word would name nothing there.
+    const now = view.recording ? '' : 'CHECK';
+    // Asked only of a car that needs it, so it is listed only on that car.
+    const pulled: { state: RowState; text: string; value: string }[] = pull ? [{ state: 'now', text: t.row.unplug, value: now }]
+        : flow.facts.idle === 'passed' && last?.releasedBy === 'diagnosticEnded' ? [{ state: 'done', text: t.row.unplug, value: '' }] : [];
     return (
         <>
-            <Heading {...(first ? t.idleTest : t.followCheck)} />
+            <Heading {...(first ? t.idleTest : pull ? t.unplug.check : t.followCheck)} />
             <CheckList rows={[
                 { state: 'done', text: t.row.driving, value: cells },
-                { state: first ? 'now' : 'done', text: t.row.idle, value: first ? 'CHECK' : sec(last?.totalS) },
-                { state: first ? 'later' : 'now', text: t.row.road, value: first ? '' : t.row.nextDrive },
+                { state: first ? 'now' : 'done', text: t.row.idle, value: first ? now : sec(last?.rungS) },
+                ...pulled,
+                { state: first || pull ? 'later' : 'now', text: t.row.road, value: first || pull ? '' : t.row.nextDrive },
             ]} />
         </>
     );
+}
+
+/** The cable is out, or about to be: one thing to do at a time, with a hand on the plug. */
+function UnplugScreen({ view, t }: ScreenProps) {
+    const u = view.screen === 'unplugPull' ? t.unplug.pull : view.screen === 'unplugReplug' ? t.unplug.replug : t.unplug.looking;
+    return <DrivingHeading over={t.unplug.over} mark={view.screen === 'unplugLooking' ? 'measuring' : 'waiting'} title={u.title}><Sub>{u.sub}</Sub></DrivingHeading>;
 }
 
 function IdleMovingScreen({ view, t }: ScreenProps) {
@@ -273,7 +289,12 @@ function MismatchScreen({ view, t }: ScreenProps) {
     const x = t.mismatch;
     const vin = m?.vin === false;
     const cells = m ? [...m.vanos, ...m.ve] : [];
-    const head = vin ? { title: x.vin.title, sub: x.vin.sub } : m?.vanos.length ? { title: x.vanos.title, sub: x.vanos.sub(m.vanos.length) } : { title: x.ve.title, sub: x.ve.sub(m?.ve.length ?? 0) };
+    const vanosAxes = !!m && (m.axes.includes('intake') || m.axes.includes('exhaust')), veAxes = !!m?.axes.includes('ve');
+    const head = vin ? x.vin
+        : vanosAxes ? { title: x.vanos.title, sub: x.axes } : m?.vanos.length ? { title: x.vanos.title, sub: x.vanos.sub(m.vanos.length) }
+            : m && !m.veKnown ? x.veUnknown
+                : veAxes ? { title: x.ve.title, sub: x.axes } : { title: x.ve.title, sub: x.ve.sub(m?.ve.length ?? 0) };
+    const said = (axes: boolean, n: number) => (axes ? x.axesDiff : n ? x.diff(n) : x.same);
     const row = (text: string, bad: boolean, value: string): { state: RowState; text: string; value: string } => ({ state: bad ? 'failed' : 'done', text, value });
     return (
         <>
@@ -281,8 +302,8 @@ function MismatchScreen({ view, t }: ScreenProps) {
             <div className={open ? 'max-[899px]:hidden' : ''}>
                 <CheckList rows={[
                     ...(m && m.vin !== null ? [row(x.rowVin, vin, vin ? x.vinDiff : x.same)] : []),
-                    row(x.rowVe, !!m?.ve.length, m?.ve.length ? x.diff(m.ve.length) : x.same),
-                    row(x.rowVanos, !!m?.vanos.length, m?.vanos.length ? x.diff(m.vanos.length) : x.same),
+                    row(x.rowVe, veAxes || !!m?.ve.length || m?.veKnown === false, m?.veKnown === false ? x.unknown : said(veAxes, m?.ve.length ?? 0)),
+                    row(x.rowVanos, vanosAxes || !!m?.vanos.length, said(vanosAxes, m?.vanos.length ?? 0)),
                 ]} />
             </div>
             {cells.length > 0 && <div className={`mt-4 min-h-0 max-w-[620px] overflow-y-auto min-[900px]:mt-6 ${open ? '' : 'max-[899px]:hidden'}`}><MismatchTable cells={cells} t={t} /></div>}
@@ -295,7 +316,7 @@ function MismatchScreen({ view, t }: ScreenProps) {
 function MismatchTable({ cells, t }: { cells: readonly MismatchCell[]; t: FieldTestText }) {
     const x = t.mismatch;
     const name = (c: MismatchCell) => (c.table === 've' ? 'VE' : t.cam[c.table]);
-    const value = (c: MismatchCell, v: number) => (c.table === 've' ? `${v.toFixed(1)} %` : `${Math.round(v)}°`);
+    const value = (c: MismatchCell, v: number) => (c.table === 've' ? v.toFixed(3) : `${Number(degKwToDisplay(c.table, v).toFixed(1))}°`);
     return (
         <table className="w-full table-fixed text-left">
             <thead className="sticky top-0 bg-slate-950">
@@ -384,7 +405,7 @@ function DrivingScreen({ view, tabs, camTest, est, t }: ScreenProps) {
             case 'finished': return <DrivingHeading over={check ? t.finished.overCheck : t.finished.over} overTone="plain" bar={bar} count={count} title={check ? t.finished.titleCheck : t.finished.title}><Sub>{backOn ? t.returned : t.notReturned}</Sub></DrivingHeading>;
             case 'waiting': return (
                 <DrivingHeading over={over} bar={bar} count={count} mark="waiting" title={t.waiting.title}>
-                    <Sub>{undone ? t.undone(rpmS(undone.rpm), String(undone.ro), undone.reason) : letGo ? t.waiting[letGo] : t.waiting.first}</Sub>
+                    <Sub>{undone ? t.undone(range(undone.rpm), range(undone.ro)) : letGo ? t.waiting[letGo] : t.waiting.first}</Sub>
                 </DrivingHeading>);
             default: return <DrivingHeading over={over} bar={bar} count={count} mark="measuring" title={t.measuring}><LiveAngle trace={view.trace} cam={cam} t={t} /></DrivingHeading>;
         }
@@ -408,9 +429,12 @@ function DrivingScreen({ view, tabs, camTest, est, t }: ScreenProps) {
 
 // ---- GRAPH -------------------------------------------------------------------------------------
 
-function IdleFigure({ trace, t }: { trace: CamTrace; t: FieldTestText }) {
+/** `tried`: the finished try. A car that did not let go the first way is timed from the second, and
+ *  the 1.5 s on the graph starts where that clock did. */
+function IdleFigure({ trace, tried, t }: { trace: CamTrace; tried?: IdleTry; t: FieldTestText }) {
     const { idle } = useSyncExternalStore(trace.subscribe, trace.get, trace.getServer);
-    return idle ? <IdleGraph points={idle.points} endedAt={idle.endedAt} withinS={WITHIN_S} t={t} /> : <Awaiting>AWAITING CHECK</Awaiting>;
+    const later = tried && tried.totalS !== null && tried.rungS !== null ? tried.totalS - tried.rungS : 0;
+    return idle ? <IdleGraph points={idle.points} endedAt={idle.endedAt === null ? null : idle.endedAt + later} withinS={WITHIN_S} t={t} /> : <Awaiting>AWAITING CHECK</Awaiting>;
 }
 
 /** FIELD TEST's figure in GRAPH: what matters at this moment, one at a time. */
@@ -425,7 +449,7 @@ export function VanosFieldTestGraph({ view, tabs, camTest }: Omit<Props, 'estima
         const cam = camOfPlan(camTest.state.plan);
         return <><VanosLiveStrip trace={trace} lost={s === 'lost'} /><Figure title={t.camAngle[cam]} keys={angleKeys(t, camTest.state.plan.kind === 'drive' ? null : s === 'following' ? t.graph.checking : t.graph.measuring)}><AngleGraph trace={trace} cam={cam} t={t} /></Figure></>;
     }
-    if (s === 'idleTest' || s === 'followCheck') return <Figure title={t.graph.idle} keys={[measuredLine(t)]}><IdleFigure trace={trace} t={t} /></Figure>;
+    if (s === 'idleTest' || s === 'idleRetry' || s === 'releaseSlow' || s === 'unplugCheck' || s === 'unplugPull' || s === 'unplugReplug' || s === 'unplugLooking' || s === 'unplugFailed' || s === 'followCheck') return <Figure title={t.graph.idle} keys={[measuredLine(t)]}><IdleFigure trace={trace} tried={view.flow.idleTries.at(-1)} t={t} /></Figure>;
     if (s === 'measure' && est) {
         // The line of the map with the most cells to measure, and of those the one with the largest
         // change expected: the one that says most in one figure.
@@ -438,6 +462,7 @@ export function VanosFieldTestGraph({ view, tabs, camTest }: Omit<Props, 'estima
         return <Figure title={`${t.graph.air}　${isFullLoad(ro) ? t.cam.full : `RO ${ro}`}`} keys={measured ? [simKey(t), measuredKey(t)] : [simKey(t)]}><BandGraph points={points} t={t} /></Figure>;
     }
     if (s === 'record' || s === 'nothingToday' || s === 'simulation') return <Figure title={t.graph.air} keys={[simKey(t)]}><Awaiting>{s === 'simulation' ? 'AWAITING SIMULATION' : 'AWAITING LOG'}</Awaiting></Figure>;
+    if (s === 'starting') return <Awaiting>STARTING</Awaiting>;
     return <Awaiting>{s === 'bin' ? 'NO BIN' : 'NO TEST'}</Awaiting>;
 }
 const measuredLine = (t: FieldTestText) => ({ text: t.graph.measured, mark: 'line' as const, color: 'var(--color-slate-100)' });

@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { CamTest, FollowProgress } from '@/hooks/useCamTest';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { VanosDriving } from '@/hooks/useVanosDriving';
+import type { VanosFlow } from '@/hooks/useVanosFlow';
 import { CamTrace } from '@/components/vanos/camTrace';
 import { cellsOf, type CamChoice } from '@/components/vanos/fieldTestCells';
 import { changedCells, versionBefore } from '@/components/vanos/differenceCells';
 import { fieldTestScreen, isMeasure, type FieldTestScreen } from '@/components/vanos/fieldTestScreen';
-import type { VanosFlow } from '@/components/vanos/flowStandIn';
 import type { TestCell } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 
@@ -95,7 +95,7 @@ export function useVanosFieldTest({ active, tabs, estimates, camTest, driving, f
     }, [active, estimates, sim, measuredWith]);
 
     const enough = !!progress && progress.places.length > 0 && progress.enough === progress.places.length;
-    const screen = fieldTestScreen({ step: flow.step, recording, connected, unsaved, cam: state, enough });
+    const screen = fieldTestScreen({ step: flow.step, starting: flow.running !== null, unplug: flow.unplug, recording, connected, unsaved, cam: state, enough });
     const fullOpen = useMemo(
         () => cellsOf(tabs.order, 'full').some(o => o.today.offered && tabs.compared.some(c => c.cam === o.cell.cam && c.meanPct !== null && c.ro < 85 && Math.abs(c.rpm - o.cell.rpm) <= 300)),
         [tabs.order, tabs.compared]);

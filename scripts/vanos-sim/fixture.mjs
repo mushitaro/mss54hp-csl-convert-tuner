@@ -76,7 +76,9 @@ export const TRUTH = truthModel(CELLS.filter(c => c.truthK).map(c => ({ rpm: c.r
 /** Moves of the proposal (display units added to the car's map) — what the desk proposes to write. */
 export const MOVE_MAX_RO = 12;
 
-export function buildEstimate(image, session) {
+/** `ve`: the file carries the VE table's bytes too (`base.tables.kf_rf_soll`), as the PC writes from
+ *  version 6; without it, the version 5 the PC wrote until 2026-12-23. */
+export function buildEstimate(image, session, { ve = false } = {}) {
     const carSha = sha(image);
     const maps = {};
     for (const cam of ['intake', 'exhaust']) {
@@ -125,7 +127,7 @@ export function buildEstimate(image, session) {
     return {
         schema: 'vanos-estimate/2',
         identity: {
-            version: 5, made: '2026-12-22T03:00:00Z', previous: null, title: 'simulated campaign fixture',
+            version: ve ? 6 : 5, made: '2026-12-22T03:00:00Z', previous: null, title: 'simulated campaign fixture',
             asked: 'the workflow simulation', request: { file: 'tuner.json', sha256: SHA0('req') },
             sources: [{ file: 'car.bin', sha256: carSha }], exporter: { file: 'vanos_estimate.py', sha256: SHA0('exp') },
             code: [{ file: 'light_ve.cpp', sha256: SHA0('code') }], kernel: { exe: 'light_ve.exe', sha256: SHA0('k') },
@@ -141,6 +143,7 @@ export function buildEstimate(image, session) {
             tables: {
                 KF_EVAN1_SOLL: tableBytes(image, CHANGE_TABLES.KF_EVAN1_SOLL, 1),
                 KF_AVAN1_SOLL: tableBytes(image, CHANGE_TABLES.KF_AVAN1_SOLL, 1),
+                ...(ve ? { kf_rf_soll: tableBytes(image, CHANGE_TABLES.kf_rf_soll, 2) } : {}),
             },
         },
         maps, compare: null,
