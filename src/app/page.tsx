@@ -4266,6 +4266,9 @@ export default function Home() {
        * used to set by hand.
        */
       if (target) {
+        // This write makes its own child below. Archiving the session would otherwise also ask for the
+        // one an estimate on these bytes gets (wantsNext), as a RESTORE to the table it was made on does.
+        if (vanosKind && claimsTune) vanosNextTried.current.add(target.id);
         if (claimsTune && target.status === 'draft' && target.baseOrigin) {
           await sessionDb.saveSessionTune({
             sessionId: target.id,
@@ -6124,6 +6127,7 @@ export default function Home() {
     ? vanosRing({
       tab: activeTab, connected: vanosConnected, recording: vanosRecording, screen: vanosView.screen,
       asking: !!vanosFlow.prepared, unsaved: vanosRunUnsaved,
+      armed: writeChangesCar, after: vanosDiff.screen === 'after',
       canWrite: writeChangesCar || vanosDiff.writable > 0 || vanosDiff.screen === 'after',
       // The ALPHA-N correction asks for the same reset: its session starts from the one that wrote it.
       written: vanosWrittenAt === null ? null

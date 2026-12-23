@@ -29,12 +29,16 @@ interface Facts {
     asking: boolean;
     /** The workspace holds a run that is not saved. */
     unsaved: boolean;
+    /** The next write's bytes already differ from the car's: a table, a patch or a RESTORE is set. */
+    armed: boolean;
     /** DIFFERENCE has something to write. */
     canWrite: boolean;
     /** A write just reached the car; its adaptations are still the old map's, or were reset. */
     written: 'learned' | 'reset' | null;
     /** DIFFERENCE shows a result of this session's own drive. */
     hasResult: boolean;
+    /** That result is the drive after the write. */
+    after: boolean;
     /** A simulation run again is on screen and has not been sent to the car's session. */
     toSend: boolean;
 }
@@ -58,8 +62,11 @@ export function vanosRing(f: Facts): VanosRing {
     }
     if (f.tab === 'vanosdiff') {
         if (f.unsaved) return ring('SAVE', 'save');
-        // After a write: clear what the DME learned on the old map, then drive.
-        if (f.written === 'learned' && (!f.hasResult || !f.canWrite)) return ring('RESET', 'reset');
+        // Something set to write, such as a RESTORE straight after a write, comes first.
+        if (f.armed) return ring('WRITE', 'write');
+        // After a write: clear what the DME learned on the old map, then drive. A RESTORE too, though
+        // the cells measured on the table it brought back can be written again.
+        if (f.written === 'learned' && !f.after) return ring('RESET', 'reset');
         if (f.written && !f.hasResult) return ring('LOG', 'log');
         return ring('WRITE', 'write', { disabled: !f.canWrite });
     }
