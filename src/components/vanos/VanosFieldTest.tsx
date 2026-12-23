@@ -405,7 +405,7 @@ function DrivingScreen({ view, tabs, camTest, est, t }: ScreenProps) {
             case 'finished': return <DrivingHeading over={check ? t.finished.overCheck : t.finished.over} overTone="plain" bar={bar} count={count} title={check ? t.finished.titleCheck : t.finished.title}><Sub>{backOn ? t.returned : t.notReturned}</Sub></DrivingHeading>;
             case 'waiting': return (
                 <DrivingHeading over={over} bar={bar} count={count} mark="waiting" title={t.waiting.title}>
-                    <Sub>{undone ? t.undone(range(undone.rpm), range(undone.ro)) : letGo ? t.waiting[letGo] : t.waiting.first}</Sub>
+                    <Sub>{undone ? t.undone(range([Math.round(undone.rpm[0] / 100) * 100, Math.round(undone.rpm[1] / 100) * 100]), range(undone.ro)) : letGo ? t.waiting[letGo] : t.waiting.first}</Sub>
                 </DrivingHeading>);
             default: return <DrivingHeading over={over} bar={bar} count={count} mark="measuring" title={t.measuring}><LiveAngle trace={view.trace} cam={cam} t={t} /></DrivingHeading>;
         }
