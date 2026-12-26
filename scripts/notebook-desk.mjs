@@ -8,6 +8,7 @@
  * the desk thinks the driver did is a question for the driver (`ask`), never their words.
  */
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import {
     currentPlan, entryProblem, nextPlanVersion, openAsks, statusOf, stepsDone,
 } from '../src/lib/notebook/rules.ts';
@@ -182,6 +183,37 @@ export function insertSql(entry, storedAt = Date.now()) {
         + `SELECT ${sql(entry.id)}, ${sql(entry.sessionId)}, owner, ${Number(entry.at)}, ${sql(entry.by)}, `
         + `${sql(entry.body.kind)}, ${sql(JSON.stringify(entry.body))}, ${Number(storedAt)} `
         + `FROM sessions WHERE id = ${sql(entry.sessionId)} AND owner IS NOT NULL`;
+}
+
+/**
+ * The longest statement handed to wrangler on its command line, counted as the command line will
+ * carry it. A longer one goes in a file.
+ *
+ * Windows starts a process with one command line of at most 32,767 characters (CreateProcess), and
+ * the statement passes through three of them (node → scripts/wrangler.mjs → wrangler), each with
+ * the paths of node and the script in front; node writes a backslash before every double quote of an
+ * argument. The sixth simulation file, gzipped and base64'd, is 37,128 characters: its insert never
+ * reached wrangler from the PC (2026-12-26; the fifth, 26,532, had). Every other entry is held to
+ * 16,000 bytes by the notebook's rules, so those go on the command line as they always did.
+ */
+export const COMMAND_MAX_CHARS = 24_000;
+
+/** A statement's length on a Windows command line: one more for each quote or backslash node escapes. */
+export const commandChars = (statement) => statement.length + (statement.match(/["\\]/g)?.length ?? 0);
+
+/**
+ * wrangler's arguments for a statement: `--command <sql>`, or `--file <path>` with the statement
+ * written to `fileFor()` when it is too long for a command line. On the store a file goes through
+ * D1's import (wrangler uploads it and D1 runs it; a file that fails leaves the database as it
+ * was), which answers with counts and not rows — so only a statement that writes may be this long.
+ * One statement, ended with its semicolon; D1 takes a statement of up to 100,000 bytes either way.
+ */
+export function statementArgs(statement, fileFor) {
+    if (commandChars(statement) <= COMMAND_MAX_CHARS) return ['--command', statement];
+    if (!/^\s*INSERT\b/i.test(statement)) throw new Error('only an insert may be this long: a file answers with counts, not rows');
+    const file = fileFor();
+    writeFileSync(file, `${statement};\n`, 'utf8');
+    return ['--file', file];
 }
 
 /** Store rows → entries, as the API's GET builds them. */
