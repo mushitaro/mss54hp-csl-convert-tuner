@@ -19,7 +19,10 @@
  *      where the air gained, the other direction where it did not
  *   6  the readings against the simulated car's truth, the list a write would take, the write
  *
- * Two cars: one with no simulation at all (design D8), one whose simulation covers none of the drive.
+ * Four cars: one with no simulation at all (design D8, taken through three days), one whose
+ * simulation covers none of the drive, one whose simulation has test cells in part of it, and one
+ * whose file is shaped like the real sixth: rows computed at the car's own angles where the drive
+ * goes, test cells beside them (what the screen shows for it, to step 3).
  *
  *     node --experimental-strip-types --import ./scripts/vanos-sim/register.mjs scripts/verify-vanos-daily.mjs [--report out.json]
  */
@@ -38,6 +41,7 @@ const { driver, Voice } = await import('./vanos-sim/people.mjs');
 const { patchOnImage, readLogicPatches } = await import('../src/lib/binary-engine/patcher.ts');
 const { readVanosMap, vanosMapTarget } = await import('../src/lib/vanos/vanosMaps.ts');
 const { DRIVEN_SEARCH, planGroup } = await import('../src/lib/vanos/drivenCells.ts');
+const { NO_FILL, todaysChecks } = await import('../src/lib/vanos/checks.ts');
 const { gridAxes, drivenCells: screenCells } = await import('../src/components/vanos/fieldTestCells.ts');
 const { CHANGE_TABLES } = await import('../src/lib/vanos/change.ts');
 
@@ -182,13 +186,26 @@ const V6_CELLS = [
     { id: 'L3', cam: 'intake', rpm: 2200, ro: 4.8, move: 5, expected: [[0.5, 2.5]] },
     { id: 'H1', cam: 'intake', rpm: 3100, ro: 30, move: 10, expected: [[2, 4], [5, 8]] },
 ];
+/**
+ * A file like the real sixth, which also has rows where it computed the air at the car's own angles
+ * and proposes no change (there: every row from RO 1.2 down), and cells where it moves one cam only.
+ * Such a row is a value of the file, not a test: where the car is driven there, the cells are still
+ * the driving's (the coordinator, 2026-12-26: 「シミュレーションだけを理由に、走った所を画面から消さない」).
+ */
+const ROWS_CELLS = [...V6_CELLS,
+    { id: 'E1', cam: 'exhaust', rpm: 2100, ro: 1.6, move: -10, expected: [[0.3, 1.5], [1, 3]] },
+    { id: 'E2', cam: 'exhaust', rpm: 2400, ro: 2.4, move: -5, expected: [[0.3, 1.5]] },
+];
+const ROWS_STOCK = { rpm: [1600, 1800, 2100, 2200, 2400, 2700, 2900], ro: [0.4, 0.8, 1.2, 1.6, 2.4] };
 const CARS = [
     { tag: 'A', kind: 'none', name: 'シミュレーションの無い車', base: AS_DRIVEN },
     { tag: 'B', kind: 'above', name: 'シミュレーションが走行の範囲に届かない車（第 5 版のとき）', base: ALL_IN },
     { tag: 'C', kind: 'partly', name: 'シミュレーションが走行の範囲の一部にある車（第 6 版のとき）', base: ALL_IN },
+    { tag: 'D', kind: 'rows', name: 'シミュレーションが走行の範囲を計算してあり、RO の低い所ではカムを動かさない車（実物の第 6 版と同じ形）', base: ALL_IN },
 ];
+let drivenWithNoSimulationNear = null;
 const estimateFor = (page, kind) => (kind === 'none' ? null
-    : notebookEntry(buildEstimate(new Uint8Array(page.binaryBuffer), page.session, kind === 'partly' ? { cells: V6_CELLS, axis: false } : {}), page.session));
+    : notebookEntry(buildEstimate(new Uint8Array(page.binaryBuffer), page.session, kind === 'partly' ? { cells: V6_CELLS, axis: false } : kind === 'rows' ? { cells: ROWS_CELLS, axis: false, stock: ROWS_STOCK } : {}), page.session));
 /**
  * The next day: the page is closed and opened again on the same session and car. What the app keeps
  * is there (the session's runs and simulation, the car's parked test, driving test and measured
@@ -312,7 +329,53 @@ for (const { tag, kind, name, base } of CARS) {
         check(`${tag}3.5`, '次に行うことは、停車中の動作テスト（「今回できる検証がありません」で止まらない）', f?.step === 'idleTest', `次に行うこと ${f?.step}`);
     }
 
-    if (kind === 'above') { out.minutes = Math.round((clock.now - t0) / 60000); for (const h of page.loops) clearInterval(h); continue; }
+    if (kind === 'rows') {
+        const key = (c) => `${c.cam}:${c.rpm}:${r2(c.ro)}`;
+        const say = (c) => `${camJa(c.cam)} ${c.rpm} rpm・RO ${r2(c.ro)}`;
+        const simAt = new Set(order.filter(o => o.cell.source !== 'driving').map(o => key(o.cell)));
+        const listedDriven = order.filter(o => o.cell.source === 'driving');
+        const have = new Set(listedDriven.map(o => key(o.cell)));
+        const blocked = listedDriven.filter(o => !o.today.offered);
+        // The same record read with no simulation at all: what the driving alone gives.
+        const read = await page.readBaseline();
+        const alone = todaysChecks(NO_FILL, read.baseline, read.axes, { maps: page.cam.maps }).driven;
+        drivenWithNoSimulationNear = alone;
+        const lost = alone.filter(c => !have.has(key(c)) && !simAt.has(key(c)));
+        const onRow = (c) => ROWS_STOCK.rpm.includes(c.rpm) && ROWS_STOCK.ro.some(y => Math.abs(y - c.ro) < 0.011);
+        const atRow = offered.filter(o => onRow(o.cell));
+        check(`${tag}3.6`, 'シミュレーションのファイルがあっても、走った所は画面から消えない：同じ走行記録をシミュレーション無しで読んだときに出るセルは、ファイルを読んだあとも一つも欠けない（走行データのあるセルのままか、そのカムのシミュレーションのセル）。ファイルが車の角度のまま計算した行（提案が車の角度と同じで、テストするセルが無い行。RO 0.8 以下を含む）でも同じ',
+            alone.length > 0 && lost.length === 0 && atRow.some(o => o.cell.ro <= 0.81) && atRow.some(o => o.cell.ro > 0.81),
+            `シミュレーション無しで読むと ${alone.length} セル。そのうち欠けたもの ${lost.length}${lost.length ? `（${lost.map(say).join('、')}）` : ''}。ファイルが車の角度のまま計算した点にある、走行データのあるセル ${atRow.length}（${atRow.slice(0, 6).map(o => say(o.cell)).join('、')} …）`);
+        {
+            const passes = (c) => page.tabs.today.driven.find(d => key(d) === key(c))?.visitsSeen ?? 0;
+            const next = (c) => order.some(o => o.cell.source !== 'driving' && o.cell.cam === c.cam && (o.cell.rpm === c.rpm || Math.abs(o.cell.ro - c.ro) < 0.011));
+            check(`${tag}3.6b`, 'シミュレーションのセルの隣にあって、今回の走行では測定できない走行データのあるセル（測定の計画では隣のシミュレーションのセルを車の角度のままにするので、カムが追従できない）：画面に通過回数と一緒に残り、「今回は測定できないセル」に理由（アクセルが一定でない）つきで入る。測定の計画には入らない。AI への答えは、測定できる数と分けて数える',
+                blocked.length > 0 && blocked.every(o => o.today.why === 'notSteady' && passes(o.cell) > 0 && next(o.cell))
+                && ['intake', 'exhaust'].every(cam => !(planGroup(order, cam, [])?.cells ?? []).some(c => blocked.some(o => key(o.cell) === key(c)))
+                    && (cov.drivenNotMeasurableTodayCount?.[cam] ?? 0) === blocked.filter(o => o.cell.cam === cam).length),
+                blocked.map(o => `${say(o.cell)}（通過 ${passes(o.cell)} 回）`).join('、'));
+        }
+        const moved = ROWS_CELLS.filter(c => c.cam === 'exhaust');
+        check(`${tag}3.7`, 'シミュレーションが片方のカムだけを動かすセル：そのカムではシミュレーションのセルで、走行データのあるセルには入らない。もう片方のカムの、同じ RO の行のセルは、走行データのあるセルのまま',
+            moved.every(c => simAt.has(key(c)) && !have.has(key(c))) && moved.every(c => offered.some(o => o.cell.cam === 'intake' && Math.abs(o.cell.ro - c.ro) < 0.011)),
+            moved.map(c => `${say(c)}：排気はシミュレーション、吸気は ${offered.filter(o => o.cell.cam === 'intake' && Math.abs(o.cell.ro - c.ro) < 0.011).map(o => `${o.cell.rpm} rpm`).join('・')} が走行データのあるセル`).join('／'));
+        const saidN = Number((cov.words ?? '').match(/測定できるのは (\d+) セル/)?.[1] ?? NaN);
+        const simPoints = new Set(simOffered.map(o => `${o.cell.rpm}:${r2(o.cell.ro)}`));
+        const stockPassed = read.today.driven.length && page.tabs.fill.fill.cells.filter(c => onRow(c) && !simPoints.has(`${c.rpm}:${r2(c.ro)}`) && read.baseline.points.some(p => Math.abs(p.rpm - c.rpm) <= 100 && Math.abs(p.ro - c.ro) <= 0.1)).length;
+        check(`${tag}3.8`, 'AI が読み上げる「シミュレーションのあるセルのうち、今回の走行データで測定できるのは N セル」の N は、シミュレーションがカムを動かす点のうち今回測定できる数。車の角度のまま計算しただけの点は、走っていても数えない',
+            saidN === simPoints.size && stockPassed > 0 && page.tabs.today.possible.every(p => simPoints.has(`${p.cell.rpm}:${r2(p.cell.ro)}`)),
+            `読み上げた数 ${saidN}、今回測定できるシミュレーションのセル ${simOffered.length}（${simOffered.map(o => say(o.cell)).join('、')}）。車の角度のまま計算した点で今回走ったもの ${stockPassed}`);
+        for (const cam of ['intake', 'exhaust']) {
+            const points = new Set([...page.tabs.today.possible.filter(p => p.form === 'pass').map(p => `${p.cell.rpm}:${r2(p.cell.ro)}`), ...page.tabs.today.driven.filter(d => d.cam === cam).map(d => `${d.rpm}:${r2(d.ro)}`)]);
+            check(`${tag}3.9${cam === 'intake' ? 'a' : 'b'}`, `実証テストの画面（${camJa(cam)}）：「走行データあり」のセルの数は、画面のマップで通過回数が出るセルの数と同じ（同じ点を二度数えない）`,
+                screenCells(page.tabs.today, cam) === points.size, `画面の数 ${screenCells(page.tabs.today, cam)}、通過回数が出るセル ${points.size}`);
+        }
+        const first = { intake: planGroup(order, 'intake', []), exhaust: planGroup(order, 'exhaust', []) };
+        check(`${tag}3.10`, '測定の順番：どちらのカムも、最初の測定はシミュレーションのセル（空気量が変わる見込みのある所）。走行データのあるセルは、その次',
+            first.intake?.from === 'simulation' && first.exhaust?.from === 'simulation' && first.exhaust.cells.every(c => moved.some(m => m.rpm === c.rpm)),
+            `吸気：${first.intake?.from}（${first.intake?.cells.length} セル）、排気：${first.exhaust?.from}（${first.exhaust?.cells.map(say).join('、')}）`);
+    }
+    if (kind === 'above' || kind === 'rows') { out.minutes = Math.round((clock.now - t0) / 60000); for (const h of page.loops) clearInterval(h); continue; }
 
     // ── 4 ─────────────────────────────────────────────────────────────────────────────────────────
     section(`${tag}4 ${w.name}：水温 ${COOLANT_C} ℃ のまま、停車中の動作テスト`);

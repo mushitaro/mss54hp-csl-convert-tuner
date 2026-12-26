@@ -273,7 +273,10 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
     const max = Math.max(1, Math.min(60, opts.maxRows ?? 12));
     // A car with no simulation has its driving read too: its cells are the driven ones (design D8).
     const today = baseline.included.length ? todaysChecks(est ?? NO_FILL, baseline, AXES, { maps: v.maps?.() ?? null }) : null;
-    const driven = today?.driven ?? [];
+    // The driven cells today's driving can measure; the ones a simulation's cell beside them blocks
+    // today are counted apart (they stay on the screen).
+    const driven = (today?.driven ?? []).filter(d => !d.notSteady);
+    const blocked = (today?.driven ?? []).filter(d => d.notSteady);
     // The same list the FIELD TEST screen hands up: a test can then be prepared by voice.
     v.setToday?.(today);
     const egt = egtNotice(baseline.exhaustTemp, STOP_LIMITS.egtMaxC);
@@ -305,6 +308,9 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
             // measured 5 degrees at a time (the simulation gives no value there).
             drivenWithoutSimulation: driven.slice(0, max).map(d => ({ cam: d.cam, rpm: d.rpm, ro: d.ro, visitsInThisRecord: d.visitsSeen })),
             drivenWithoutSimulationCount: { intake: driven.filter(d => d.cam === 'intake').length, exhaust: driven.filter(d => d.cam === 'exhaust').length },
+            // Driven steadily, and not measurable today: a simulation's cell beside it stays at the
+            // car's angle in the plan, and the cam cannot follow from one to the other.
+            ...(blocked.length ? { drivenNotMeasurableTodayCount: { intake: blocked.filter(d => d.cam === 'intake').length, exhaust: blocked.filter(d => d.cam === 'exhaust').length } } : {}),
             words: coverageWords(!!est, today.possible.length, today.notPossible.length, driven.filter(d => d.cam === 'intake').length, driven.filter(d => d.cam === 'exhaust').length),
         } : { checks: 'No driving is recorded in this session yet.' }),
         ...(w && readings ? {

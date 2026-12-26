@@ -69,6 +69,9 @@ export interface TestCell {
     source?: 'driving';
     /** A driven cell whose search has ended in both directions. */
     searched?: boolean;
+    /** A driven cell today's driving cannot measure: a simulation's cell beside it stays at the
+     *  car's angle in the plan (checks.ts `DrivenCell.notSteady`). Listed, not offered. */
+    notSteady?: boolean;
     /** A driven cell: angles measured earlier in the search that `steps` (the next plan) does not
      *  pass through. Shown with the results; never planned from. */
     tried?: TestStep[];

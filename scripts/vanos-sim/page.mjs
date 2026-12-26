@@ -266,7 +266,7 @@ export class SimPage {
         const today = runs.length ? todaysChecks(this.tabs.fill ?? NO_FILL, baseline, axes, { maps: this.cam.maps }) : null;
         this.tabs.setToday(today);
         await this.rerender();
-        return { baseline, today };
+        return { baseline, today, axes };
     }
 
     // ── page.tsx 3497-3528: the open session's runs for step 0 ──────────────────────────────────

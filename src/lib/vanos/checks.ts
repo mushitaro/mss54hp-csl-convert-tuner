@@ -188,6 +188,14 @@ export interface DrivenCell {
     /** How often the recorded driving came through in a way the app could have followed. */
     visitsSeen: number;
     samplesSeen: number;
+    /**
+     * The drive passed here steadily, and none of it could be followed in the plan this cell is
+     * measured in: a simulation's cell stands next to it, that plan leaves it at the car's angle,
+     * and the cam cannot go from one to the other as fast as the engine crossed. The cell stays on
+     * the screen with its passes (a simulation never takes a driven place off it) and is not
+     * offered today, for the same reason as a simulation's cell that was never passed steadily.
+     */
+    notSteady?: true;
 }
 
 export interface TodaysChecks {
@@ -329,6 +337,13 @@ function farthestMove(c: FillCell, cam: Cam): number {
  * gives the angles. Until 2026-12-26 every point inside the simulation's whole grid was left out;
  * the sixth simulation has rows down to RO 0.4 and test cells only from RO 1.4, and six tenths of
  * the first car's daily drive, below that, would have been offered by neither.
+ *
+ * The drive is counted twice where the simulation has cells: as the plan will follow it (the
+ * simulation's points left at the car's angle, the driven ones moved), which says what today's
+ * driving can measure, and with every point moved, which is the driving alone. A point that has
+ * visits only the second way is listed as `notSteady`, not dropped: a file with a test cell next
+ * to it took a cell with four steady passes off the screen (checked on a file shaped like the
+ * sixth, 2026-12-26).
  */
 function drivenOutside(points: readonly BaselinePoint[], simCells: readonly FillCell[], o: CheckOptions, stepDeg: number): DrivenCell[] {
     const maps = o.maps;
@@ -367,26 +382,34 @@ function drivenOutside(points: readonly BaselinePoint[], simCells: readonly Fill
         }
         // Every touched point stays in the count's grid (a sample goes to its nearest point); only
         // the ones outside the simulation's grid are moved, and only those are listed.
-        const cells = [...touched.values()].map((t): { cell: FillCell; car: number; otherCar: number; mine: boolean } => {
+        const cellsFor = (leaveSim: boolean) => [...touched.values()].map((t): { cell: FillCell; car: number; otherCar: number; mine: boolean } => {
             const car = map.values[row(map, t.ro)][t.col], otherCar = vanosMapTarget(other, t.rpm, t.ro);
-            const to = inSim(t.rpm, t.ro) || idle.has(`${t.rpm}:${t.ro}`) ? null : firstDrivenStep(cam, car, stepDeg);
+            const sim = inSim(t.rpm, t.ro), still = idle.has(`${t.rpm}:${t.ro}`);
+            const to = still || (leaveSim && sim) ? null : firstDrivenStep(cam, car, stepDeg);
             const pair = (a: number) => (cam === 'intake'
                 ? { intake: degKwToDisplay('intake', a), exhaust: degKwToDisplay('exhaust', otherCar) }
                 : { intake: degKwToDisplay('intake', otherCar), exhaust: degKwToDisplay('exhaust', a) });
             const stock = pair(car), moved = pair(to ?? car);
             return {
                 cell: { rpm: t.rpm, ro: t.ro, table_pct: 0, angles: { stock, proposal: moved, steps: [moved] }, estimate: { proposal: {}, steps: [] }, direction: 'up', write_candidate_pct: null },
-                car, otherCar, mine: to !== null,
+                car, otherCar, mine: !sim && !still && to !== null,
             };
         });
+        const cells = cellsFor(true);
         const counts = passCounts(points, cells.map(c => c.cell), o);
+        const alone = simAt.size ? passCounts(points, cellsFor(false).map(c => c.cell), o) : counts;
+        const seen = (n: PassCount | undefined) => !!n && n.visits > 0 && n.usable > 0;
         for (const c of cells) {
-            const n = counts.get(`${c.cell.rpm}:${c.cell.ro}`);
-            if (c.mine && n && n.visits > 0 && n.usable > 0) out.push({ cam, rpm: c.cell.rpm, ro: Math.round(c.cell.ro * 100) / 100, car: c.car, otherCar: c.otherCar, visitsSeen: n.visits, samplesSeen: n.steady });
+            if (!c.mine) continue;
+            const key = `${c.cell.rpm}:${c.cell.ro}`;
+            const n = counts.get(key), a = alone.get(key);
+            const cell = { cam, rpm: c.cell.rpm, ro: Math.round(c.cell.ro * 100) / 100, car: c.car, otherCar: c.otherCar };
+            if (seen(n)) out.push({ ...cell, visitsSeen: n!.visits, samplesSeen: n!.steady });
+            else if (seen(a)) out.push({ ...cell, visitsSeen: a!.visits, samplesSeen: a!.steady, notSteady: true });
         }
     }
-    // The most driven first: where the result comes soonest.
-    return out.sort((a, b) => b.visitsSeen - a.visitsSeen || b.samplesSeen - a.samplesSeen);
+    // What today's driving can measure first, the most driven first: where the result comes soonest.
+    return out.sort((a, b) => Number(!!a.notSteady) - Number(!!b.notSteady) || b.visitsSeen - a.visitsSeen || b.samplesSeen - a.samplesSeen);
 }
 const row = (map: VanosMap, ro: number) => map.load.findIndex(l => Math.abs(l - ro) < 1e-6);
 
@@ -406,7 +429,13 @@ export function todaysChecks(
     const notPossible: NotPossibleCheck[] = [];
     const proposals: Proposal[] = [];
 
-    for (const cell of cellEffects(estimate)) {
+    // A point the file computed at the car's own angles and proposes no change for is a value of the
+    // file, not a check: there is nothing of the simulation's to measure there. (The sixth file has
+    // 25 such points under its test cells; counted as checks, the assistant said "7 cells can be
+    // measured" where 4 could.) Where the car is driven there, the cells are the driving's.
+    const proposesChange = estimate.fill.cells.map(c => farthestMove(c, 'intake') >= 0.75 || farthestMove(c, 'exhaust') >= 0.75);
+    for (const [i, cell] of cellEffects(estimate).entries()) {
+        if (!proposesChange[i]) continue;
         if (cell.ro >= o.fullLoadRo) {
             const lo = cell.rpm - o.bandRpm / 2;
             const hi = cell.rpm + o.bandRpm / 2;

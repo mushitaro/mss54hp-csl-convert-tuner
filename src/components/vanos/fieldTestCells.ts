@@ -64,9 +64,13 @@ export function passesAt(today: TodaysChecks | null, rpm: number, ro: number, ca
         ?? today?.driven.find(d => d.cam === cam && sameCell(d, { rpm, ro }))?.visitsSeen ?? 0;
 }
 
-/** How many part-load cells the driving gave a steady pass: the simulation's, and `cam`'s driven ones. */
-export const drivenCells = (today: TodaysChecks | null, cam: Cam) =>
-    (today?.possible.filter(p => p.form === 'pass').length ?? 0) + (today?.driven.filter(d => d.cam === cam).length ?? 0);
+/** How many part-load cells of the map the driving gave a steady pass: the simulation's, and
+ *  `cam`'s driven ones. A point that is both (the simulation moves the other cam there) is one cell
+ *  of the map, counted once. */
+export const drivenCells = (today: TodaysChecks | null, cam: Cam) => {
+    const at = (c: { rpm: number; ro: number }) => `${c.rpm}:${Math.round(c.ro * 100) / 100}`;
+    return new Set([...(today?.possible.filter(p => p.form === 'pass').map(p => at(p.cell)) ?? []), ...(today?.driven.filter(d => d.cam === cam).map(at) ?? [])]).size;
+};
 
 const change = (cam: Cam, fromKw: number, toKw: number) => degKwToDisplay(cam, toKw) - degKwToDisplay(cam, fromKw);
 
