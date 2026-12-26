@@ -28,6 +28,7 @@ import { CAM_CONTROLLER_DEFAULTS, type CamControllerOptions, type CamStep, type 
 import type { CamAlonePoint, NotPossibleReason, TodaysChecks } from './checks';
 import type { StepRatio } from './stepResult';
 import type { FollowCell, FollowSpec } from './follow';
+import { mapRoAt, openingsOf, type RoFactor } from './opening';
 
 export const ESTIMATE_V2_SCHEMA_ID = 'vanos-estimate/2';
 
@@ -58,6 +59,8 @@ export interface TestStep {
 
 export interface TestCell {
     rpm: number;
+    /** A file's cell: the table's RO (kf_rf_soll's row). A driven cell: the map's RO. `openingsOf`
+     *  gives both for either (opening.ts). */
     ro: number;
     cam: Cam;
     hold_ro_min: number;
@@ -148,6 +151,8 @@ export interface VanosEstimateV2 {
  * car's own driving gives where no simulation reaches (drivenCells.ts `drivenSource`).
  */
 export interface TestSource {
+    /** The car's `kl_aq_rel_rf_fakt`: how a cell's RO is read on the VANOS maps (opening.ts). */
+    roFactor: RoFactor;
     test: { move_max_ro: number; cells: TestCell[] };
     results: { rpm: number[]; rows: { ro: number }[] };
     maps: Record<Cam, { car: { x_axis: number[]; y_axis: number[] } }>;
@@ -326,17 +331,23 @@ export function followPlanFor(
     const fullLoadRo = opts.fullLoadRo ?? TEST_MATCH.fullLoadRo;
     const pc = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
     const leftOut: string[] = [];
-    type Draft = Omit<FollowCell, 'row' | 'col'>;
+    // The grid's RO (opening.ts): a simulation's cells stand on the table's RO, where the file's
+    // rows are straight lines; driven cells on the map's, where the map's points are. A plan holds
+    // one kind (drivenCells.ts `planGroup`); were both handed in, each is put by its own place.
+    const mine = offered.filter(c => c.cam === cam && c.ro < fullLoadRo);
+    const named: FollowSpec['named'] = mine.length && mine.every(c => c.source === 'driving') ? 'map' : 'table';
+    const onGrid = (c: Pick<TestCell, 'rpm' | 'ro' | 'source'>) => { const o = openingsOf(est.roFactor, c); return named === 'map' ? o.mapRo : o.tableRo; };
+    type Draft = Omit<FollowCell, 'row' | 'col'> & { gridRo: number };
     const drafts: Draft[] = [];
-    for (const cell of offered) {
-        if (cell.cam !== cam || cell.ro >= fullLoadRo) continue;
+    for (const cell of mine) {
         // What the changes are measured from is the angle the car's own map gives at the cell NOW
         // (`carMap`). Until a VANOS write that is the file's `car_angles`; after one, the file's test
         // angles stay what they are (they are what the desk computed), and a cell written to one of
         // them has no change left at that stage: it is on the car's map there, a reference.
-        const mapKw = opts.carMap?.(cell.rpm, cell.ro) ?? displayToDegKw(cam, cell.car_angles[cam]);
+        const mapRo = openingsOf(est.roFactor, cell).mapRo;
+        const mapKw = opts.carMap?.(cell.rpm, mapRo) ?? displayToDegKw(cam, cell.car_angles[cam]);
         const where = `${cell.rpm.toLocaleString('en-US')} rpm · RO ${cell.ro} · ${JA[cam]}`;
-        const d: Draft = { rpm: cell.rpm, ro: cell.ro, car: mapKw, angles: [mapKw], expected: [{ min: 0, max: 0 }] };
+        const d: Draft = { rpm: cell.rpm, ro: cell.ro, mapRo, gridRo: onGrid(cell), car: mapKw, angles: [mapKw], expected: [{ min: 0, max: 0 }] };
         let prev = { min: 0, max: 0 };
         let seenTest = false;
         for (const st of cell.steps) {
@@ -366,15 +377,30 @@ export function followPlanFor(
         if (d.angles.length > 1 || opts.referenceOnly) drafts.push(d);
     }
 
-    // The grid: the results grid at part load, the cells' own points, and one breakpoint around.
+    // The grid: the cells' own points, the lines that stay at the car's angle between them, and
+    // one breakpoint around.
+    //   a simulation's plan   the file's results grid at part load (its rows are the table's RO);
+    //   a driven plan         the points of the cam's map under the test's other cells of this cam:
+    //                         the driven ones that are not measured now, and the simulation's
+    //                         (the map point nearest to each, as today's checks count the drive).
+    // Until 2026-12-27 a driven plan took the file's rows too, read as the map's RO. A row of the
+    // file and a row of the map that are one place (0.39 and 0.4, 0.81 and 0.8) were then two
+    // lines a hundredth apart, the second at the car's angle, and a driven cell there kept half its
+    // place; below 2,400 rpm a file's row is not at that RO of the map at all.
     const uniq = (xs: number[]) => [...new Set(xs.map(x => Math.round(x * 1000) / 1000))].sort((a, b) => a - b);
     const car = est.maps[cam].car;
-    const rpm0 = uniq([...est.results.rpm, ...drafts.map(d => d.rpm)]);
-    const ro0 = uniq([...est.results.rows.map(r => r.ro).filter(r => r < fullLoadRo), ...drafts.map(d => d.ro)]);
+    const still = named === 'map' ? est.test.cells.filter(c => c.cam === cam && c.ro < fullLoadRo && !mine.includes(c)) : [];
+    const nearestOf = (axis: readonly number[], v: number) => axis.reduce((best, x) => (Math.abs(x - v) < Math.abs(best - v) ? x : best), axis[0]);
+    const mapRows = car.y_axis.filter(y => y < fullLoadRo);
+    const lines = named === 'map'
+        ? { rpm: still.map(c => nearestOf(car.x_axis, c.rpm)), ro: mapRows.length ? still.map(c => nearestOf(mapRows, onGrid(c))) : [] }
+        : { rpm: est.results.rpm, ro: est.results.rows.map(r => r.ro).filter(r => r < fullLoadRo) };
+    const rpm0 = uniq([...lines.rpm, ...drafts.map(d => d.rpm)]);
+    const ro0 = uniq([...lines.ro, ...drafts.map(d => d.gridRo)]);
     const rpm = rpm0.length ? uniq([outside(car.x_axis, rpm0[0], -1, Math.max(0, rpm0[0] - 200)), ...rpm0, outside(car.x_axis, rpm0.at(-1)!, 1, rpm0.at(-1)! + 200)]) : [];
     const ro = ro0.length ? uniq([outside(car.y_axis, ro0[0], -1, Math.max(0, ro0[0] / 2)), ...ro0, Math.min(fullLoadRo, outside(car.y_axis, ro0.at(-1)!, 1, ro0.at(-1)! + 10))]) : [];
     const at = (axis: number[], v: number) => axis.findIndex(x => Math.abs(x - v) < 1e-3);
-    const cells: FollowCell[] = drafts.map(d => ({ ...d, row: at(ro, d.ro), col: at(rpm, d.rpm) }));
+    const cells: FollowCell[] = drafts.map(({ gridRo, ...d }) => ({ ...d, row: at(ro, gridRo), col: at(rpm, d.rpm) }));
     // Every stage's change is in the spec even when the plan only follows the car's map (the first
     // road run): a cell's place is the same at every stage (follow.ts), so a visit counted there
     // is a reference visit for the stages that come later.
@@ -389,7 +415,7 @@ export function followPlanFor(
         ? { rpmMin: rpm[Math.max(0, Math.min(...cols) - 1)], rpmMax: rpm[Math.min(rpm.length - 1, Math.max(...cols) + 1)],
             roMin: ro[Math.max(0, Math.min(...rows) - 1)], roMax: ro[Math.min(ro.length - 1, Math.max(...rows) + 1)] }
         : { rpmMin: 0, rpmMax: 0, roMin: 0, roMax: 0 };
-    const follow: FollowSpec = { cam, grid: { rpm, ro }, offsets, box, cells };
+    const follow: FollowSpec = { cam, named, roFactor: est.roFactor, grid: { rpm, ro }, offsets, box, cells };
     const step = (n: number, stage: number, label: string): CamStep => ({ n, intake: null, exhaust: null, moveMaxRo: 100, stage, label });
     const steps: CamStep[] = opts.referenceOnly
         ? [step(1, 0, `${JA[cam]}・走行中の動作テスト（カム角は変更しない）`)]
@@ -459,10 +485,11 @@ export interface StepComparison {
  * tested (screen check of 2026-12-21). Full load: a full-load cell takes a full-load result.
  */
 export const TEST_MATCH = { rpm: 150, ro: 2, angleDeg: 0.75, fullLoadRo: 85 };
-const matchesCell = (cell: TestCell, h: StepRatio) => {
+const matchesCell = (f: RoFactor, cell: TestCell, h: StepRatio) => {
     if (h.pass) return h.pass.cam === cell.cam && Math.abs(h.pass.cell.rpm - cell.rpm) <= 1 && Math.abs(h.pass.cell.ro - cell.ro) <= 0.1;
     if (h.rpm === null || h.ro === null || Math.abs(h.rpm - cell.rpm) > TEST_MATCH.rpm) return false;
-    return cell.ro >= TEST_MATCH.fullLoadRo ? h.ro >= TEST_MATCH.fullLoadRo : Math.abs(h.ro - cell.ro) <= TEST_MATCH.ro;
+    // A held or pulled step carries the opening as logged: the map's RO.
+    return cell.ro >= TEST_MATCH.fullLoadRo ? h.ro >= TEST_MATCH.fullLoadRo : Math.abs(h.ro - openingsOf(f, cell).mapRo) <= TEST_MATCH.ro;
 };
 
 /**
@@ -470,7 +497,7 @@ const matchesCell = (cell: TestCell, h: StepRatio) => {
  * cell's (`TEST_MATCH`), the cell's cam is at the step's angle and the other cam is on the map. The
  * reference steps get no verdict — they are what the others are measured against.
  */
-export function compareTest(est: Pick<TestSource, 'test'>, held: readonly StepRatio[]): StepComparison[] {
+export function compareTest(est: Pick<TestSource, 'test' | 'roFactor'>, held: readonly StepRatio[]): StepComparison[] {
     const out: StepComparison[] = [];
     for (const cell of est.test.cells) {
         const other: Cam = cell.cam === 'intake' ? 'exhaust' : 'intake';
@@ -481,7 +508,7 @@ export function compareTest(est: Pick<TestSource, 'test'>, held: readonly StepRa
                 // The cell's RO too: a part-load cell and a full-load cell at the same rpm, cam and
                 // angle are two tests (verify:vanos-workflow 5.4).
                 .filter(h => h.ratio !== null && h[other] === null && h[cell.cam] !== null
-                    && matchesCell(cell, h) && Math.abs(h[cell.cam]! - kw) <= TEST_MATCH.angleDeg)
+                    && matchesCell(est.roFactor, cell, h) && Math.abs(h[cell.cam]! - kw) <= TEST_MATCH.angleDeg)
                 // A part-load result carries one value per visit; a held or pulled step is one run.
                 .flatMap(h => (h.pass ? h.pass.visits.map(v => (v.ratio - 1) * 100) : [(h.ratio! - 1) * 100]));
             const meanPct = runs.length ? runs.reduce((a, b) => a + b, 0) / runs.length : null;
@@ -505,10 +532,10 @@ export function compareTest(est: Pick<TestSource, 'test'>, held: readonly StepRa
  * Version 2 as the cells BASELINE's check list reads (`fill.cells`, the shape version 1 had): one
  * cell per computed (rpm, RO) of `results`, C2 and D2 at the valve's full reverse flow (factor 1, the
  * setting the tabs draw first), the proposal's angles, and the car's own angles read from its map the
- * DME's way. Without it the list said "read a simulation file" with one loaded (design-flow test,
+ * DME's way: at the point's RO on the map (`f`, the car's kl_aq_rel_rf_fakt), not at the row's number. Without it the list said "read a simulation file" with one loaded (design-flow test,
  * 2026-12-19): version 1 was retired and BASELINE still asked for it.
  */
-export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] }; camAlone: CamAlonePoint[] } {
+export function fillView(est: VanosEstimateV2, f: RoFactor): { fill: { cells: FillCell[] }; camAlone: CamAlonePoint[] } {
     const at = (m: Map16, rpm: number, ro: number) => {
         // Bilinear on the car's breakpoints, clamped at the edges, as lookup() in simLayers does.
         const seg = (axis: number[], v: number) => {
@@ -530,9 +557,14 @@ export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] }; c
             let cell = byCell.get(key);
             if (!cell) {
                 const [inP, exP] = row.proposal_angles[k];
-                const stock = { intake: at(est.maps.intake.car, rpm, row.ro), exhaust: at(est.maps.exhaust.car, rpm, row.ro) };
+                // The row is the table's RO; the DME reads the car's map with the map's (opening.ts).
+                // Read at the row's own number, a point the file left at the car's angle looked
+                // moved by up to 3 degrees below 2,400 rpm, and the map point under it was listed
+                // neither as measured nor as not measured (first real drive with the 8th file).
+                const mapRo = mapRoAt(f, rpm, row.ro);
+                const stock = { intake: at(est.maps.intake.car, rpm, mapRo), exhaust: at(est.maps.exhaust.car, rpm, mapRo) };
                 cell = {
-                    rpm, ro: row.ro, table_pct: row.base_pct[k] ?? 0,
+                    rpm, ro: row.ro, mapRo, table_pct: row.base_pct[k] ?? 0,
                     angles: { stock, proposal: { intake: inP, exhaust: exP }, steps: [{ intake: inP, exhaust: exP }] },
                     estimate: { proposal: {}, steps: [] }, direction: 'up', write_candidate_pct: null,
                 };
@@ -546,7 +578,7 @@ export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] }; c
         const s = Object.values(c.estimate.proposal).map(m => Math.sign(m.inlet_gain_pct)).filter(x => x !== 0);
         c.direction = s.length && s.every(x => x > 0) ? 'up' : s.length && s.every(x => x < 0) ? 'down' : 'split';
     }
-    return { fill: { cells }, camAlone: camAloneView(est) };
+    return { fill: { cells }, camAlone: camAloneView(est, f) };
 }
 
 /**
@@ -555,7 +587,7 @@ export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] }; c
  * a calculation that was not run under one setting is not "no change" under it. Empty for a file
  * made before the rows carried it.
  */
-export function camAloneView(est: VanosEstimateV2): CamAlonePoint[] {
+export function camAloneView(est: VanosEstimateV2, f: RoFactor): CamAlonePoint[] {
     if (!est.results.rows.some(r => r.cam_alone_gain_pct)) return [];
     const out: CamAlonePoint[] = [];
     for (const ro of [...new Set(est.results.rows.map(r => r.ro))]) {
@@ -565,7 +597,7 @@ export function camAloneView(est: VanosEstimateV2): CamAlonePoint[] {
                 const v = rows.map(r => r.cam_alone_gain_pct?.[cam][k] ?? null);
                 return v.some(x => x === null) ? null : Math.max(...(v as number[]));
             };
-            out.push({ rpm, ro, intake: most('intake'), exhaust: most('exhaust') });
+            out.push({ rpm, ro, mapRo: mapRoAt(f, rpm, ro), intake: most('intake'), exhaust: most('exhaust') });
         });
     }
     return out;
@@ -577,7 +609,7 @@ export function camAloneView(est: VanosEstimateV2): CamAlonePoint[] {
  * model per calculation the file ran for it (setting × reverse-flow factor). Several steps share a
  * cell's rpm and RO, so scoreSteps picks the one whose angles the step was held at.
  */
-export function testFillView(est: VanosEstimateV2): { fill: { cells: FillCell[] } } {
+export function testFillView(est: VanosEstimateV2, f: RoFactor): { fill: { cells: FillCell[] } } {
     const cells: FillCell[] = [];
     for (const c of est.test.cells) {
         for (const st of c.steps) {
@@ -587,7 +619,7 @@ export function testFillView(est: VanosEstimateV2): { fill: { cells: FillCell[] 
             for (const b of st.expected.by) proposalModels[`${b.setting}·${b.reverse_flow}`] = { inlet_gain_pct: b.pct, estimate_pct: b.pct, converged: true, run_folder: '' };
             const { min_pct: lo, max_pct: hi } = st.expected;
             cells.push({
-                rpm: c.rpm, ro: c.ro, table_pct: 0,
+                rpm: c.rpm, ro: c.ro, mapRo: mapRoAt(f, c.rpm, c.ro), table_pct: 0,
                 angles: { stock: { ...c.car_angles }, proposal, steps: [proposal] },
                 estimate: { proposal: proposalModels, steps: [] },
                 direction: lo > 0 && hi > 0 ? 'up' : lo < 0 && hi < 0 ? 'down' : 'split',

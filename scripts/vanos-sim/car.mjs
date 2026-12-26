@@ -35,6 +35,7 @@
 import { describeVanosAck, VanosPin } from '../../src/lib/dme-link/ds2.ts';
 import { readVanosMap, vanosMapTarget } from '../../src/lib/vanos/vanosMaps.ts';
 import { readRfGrid } from '../../src/lib/vanos/change.ts';
+import { ONE_OPENING, factorAt, readRoFactor } from '../../src/lib/vanos/opening.ts';
 import { APP_CONFIG } from '../../src/config/constants.ts';
 import { REGION_DEFAULTS } from '../../src/lib/vanos/drivenRegion.ts';
 import { readRfPtKorrCurves, rfPtKorrFor } from '../../src/lib/ve-calculator/chargeTemp.ts';
@@ -234,6 +235,7 @@ export class SimCar {
         this.image = Uint8Array.from(bytes);
         this.maps = { intake: readVanosMap(this.image, 'intake'), exhaust: readVanosMap(this.image, 'exhaust') };
         this.rf = readRfGrid(this.image);
+        this.roFactor = readRoFactor(this.image) ?? ONE_OPENING;
         this.curves = readRfPtKorrCurves(this.image.buffer.slice(this.image.byteOffset, this.image.byteOffset + this.image.byteLength));
         if (this.events) { this.events.push({ t: this.t, what: 'flash' }); this.awaitsKeyCycle = true; }
     }
@@ -243,8 +245,16 @@ export class SimCar {
     baseTarget(cam) { return vanosMapTarget(this.baseMaps[cam], this.rpm, this.ro); }
     overridden(cam) { return this.cmd[cam] !== null; }
 
+    /**
+     * The opening the DME reads kf_rf_soll with: aq_rel_rf = AQ_REL ÷ kl_aq_rel_rf_fakt(N), the
+     * curve of the image it runs (src/lib/vanos/opening.ts). `this.ro` is AQ_REL: what the VANOS
+     * maps are read with and what the record calls `rawLoad`. Until 2026-12-27 this car read both
+     * with one number, which the real DME does only from 2,400 rpm up.
+     */
+    rfRo(rpm = this.rpm, ro = this.ro) { return ro / factorAt(this.roFactor, rpm); }
+
     /** The DME's own air figure relative to BASE at this point: kf_rf_soll now ÷ in the BASE. */
-    dmeFactor() { return bilinear(RF_RPM, RF_RO, this.rf, this.rpm, this.ro) / bilinear(RF_RPM, RF_RO, this.baseRf, this.rpm, this.ro); }
+    dmeFactor() { return bilinear(RF_RPM, RF_RO, this.rf, this.rpm, this.rfRo()) / bilinear(RF_RPM, RF_RO, this.baseRf, this.rpm, this.rfRo()); }
 
     stftTarget() {
         const air = this.truth.air(this.rpm, this.ro, this.cam.intake, this.cam.exhaust, this.baseTarget('intake'), this.baseTarget('exhaust'));
@@ -396,7 +406,7 @@ export class SimCar {
         // load with the rf_korr gate shut, so RF is rf_soll, truncated to 0.1 %.
         s.ambientPressure = 1005;
         const pt = rfPtKorrFor({ intakeTemp: s.intakeTemp, ambientPressure: s.ambientPressure }, this.curves) ?? 1;
-        s.rf = Math.floor(bilinear(RF_RPM, RF_RO, this.rf, eng.rpm, eng.ro) * pt * 1000) / 10;
+        s.rf = Math.floor(bilinear(RF_RPM, RF_RO, this.rf, eng.rpm, this.rfRo(eng.rpm, eng.ro)) * pt * 1000) / 10;
         if (s.avan1Ist === undefined) delete s.avan1Ist;
         return s;
     }

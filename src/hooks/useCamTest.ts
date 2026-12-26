@@ -27,7 +27,7 @@ import { CamTestController, type CamLink, type CamState, type GateSample } from 
 import { camStateOf, type Cam } from '@/lib/vanos/camCommand';
 import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
 import { tablesFingerprint } from '@/lib/vanos/change';
-import { stepRatios, STEP_RESULT_DEFAULTS, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
+import { mapRoOf, stepRatios, STEP_RESULT_DEFAULTS, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
 import { passResults, referenceVisits, stepVisits, PASS_RESULT_DEFAULTS, type PassSample } from '@/lib/vanos/passResult';
 import { cellAngle } from '@/lib/vanos/follow';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
@@ -46,7 +46,7 @@ const IDLE_TEST_KEY = 'tuner.vanos.idleTest.v3';
 const PASS_RESULTS_KEY = 'tuner.vanos.passResults.v1';
 const samePass = (a: StepRatio, b: StepRatio) => !!a.pass && !!b.pass && a.pass.cam === b.pass.cam && (a.table ?? null) === (b.table ?? null)
     && a.rpm === b.rpm && a.ro === b.ro && Math.abs((a[a.pass.cam] ?? NaN) - (b[b.pass.cam] ?? NaN)) < 0.06;
-interface Followed { table: string | null; cam: Cam; rpm: number; ro: number; angle: number; step: number }
+interface Followed { table: string | null; cam: Cam; rpm: number; ro: number; mapRo: number; angle: number; step: number }
 interface KeptPasses { results: StepRatio[]; followed: Followed[] }
 const followedKey = (f: Followed) => `${f.table}|${f.cam}|${f.rpm}|${f.ro}|${Math.round(f.angle * 10) / 10}`;
 function readKept(carKey: string): KeptPasses {
@@ -445,7 +445,7 @@ class CamTestHost {
                 this.followSamples.push({
                     atMs: now - late, rpm: s.rpm, ro: s.rawLoad, stft: stft.reduce((a, b) => a + b, 0) / stft.length, banks: stft, table: this.table,
                     cam: tick.cam, stretch: `${this.planSeq}:${tick.engagement}`, step: tick.step, stage: tick.stage, tracking: tick.tracking, delta: tick.delta,
-                    cell: tick.counted && tick.cell ? { rpm: tick.cell.rpm, ro: tick.cell.ro, angle: cellAngle(tick.cell, tick.stage), car: tick.cell.car } : null,
+                    cell: tick.counted && tick.cell ? { rpm: tick.cell.rpm, ro: tick.cell.ro, mapRo: tick.cell.mapRo, angle: cellAngle(tick.cell, tick.stage), car: tick.cell.car } : null,
                 });
                 if (this.followSamples.length > 20000) {
                     // What the oldest samples gave is kept as a result before they leave.
@@ -483,7 +483,7 @@ class CamTestHost {
         return this.results().some(r =>
             r.ratio !== null && !r.pull && r.table === this.table && r.ro !== null && r.ro < STEP_RESULT_DEFAULTS.fullLoadRo
             && r.rpm !== null && Math.abs(r.rpm - rpm) <= 300 && r[cam] !== null
-            && Math.abs(r[cam]! - vanosMapTarget(map, r.rpm, r.ro)) > 0.75);
+            && Math.abs(r[cam]! - vanosMapTarget(map, r.rpm, mapRoOf(r) ?? r.ro)) > 0.75);
     }
     /**
      * Every (cell, changed angle) the app has followed a test map at, by the tables the car held:
@@ -501,7 +501,7 @@ class CamTestHost {
         for (const c of this.controller.state.plan?.follow?.cells ?? []) {
             const angle = cellAngle(c, stage);
             if (Math.abs(angle - c.car) <= PASS_RESULT_DEFAULTS.angleDeg) continue;
-            const f: Followed = { table: this.table, cam, rpm: c.rpm, ro: c.ro, angle, step };
+            const f: Followed = { table: this.table, cam, rpm: c.rpm, ro: c.ro, mapRo: c.mapRo, angle, step };
             if (!this.followed.has(followedKey(f))) this.followed.set(followedKey(f), f);
         }
     }
@@ -525,7 +525,7 @@ class CamTestHost {
                         ? `${where} を、車のマップの角度のまま（基準のステップ）で通ったのが ${base} 回です。${need} 回そろうと比べられます`
                         : `${where} を、この角度で通ったのが 0 回です。${need} 回そろうと比べられます`,
                     ...(f.table ? { table: f.table } : {}),
-                    pass: { cam: f.cam, cell: { rpm: f.rpm, ro: f.ro }, visits: [], baseVisits: base },
+                    pass: { cam: f.cam, cell: { rpm: f.rpm, ro: f.ro, mapRo: f.mapRo }, visits: [], baseVisits: base },
                 });
             }
         }

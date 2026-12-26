@@ -109,8 +109,11 @@ function nearestFill(est: Pick<VanosEstimate, 'fill'>, rpm: number, ro: number) 
     let best: VanosEstimate['fill']['cells'][number] | null = null;
     let d = Infinity;
     for (const c of est.fill.cells) {
-        if (Math.abs(c.rpm - rpm) > NEAR_RPM || Math.abs(c.ro - ro) > nearRo(c.ro)) continue;
-        const dd = Math.abs(c.rpm - rpm) / 100 + Math.abs(c.ro - ro);
+        // A held or pulled step carries the opening as logged, the map's RO: the cell's is compared
+        // in the same one (opening.ts).
+        const at = c.mapRo ?? c.ro;
+        if (Math.abs(c.rpm - rpm) > NEAR_RPM || Math.abs(at - ro) > nearRo(at)) continue;
+        const dd = Math.abs(c.rpm - rpm) / 100 + Math.abs(at - ro);
         if (dd < d) { d = dd; best = c; }
     }
     return best;

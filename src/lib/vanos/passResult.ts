@@ -58,7 +58,7 @@ export interface PassSample {
     delta?: number | null;
     /** The cell the sample counts for, with the cell's angle at this stage and the car's own there
      *  (°KW); null when it counts for none. */
-    cell: { rpm: number; ro: number; angle: number; car: number } | null;
+    cell: { rpm: number; ro: number; mapRo?: number; angle: number; car: number } | null;
 }
 
 export const PASS_RESULT_DEFAULTS = {
@@ -179,7 +179,7 @@ export function passResults(samples: readonly PassSample[], opts: Partial<Opts> 
             exhaust: first.cam === 'exhaust' ? c.angle : null,
             rpm: c.rpm, ro: c.ro, heldN, baseN, ratio: null, missing: null,
             ...(table ? { table } : {}),
-            pass: { cam: first.cam, cell: { rpm: c.rpm, ro: c.ro }, visits: [], baseVisits: base.length, car: c.car },
+            pass: { cam: first.cam, cell: { rpm: c.rpm, ro: c.ro, ...(c.mapRo !== undefined ? { mapRo: c.mapRo } : {}) }, visits: [], baseVisits: base.length, car: c.car },
         };
         const where = `${Math.round(c.rpm).toLocaleString('en-US')} rpm・RO ${c.ro}`;
         let offAngle = 0;

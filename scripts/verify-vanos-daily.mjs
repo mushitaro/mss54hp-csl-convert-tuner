@@ -45,6 +45,8 @@ const { readVanosMap, vanosMapTarget } = await import('../src/lib/vanos/vanosMap
 const { DRIVEN_SEARCH, planGroup } = await import('../src/lib/vanos/drivenCells.ts');
 const { NO_FILL, CHECK_DEFAULTS, todaysChecks } = await import('../src/lib/vanos/checks.ts');
 const { offsetAt } = await import('../src/lib/vanos/follow.ts');
+const { camAloneView, fillView } = await import('../src/lib/vanos/estimateV2.ts');
+const { ONE_OPENING, mapRoAt } = await import('../src/lib/vanos/opening.ts');
 const { WRITE_PICK } = await import('../src/lib/vanos/writePick.ts');
 const { gridAxes, drivenCells: screenCells, passesAt } = await import('../src/components/vanos/fieldTestCells.ts');
 const { CHANGE_TABLES } = await import('../src/lib/vanos/change.ts');
@@ -205,14 +207,17 @@ const ROWS_STOCK = { rpm: [1600, 1800, 2100, 2200, 2400, 2700, 2900], ro: [0.4, 
  * The next version of that file as the simulation's desk described it (2026-12-26): the rows also
  * say what each cam moved alone gains, where that was computed. Nothing at RO 0.4 and 0.8 (intake
  * −0.09…0.00 %, exhaust 0.00…+0.07 %); at RO 1.2 the intake under 0.5 % and the exhaust over 1 %;
- * not computed (null) at RO 0.4 for 1,600, 1,800 and 2,900 rpm, at RO 1.2 from 1,800 rpm, and from
- * RO 1.6 up.
+ * not computed (null) at RO 0.4 for 1,600, 1,800 and 2,900 rpm, at RO 1.2 and 1.6 from 1,800 rpm,
+ * and from RO 2.4 up. (RO 1.6 at 1,600 rpm was added on 2026-12-27: a file's row is kf_rf_soll's
+ * opening, so at 1,600 rpm, where the DME's factor is 0.85, the RO 1.6 row stands on the map's
+ * RO 1.2 row beside the RO 1.2 row. The case "computed under 0.5 % above RO 0.8, still measured"
+ * needs a map point all of whose file points are computed.)
  */
 const CALM = (setting, ro, rpm) => {
     const c2 = setting === 'C2';
     if (ro === 0.4) return [2100, 2200, 2400, 2700].includes(rpm) ? { intake: 0, exhaust: 0 } : null;
     if (ro === 0.8) return rpm >= 1600 && rpm <= 2900 ? { intake: c2 ? -0.09 : 0, exhaust: c2 ? 0.07 : 0.02 } : null;
-    if (ro === 1.2) return rpm === 1600 ? { intake: c2 ? 0.49 : 0.3, exhaust: c2 ? 1.16 : 1.4 } : null;
+    if (ro === 1.2 || ro === 1.6) return rpm === 1600 ? { intake: c2 ? 0.49 : 0.3, exhaust: c2 ? 1.16 : 1.4 } : null;
     return null;
 };
 const CARS = [
@@ -417,7 +422,8 @@ for (const { tag, kind, name, base } of CARS) {
             for (const ro of new Set(file.results.rows.map(r => r.ro))) {
                 if (ro >= 85) continue;
                 file.results.rpm.forEach((rpm, k) => {
-                    const k2 = `${cam}:${near(maps[cam].rpm, rpm)}:${r2(near(roAxis, ro))}`;
+                    // A file's row is kf_rf_soll's opening; on the cam's map it is that times the DME's factor (opening.ts).
+                    const k2 = `${cam}:${near(maps[cam].rpm, rpm)}:${r2(near(roAxis, mapRoAt(page.tabs.test.roFactor, rpm, ro)))}`;
                     said.set(k2, [...(said.get(k2) ?? []), ...file.results.rows.filter(r => r.ro === ro).map(r => r.cam_alone_gain_pct?.[cam][k] ?? null)]);
                 });
             }
@@ -456,6 +462,60 @@ for (const { tag, kind, name, base } of CARS) {
             const same = screenCells(page.tabs.today, cam) === screenCells({ possible: page.tabs.today.possible, driven: before }, cam);
             check(`${tag}3.10${cam === 'intake' ? 'a' : 'b'}`, `実証テストの画面（${camJa(cam)}）：「走行データあり」のセルの数は、項目の無いファイルのときと同じ`,
                 same, `${screenCells(page.tabs.today, cam)} セル`);
+        }
+        {
+            // The two openings (2026-12-27). The real file's rows are kf_rf_soll's (RO 0.39, 0.61, 0.81,
+            // 1.0, 1.1, 1.2, 1.39, 1.61, 2.4), not the map's, and it reads the car's angle at the row
+            // times the DME's factor. The same recorded drive is read here with a file of those rows:
+            // read with one opening (the app until 2026-12-27) an unchanged proposal looks like a cam
+            // move below 2,400 rpm, and the driven cell there is in no list (the real drive, 2026-12-26:
+            // exhaust 2,100 rpm at RO 0.4 and 0.8, 1,300 rpm at RO 0.8).
+            const f = page.tabs.test.roFactor;
+            const REAL_ROWS = { rpm: ROWS_STOCK.rpm, ro: [0.39, 0.61, 0.81, 1.0, 1.1, 1.2, 1.39, 1.61, 2.4] };
+            const REAL_ALONE = (setting, ro, rpm) => {
+                const c2 = setting === 'C2';
+                if (ro === 0.39) return [2100, 2200, 2400, 2700].includes(rpm) ? { intake: 0, exhaust: 0 } : null;
+                if (ro === 0.61) return { intake: 0, exhaust: 0 };
+                if (ro === 0.81) return { intake: c2 ? -0.09 : 0, exhaust: c2 ? 0.07 : 0.02 };
+                if (ro === 1.0) return { intake: 0.2, exhaust: rpm >= 2700 ? (c2 ? 0.3 : 0.17) : (c2 ? 1.62 : 0.9) };
+                if (ro === 1.1) return { intake: 0.3, exhaust: c2 ? 2.5 : 0.69 };
+                if (ro === 1.2) return { intake: c2 ? 0.49 : 0.3, exhaust: c2 ? 1.16 : 3.61 };
+                return null;
+            };
+            const real = buildEstimate(new Uint8Array(page.binaryBuffer), page.session, { cells: ROWS_CELLS, axis: false, stock: REAL_ROWS, camAlone: REAL_ALONE });
+            const lists = (fac) => {
+                const t = todaysChecks({ fill: fillView(real, fac).fill, camAlone: camAloneView(real, fac) }, read.baseline, read.axes, { maps: page.cam.maps });
+                const sim = new Set([...t.possible, ...t.notPossible].flatMap(p => ['intake', 'exhaust'].map(cam => `${cam}:${p.cell.rpm}:${r2(p.cell.ro)}`)));
+                return { t, driven: new Set(t.driven.map(key)), sim };
+            };
+            const alone = todaysChecks(NO_FILL, read.baseline, read.axes, { maps: page.cam.maps }).driven;
+            const low = alone.filter(c => c.rpm < 2400);
+            const two = lists(f), one = lists(ONE_OPENING);
+            const lostOf = (l) => alone.filter(c => !l.driven.has(key(c)));
+            // A driven cell may leave the driven list only for a test cell of the file at that map point.
+            const testAt = new Set(real.test.cells.filter(c => c.ro < 85).map(c => `${c.cam}:${near(maps[c.cam].rpm, c.rpm)}:${r2(near(maps[c.cam].load.filter(y => y < 85), mapRoAt(f, c.rpm, c.ro)))}`));
+            const unexplained = (l) => lostOf(l).filter(c => !testAt.has(key(c)));
+            check(`${tag}3.11`, '実物と同じ行（空気量の表の RO）のファイルを読んでも、2,400 rpm より下の走った所が一覧から消えない：シミュレーション無しで読んだときに出るセルは、ファイルにテストするセルがあるマップの点を除いて、全部「走行データのあるセル」に残る。今までの読み方（二つの RO を同じ数として読む）では、同じファイルで消えるセルがある',
+                low.length > 0 && unexplained(two).length === 0 && unexplained(one).length > 0,
+                `シミュレーション無しで読むと ${alone.length} セル（2,400 rpm より下 ${low.length}）。直した読み方で消えたもの ${unexplained(two).length}。今までの読み方では ${unexplained(one).length}（${unexplained(one).slice(0, 8).map(say).join('、')}）`);
+            // The rule for "not measured", from the file itself, with each file point at its opening on the map.
+            const saidReal = new Map();
+            for (const cam of ['intake', 'exhaust']) {
+                const roAxis = maps[cam].load.filter(y => y < 85);
+                for (const row of real.results.rows) {
+                    if (row.ro >= 85) continue;
+                    real.results.rpm.forEach((rpm, k) => {
+                        const k2 = `${cam}:${near(maps[cam].rpm, rpm)}:${r2(near(roAxis, mapRoAt(f, rpm, row.ro)))}`;
+                        saidReal.set(k2, [...(saidReal.get(k2) ?? []), row.cam_alone_gain_pct?.[cam][k] ?? null]);
+                    });
+                }
+            }
+            const ruleReal = (c) => { const v = saidReal.get(key(c)); return r2(c.ro) <= MAX_RO && !!v && v.every(x => x !== null && x < WRITE_PICK.minAirPct); };
+            const not = two.t.driven.filter(c => c.noChange), wrong = two.t.driven.filter(c => !!c.noChange !== ruleReal(c));
+            check(`${tag}3.12`, `そのファイルで「測定しないセル」になるのは、決まりどおりの所だけ：RO ${MAX_RO} 以下の行で、マップのその点に最も近いファイルの点（ファイルの RO に車の係数を掛けて、マップの RO に直して比べる）が全部、どの設定でも ${WRITE_PICK.minAirPct} % 未満`,
+                not.length > 0 && wrong.length === 0,
+                `測定しないセル ${not.length}：${not.map(say).join('、')}。走行データのあるセル ${two.t.driven.length}${wrong.length ? `。決まりと違うもの：${wrong.map(say).join('、')}` : ''}`);
+            out.twoOpenings = { drivenAlone: alone.length, below2400: low.length, lostNow: unexplained(two).length, lostBefore: unexplained(one).map(say), notMeasured: not.map(say) };
         }
         {
             // What leaving those cells at the car's angle costs their neighbours: said, not judged.

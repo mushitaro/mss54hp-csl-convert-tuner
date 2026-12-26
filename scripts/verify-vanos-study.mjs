@@ -28,6 +28,9 @@ import { carriedEstimates, forCarImage, missedEstimates, sessionEstimates, unpac
 import { entryProblem } from '../src/lib/notebook/rules.ts';
 import { CamTestController } from '../src/lib/vanos/camController.ts';
 import { isStorable } from '../src/lib/vanos/camCommand.ts';
+import { ONE_OPENING, mapRoAt, readRoFactor } from '../src/lib/vanos/opening.ts';
+import { lookup } from '../src/lib/vanos/simLayers.ts';
+import { APP_CONFIG } from '../src/config/constants.ts';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -48,6 +51,14 @@ const schemaThere = () => {
     return null;
 };
 const DATA = 'C:/Users/kazuh/OpenWAM-data/active/vanos_estimate_v3_20261218';
+// The DME's factor between the two openings (src/lib/vanos/opening.ts): from the car image the
+// folder holds, else the app's own table of it (the same twelve numbers as the 0401 image's curve).
+const TABLE_FACTOR = { rpm: APP_CONFIG.MSS54HP.INTERPOLATION_TABLE.map(p => p.rpm), values: APP_CONFIG.MSS54HP.INTERPOLATION_TABLE.map(p => p.factor) };
+const factorOf = (dir) => {
+    const car = `${dir}/session/car.bin`;
+    const read = existsSync(car) ? readRoFactor(new Uint8Array(readFileSync(car))) : null;
+    return { f: read ?? TABLE_FACTOR, from: read ? 'the car image in the folder' : 'the app\'s table (no car image in the folder)' };
+};
 const here = readFileSync('src/lib/vanos/vanos_estimate.v2.schema.json');
 
 console.log('\n[the schema]');
@@ -177,11 +188,12 @@ if (!existsSync(`${DATA}/estimate.json`)) {
         && wantsNext({ ...done, status: 'draft', process: 'VE', hasLog: true }, [good], session.car_image_sha256, []));
 
     console.log('\n[BASELINE and RESULT read version 2 (design-flow test, 2026-12-19)]');
-    const fv = fillView(s).fill.cells;
+    const f3 = factorOf(DATA).f;
+    const fv = fillView(s, f3).fill.cells;
     check('BASELINE gets a cell per computed (rpm, RO), C2 and D2 at reverse flow 1',
         fv.length > 0 && fv.every(c => 'C2' in c.estimate.proposal || 'D2' in c.estimate.proposal)
         && cellEffects({ fill: { cells: fv } }).length === fv.length);
-    const tv = testFillView(s).fill.cells;
+    const tv = testFillView(s, f3).fill.cells;
     const heldAt = (kw, ratio) => ({ n: 2, intake: kw, exhaust: null, rpm: 3120, ro: 98, heldN: 40, baseN: 40, ratio, missing: null });
     const rows = scoreSteps({ fill: { cells: tv } }, [heldAt(15, 1.10), heldAt(15, 1.11), heldAt(30, 1.20)]);
     const r85 = rows.find(r => r.intake === 15), r100 = rows.find(r => r.intake === 30);
@@ -238,7 +250,7 @@ if (!existsSync(`${DATA}/estimate.json`)) {
     console.log('\n[the car against the calculation]');
     // RO 98: the file's cells are full-load cells, and a full-load cell counts only steps held at full load (TEST_MATCH).
     const held = (rpm, intake, ratio, exhaust = null) => ({ n: 1, intake, exhaust, rpm, ro: 98, heldN: 20, baseN: 20, ratio, missing: null });
-    const r = compareTest(s, [
+    const r = compareTest({ test: s.test, roFactor: f3 }, [
         held(3110, 15, 1.10),            // 3,100 · 85: inside +7.4..+12.9
         held(3090, 15, 1.12),
         held(3100, 30, 1.30),            // 3,100 · 100: above +11.9..+26.1
@@ -278,7 +290,21 @@ if (!later) {
         check('it has part-load cells, each test step with a computed range', part.length > 0 && part.every(c => c.steps.some(st => st.role === 'test') && c.steps.filter(st => st.role === 'test').every(st => st.expected)));
         const keys = cells.map(c => `${c.rpm}/${c.ro >= 85 ? 'full' : c.ro}/${c.cam}`);
         check('one cell per rpm, RO and cam (full load once per rpm and cam)', new Set(keys).size === keys.length, keys.filter((k, i) => keys.indexOf(k) !== i).join(' '));
-        const fill5 = fillView(e5).fill.cells;
+        const { f: f5, from } = factorOf(later);
+        const fill5 = fillView(e5, f5).fill.cells;
+        // The two openings (2026-12-27): the file's `ro` is kf_rf_soll's opening, and the PC's
+        // program reads the car's cam angle at that opening times the DME's factor. The app must read
+        // the same angle there, or an unchanged proposal looks like a cam move below 2,400 rpm.
+        {
+            const carAt = (cam, c, fac) => lookup(e5.maps[cam].car, c.rpm, mapRoAt(fac, c.rpm, c.ro));
+            const diffs = (fac) => part.flatMap(c => ['intake', 'exhaust'].map(cam => Math.abs(carAt(cam, c, fac) - c.car_angles[cam])));
+            const two = Math.max(0, ...diffs(f5)), one = Math.max(0, ...diffs(ONE_OPENING));
+            check('the car\'s cam angles the file gives at its part-load test cells are the app\'s reading of the car\'s map at the cell\'s opening on the map (within half a degree: a file may round to whole degrees)',
+                two <= 0.5, `largest difference ${two.toFixed(2)}° with the factor from ${from}; read with one opening, as until 2026-12-27, ${one.toFixed(2)}°`);
+            const low = fill5.filter(c => c.ro <= 0.81);
+            const far = (cells) => Math.max(0, ...cells.flatMap(c => ['intake', 'exhaust'].map(cam => Math.abs(c.angles.proposal[cam] - c.angles.stock[cam])).filter(Number.isFinite)));
+            if (low.length) console.log(`  rows of RO 0.81 and less: ${low.length} points; the proposal is at most ${far(low).toFixed(2)}° from the car's angle as the app reads it (one opening: ${far(fillView(e5, ONE_OPENING).fill.cells.filter(c => c.ro <= 0.81)).toFixed(2)}°)`);
+        }
         const listed = c => fill5.some(f => f.rpm === c.rpm && (c.ro >= 85 ? f.ro >= 85 : Math.abs(f.ro - c.ro) <= 0.1));
         check('every test cell is a cell of the results (so the list of today\'s checks can offer it)', cells.every(listed), cells.filter(c => !listed(c)).map(c => `${c.rpm}/${c.ro}`).join(' '));
         const deps = {

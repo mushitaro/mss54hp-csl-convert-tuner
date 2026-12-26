@@ -23,7 +23,7 @@
  * CALIBRATION edit, which goes through that tab's own checks.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { StepRatio } from '@/lib/vanos/stepResult';
+import { mapRoOf, type StepRatio } from '@/lib/vanos/stepResult';
 import { onTable } from '@/lib/vanos/earlier';
 import {
     axesFor, nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, tablesFingerprint, withTables,
@@ -135,9 +135,12 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
             const deg = cam === 'intake' ? step.intake : step.exhaust;
             if (deg === null) continue;
             const on = axesFor(img, cam, active);
-            const cell = nearestVanosCell(img, cam, step.rpm, step.ro, on);
+            // By the result's RO on the map: a part-load result of a simulation's cell is named by
+            // the table's RO (opening.ts).
+            const at = mapRoOf(step) ?? step.ro;
+            const cell = nearestVanosCell(img, cam, step.rpm, at, on);
             // A result is an angle at the cell it was measured at: not put into a neighbouring column (writePick.ts).
-            if (!mapPointOf(on, step.rpm, step.ro)) return { ok: false, why: NOT_ON_MAP(cell.rpm, cell.ro), ratio: null, runs: gate.runs };
+            if (!mapPointOf(on, step.rpm, at)) return { ok: false, why: NOT_ON_MAP(cell.rpm, cell.ro), ratio: null, runs: gate.runs };
             add.push({
                 id: `${cam}:${cell.row}:${cell.col}`, cam, row: cell.row, col: cell.col, degKw: deg, table: fp,
                 ratio: gate.ratio, why: `カム角を比べたステップ ${step.n}（${Math.round(step.rpm)} rpm、RO ${step.ro.toFixed(1)} %、${gate.runs} 回の平均）`,

@@ -20,6 +20,7 @@
  */
 import { readRfAxes, readRfGrid, readVanosAxes, rebuildOnAxes } from './change';
 import { readVanosMap, VANOS_MAP_LAYOUT } from './vanosMaps';
+import { ONE_OPENING, readRoFactor, tableRoAt } from './opening';
 
 type Cam = 'intake' | 'exhaust';
 
@@ -64,6 +65,7 @@ export function afterWriteResult(
     simPct: (cam: Cam, rpm: number, ro: number, from: number, to: number) => number | null,
 ): AfterWrite {
     const rfAx = readRfAxes(now);
+    const f = readRoFactor(now) ?? ONE_OPENING;
     const rfBefore = readRfGrid(before);
     const cells: WrittenCell[] = [];
     for (const cam of ['intake', 'exhaust'] as const) {
@@ -78,8 +80,9 @@ export function afterWriteResult(
         b.values.forEach((line, row) => line.forEach((to, col) => {
             const from = laid[row * L.n + col];
             if (to === from) return;
+            // The map's point is on the map's RO; kf_rf_soll's row for it is on the table's (opening.ts).
             const rpm = ax.rpm[col], ro = ax.ro[row];
-            const r = nearest(rfAx.ro, ro), c = nearest(rfAx.rpm, rpm);
+            const r = nearest(rfAx.ro, tableRoAt(f, rpm, ro)), c = nearest(rfAx.rpm, rpm);
             const was = rfBefore[r]?.[c];
             const air = corrected && corrected.measured(r, c) && was > 0 ? (corrected.grid[r][c] / was - 1) * 100 : null;
             cells.push({ cam, rpm, ro, from, to, airPct: air, simPct: simPct(cam, rpm, ro, from, to) });

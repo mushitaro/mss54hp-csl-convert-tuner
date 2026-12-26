@@ -436,7 +436,8 @@ await clock.advance(12000);
     check('2.11b', '2 回目は、キープアライブを止めて待たずに、すぐ診断モードを終えて解除する（学習値は 1 回目も 2 回目も消さない）',
         p2.prepared === true && p2.letsGoBy === 'diagnosticEnded' && !('clearsVanosAdaptations' in p2) && /指令の解除方法を変えて/.test(p2.readOut) && !!a2 && a2.way === 'diagnosticEnded' && w.page.cam.idle.tries.length === 2 && clearedCount(w.car) === 0,
         p2.prepared ? `「${p2.readOut}」` : `準備できない：${p2.said}`);
-    const plan = followPlanFor(est, 'intake', est.test.cells, { referenceOnly: true });
+    // The file with the car's factor between the two openings, as the tabs hand it to the plan (useVanosTabs `test`).
+    const plan = followPlanFor({ ...est, roFactor: w.page.tabs.test.roFactor }, 'intake', est.test.cells, { referenceOnly: true });
     const road = await armOnScreen(w.page, plan);
     const byVoice = await w.voice.call('tuner_vanos_prepare', { what: 'driving_test' });
     check('2.11c', '2 回目も遅いと、この車では走行のテストに進めない（画面でも声でも始められない）。秒数の内訳から、遅いのは DME ではなくカムの動きだと分かる',
@@ -698,7 +699,7 @@ await dr.park(3);
 {
     // A plan with changed angles, before the app has ever followed this car's map on the road.
     const offered = page.tabs.order.filter(o => o.today.offered).map(o => o.cell);
-    const early = await armOnScreen(page, followPlanFor(sim, 'intake', offered));
+    const early = await armOnScreen(page, followPlanFor({ ...sim, roFactor: page.tabs.test.roFactor }, 'intake', offered));
     check('3.0', '角度を変える計画は、走行中の動作テストを済ませる前にはセットできない', early.ok === false && early.refusal === 'followCheckFirst', early.message);
 }
 // The first road run: the screen hands over the same range with no angle changed.
@@ -1145,7 +1146,7 @@ const pullT = pullRows.map(h => ({ h, truth: truthPct('intake', h.intake, h.rpm,
 check('5.3', `全開の加速（セル C、${ran.gearC} 速で 3,000 rpm から）：言う範囲に車の本当の値が入っている。値を言えないステップは、範囲か、読めない理由を言う`,
     pullT.length > 0 && pullT.every(r => (r.h.pull.loPct === null || r.h.pull.loPct <= r.truth + 0.05) && (r.h.pull.hiPct === null || r.h.pull.hiPct >= r.truth - 0.05) && (r.h.ratio !== null || !!r.h.missing)),
     pullT.map(r => `吸気 ${r.h.intake}°：${pullSays(r.h)}、本当 ${pc(r.truth)}`).join('／'));
-const compared = compareTest(sim, held);
+const compared = compareTest({ test: sim.test, roFactor: page.tabs.test.roFactor }, held);
 const verdictOf = (pct, lo, hi) => {   // compareTest's rule, on a number
     const mid = (lo + hi) / 2;
     if (Math.sign(pct) !== 0 && Math.sign(mid) !== 0 && Math.sign(pct) !== Math.sign(mid) && Math.abs(pct) > 2) return 'reversed';
@@ -1230,8 +1231,12 @@ const label = (h) => (h.pass ? `${idAt(h.pass.cam, h.pass.cell.rpm, h.pass.cell.
     const differs = valued.filter(h => !gateFor(h).ok && !scoreOf(h)?.split);
     for (const h of differs) page.add(h);
     await page.rerender();
-    check('6.0b', '値が出ていても、シミュレーションとの比べが「大きさが違う」「判定できない」の所は入らない（書けるのは、合ったとき、実車の方が同じ向きに大きかったとき、二つのモデルの間に入ったとき）',
-        differs.length > 0 && differs.every(h => /大きさが違う|判定できない/.test(gateFor(h).why)) && page.change.rows.length === 0, differs.map(h => `${label(h)}：${says(h)}`).slice(0, 3).join('／'));
+    // The three results of the comparison that keep a value out of a write (score.ts): the size
+    // differs, the direction is reversed, it cannot be told. Until 2026-12-27 this named two of
+    // them; cell B is the fixture's "direction reversed" case, and once the simulated car read
+    // kf_rf_soll with its own opening the broad car measured it clearly enough to say so.
+    check('6.0b', '値が出ていても、シミュレーションとの比べが「大きさが違う」「向きが逆」「判定できない」の所は入らない（書けるのは、合ったとき、実車の方が同じ向きに大きかったとき、二つのモデルの間に入ったとき）',
+        differs.length > 0 && differs.every(h => /大きさが違う|向きが逆|判定できない/.test(gateFor(h).why)) && page.change.rows.length === 0, differs.map(h => `${label(h)}：${says(h)}`).slice(0, 3).join('／'));
     const split = valued.filter(h => scoreOf(h)?.split);
     for (const h of split) page.add(h);
     await page.rerender();

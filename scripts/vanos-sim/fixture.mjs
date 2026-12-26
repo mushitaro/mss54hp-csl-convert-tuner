@@ -30,6 +30,7 @@ import { gzipSync } from 'node:zlib';
 import { CHANGE_TABLES } from '../../src/lib/vanos/change.ts';
 import { readVanosMap, vanosMapTarget } from '../../src/lib/vanos/vanosMaps.ts';
 import { degKwToDisplay } from '../../src/lib/vanos/estimate.ts';
+import { ONE_OPENING, mapRoAt, readRoFactor } from '../../src/lib/vanos/opening.ts';
 import { truthModel } from './car.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -103,10 +104,16 @@ export function buildEstimate(image, session, { ve = false, axis = true, cells: 
         maps[cam] = { car, car_on_proposal_axis: car, proposal, axis_removed: [], axis_added: [] };
     }
     const m = { intake: readVanosMap(image, 'intake'), exhaust: readVanosMap(image, 'exhaust') };
+    // As the PC's program writes it (OpenWAM LightVE vanos_estimate.py `angle()`): a row's and a
+    // cell's `ro` is kf_rf_soll's opening, and the car's angle there is the map read at that opening
+    // times the DME's factor at the engine speed (src/lib/vanos/opening.ts). Until 2026-12-27 this
+    // file read the map at `ro` itself, which is the same only from 2,400 rpm up.
+    const f = readRoFactor(image) ?? ONE_OPENING;
+    const carKw = (cam, rpm, ro) => Math.round(vanosMapTarget(m[cam], rpm, mapRoAt(f, rpm, ro)));
     const cells = CELLS_.map(c => {
-        const kw = Math.round(vanosMapTarget(m[c.cam], c.rpm, c.ro));
+        const kw = carKw(c.cam, c.rpm, c.ro);
         const other = c.cam === 'intake' ? 'exhaust' : 'intake';
-        const car_angles = { [c.cam]: degKwToDisplay(c.cam, kw), [other]: degKwToDisplay(other, Math.round(vanosMapTarget(m[other], c.rpm, c.ro))) };
+        const car_angles = { [c.cam]: degKwToDisplay(c.cam, kw), [other]: degKwToDisplay(other, carKw(other, c.rpm, c.ro)) };
         return {
             rpm: c.rpm, ro: c.ro, cam: c.cam, hold_ro_min: c.ro >= 85 ? 85 : c.ro - 2,
             hold: c.ro >= 85 ? 'pull' : 'hold',
@@ -139,8 +146,8 @@ export function buildEstimate(image, session, { ve = false, axis = true, cells: 
         for (const ro of ros) {
             const gain = rpm.map(r => { const c = at(r, ro); return c ? c.expected.at(-1)[setting === 'C2' ? 0 : 1] : atStock(r, ro) ? 0 : null; });
             const angles = rpm.map(r => {
-                const i = Math.round(vanosMapTarget(m.intake, r, ro)) + (at(r, ro, 'intake')?.move ?? 0);
-                const e = Math.round(vanosMapTarget(m.exhaust, r, ro)) + (at(r, ro, 'exhaust')?.move ?? 0);
+                const i = carKw('intake', r, ro) + (at(r, ro, 'intake')?.move ?? 0);
+                const e = carKw('exhaust', r, ro) + (at(r, ro, 'exhaust')?.move ?? 0);
                 return [degKwToDisplay('intake', i), degKwToDisplay('exhaust', e)];
             });
             rows.push({

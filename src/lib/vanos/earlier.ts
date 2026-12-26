@@ -22,9 +22,10 @@
 
 import { checkBaseV2, type VanosEstimateV2 } from './estimateV2';
 import { readRfAxes, readRfGrid, tablesFingerprint, withTables, type TablesSnapshot } from './change';
-import type { StepRatio } from './stepResult';
+import { mapRoOf, type StepRatio } from './stepResult';
+import { ONE_OPENING, readRoFactor, tableRoAt } from './opening';
 
-/** kf_rf_soll at (rpm, RO), interpolated between breakpoints as the DME does, held at the edges. */
+/** kf_rf_soll at (rpm, the table's RO), interpolated between breakpoints as the DME does, held at the edges. */
 export function rfAt(image: Uint8Array, rpm: number, ro: number): number {
     const ax = readRfAxes(image);
     const g = readRfGrid(image);
@@ -68,6 +69,9 @@ export type MapSideAt = (table: string, rpm: number, ro: number) => number | nul
  */
 export function againstEarlier(steps: readonly StepRatio[], now: Uint8Array, earlier: Uint8Array, mapSide?: MapSideAt): StepRatio[] {
     const fpNow = tablesFingerprint(now), fpThen = tablesFingerprint(earlier);
+    // kf_rf_soll is read at the table's RO of the place: the result's opening on the VANOS maps,
+    // divided by the car's factor (opening.ts). A write does not change the factor.
+    const f = readRoFactor(now) ?? ONE_OPENING;
     const out: StepRatio[] = [];
     for (const s of steps) {
         if (s.table === fpThen) { out.push(s); continue; }
@@ -76,7 +80,8 @@ export function againstEarlier(steps: readonly StepRatio[], now: Uint8Array, ear
         const a = mapSide?.(fpNow, s.rpm, s.ro) ?? null;
         const b = mapSide?.(fpThen, s.rpm, s.ro) ?? null;
         const loop = a !== null && b !== null ? a / b : null;
-        const k = (rfAt(now, s.rpm, s.ro) / rfAt(earlier, s.rpm, s.ro)) * (loop ?? 1);
+        const tableRo = tableRoAt(f, s.rpm, mapRoOf(s) ?? s.ro);
+        const k = (rfAt(now, s.rpm, tableRo) / rfAt(earlier, s.rpm, tableRo)) * (loop ?? 1);
         out.push({
             ...s, ratio: s.ratio * k, viaWrite: loop === null ? 'assumed' : 'measured',
             // A part-load result's visits are carried the same way: each is a ratio to the same reference.

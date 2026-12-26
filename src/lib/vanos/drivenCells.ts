@@ -33,6 +33,7 @@ import { degKwToDisplay } from './estimate';
 import { TEST_MATCH, type OrderedTestCell, type TestCell, type TestSource, type TestStep } from './estimateV2';
 import type { StepRatio } from './stepResult';
 import type { VanosMap } from './vanosMaps';
+import type { RoFactor } from './opening';
 import { WRITE_PICK } from './writePick';
 
 export const DRIVEN_SEARCH = {
@@ -137,10 +138,10 @@ export function orderDriven(cells: readonly TestCell[], from: number): OrderedTe
 }
 
 /** What a plan over driven cells stands on: no results grid, the car's own breakpoints around. */
-export function drivenSource(maps: { intake: VanosMap; exhaust: VanosMap }, cells: TestCell[]): TestSource {
+export function drivenSource(maps: { intake: VanosMap; exhaust: VanosMap }, roFactor: RoFactor, cells: TestCell[]): TestSource {
     const car = (m: VanosMap) => ({ car: { x_axis: m.rpm, y_axis: m.load } });
     // No full-load cell comes from driving, so nothing reads `move_max_ro`.
-    return { test: { move_max_ro: 0, cells }, results: { rpm: [], rows: [] }, maps: { intake: car(maps.intake), exhaust: car(maps.exhaust) } };
+    return { roFactor, test: { move_max_ro: 0, cells }, results: { rpm: [], rows: [] }, maps: { intake: car(maps.intake), exhaust: car(maps.exhaust) } };
 }
 
 /**

@@ -4,6 +4,7 @@ import { readRfAxes, readRfGrid, readVanosAxes, type ChangePlan, type ChangeTabl
 import { degKwToDisplay, displayToDegKw } from '@/lib/vanos/estimate';
 import { TEST_MATCH, type TestCell, type TestSource, type VanosEstimateV2 } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
+import { openingsOf, type RoFactor } from '@/lib/vanos/opening';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import { banksAgree, WRITE_GATE, type WriteGate } from '@/lib/vanos/writeGate';
 import { WRITE_PICK, type WriteCell } from '@/lib/vanos/writePick';
@@ -38,19 +39,26 @@ const pct = (ratio: number) => (ratio - 1) * 100;
 const runsOfStep = (s: StepRatio): number[] => (s.pass ? s.pass.visits.map(v => pct(v.ratio)) : s.ratio === null ? [] : [pct(s.ratio)]);
 
 /** The test's cells: a simulation file's, with the driven ones (useVanosTabs `test`). */
-type Cells = Pick<TestSource, 'test'>;
+type Cells = Pick<TestSource, 'test' | 'roFactor'>;
+
+/** Whether a test cell stands at a place of its cam's map. The cell is named by the file's RO or by
+ *  the map's; the place is on the map's (opening.ts). */
+const atMapPlace = (est: Cells, cell: TestCell, p: { rpm: number; ro: number }) => Math.abs(cell.rpm - p.rpm) <= 1
+    && (isFullLoad(cell.ro) ? isFullLoad(p.ro) : Math.abs(openingsOf(est.roFactor, cell).mapRo - p.ro) <= 0.1);
 
 /** The steps of a test cell: only its cam commanded, counted for this cell or held nearest to it. */
 function stepsOf(est: Cells, steps: readonly StepRatio[], cell: TestCell): StepRatio[] {
     const other: Cam = cell.cam === 'intake' ? 'exhaust' : 'intake';
     const full = isFullLoad(cell.ro);
+    // A held step carries the opening as logged, so it is matched on the map's RO.
+    const own = openingsOf(est.roFactor, cell).mapRo;
     const nearest = (rpm: number) => !est.test.cells.some(c => c.cam === cell.cam && isFullLoad(c.ro) === full
         && Math.abs(c.ro - cell.ro) <= 0.1 && Math.abs(c.rpm - rpm) < Math.abs(cell.rpm - rpm));
     return steps.filter(s => {
         if (s[cell.cam] === null || s[other] !== null) return false;
         if (s.pass) return s.pass.cam === cell.cam && sameCell(s.pass.cell, cell);
         if (s.rpm === null || s.ro === null || Math.abs(s.rpm - cell.rpm) > TEST_MATCH.rpm || !nearest(s.rpm)) return false;
-        return full ? isFullLoad(s.ro) : Math.abs(s.ro - cell.ro) <= TEST_MATCH.ro;
+        return full ? isFullLoad(s.ro) : Math.abs(s.ro - own) <= TEST_MATCH.ro;
     });
 }
 
@@ -191,7 +199,8 @@ export interface AfterView {
 /** The simulation's air change when a cam goes from one angle to another at a cell, %. Its test steps
  *  are against the car's own angle; between two of them the line, outside them nothing. */
 export function simChange(est: Cells, cam: Cam, rpm: number, ro: number, fromKw: number, toKw: number): number | null {
-    const cell = est.test.cells.find(c => c.cam === cam && sameCell(c, { rpm, ro }));
+    // (rpm, ro) is a written point of the cam's map.
+    const cell = est.test.cells.find(c => c.cam === cam && atMapPlace(est, c, { rpm, ro }));
     if (!cell) return null;
     const line = [{ at: cell.car_angles[cam], pct: 0 }, ...cell.steps.flatMap(s => (s.role === 'test' && s.expected ? [{ at: s.angle_display, pct: (s.expected.min_pct + s.expected.max_pct) / 2 }] : []))]
         .sort((a, b) => a.at - b.at);
@@ -212,7 +221,7 @@ export function afterView(est: Cells, r: AfterWrite): AfterView | null {
     const cells = r.cells.flatMap(c => {
         if (c.airPct === null) return [];
         // The map's breakpoint (RO 10.9985) under the simulation's name for it (RO 11).
-        const at = est.test.cells.find(x => x.cam === c.cam && sameCell(x, c)) ?? c;
+        const at = est.test.cells.find(x => x.cam === c.cam && atMapPlace(est, x, c)) ?? c;
         return [{ cam: c.cam, rpm: at.rpm, ro: at.ro, airPct: c.airPct }];
     });
     return cells.length ? { cells, meanPct: r.meanAirPct ?? mean(cells.map(c => c.airPct))!, simPct: r.meanSimPct } : null;
@@ -261,13 +270,13 @@ export interface Versions {
 export const RISE_PCT = 1;
 
 /** Both versions against the same measurements. Null until a cell of both has been measured. */
-export function compareVersions(now: VanosEstimateV2, was: VanosEstimateV2, steps: readonly StepRatio[]): Versions | null {
+export function compareVersions(now: VanosEstimateV2, was: VanosEstimateV2, steps: readonly StepRatio[], roFactor: RoFactor): Versions | null {
     const both = now.test.cells.flatMap(cell => {
         const old = was.test.cells.find(o => o.cam === cell.cam && sameCell(o, cell));
         const e = expectedAt(cell), o = old && expectedAt(old);
         if (!e || !o) return [];
         // Every measured angle both versions have a number for; the largest is the one drawn.
-        const at = angleRows(now, cell, steps).flatMap(r => {
+        const at = angleRows({ test: now.test, roFactor }, cell, steps).flatMap(r => {
             const s = old!.steps.find(x => x.role === 'test' && x.expected && r.change !== null && Math.abs(x.angle_display - cell.car_angles[cell.cam] - r.change) <= TEST_MATCH.angleDeg);
             return r.pct !== null && r.sim && s ? [{ pct: r.pct, now: (r.sim.lo + r.sim.hi) / 2, was: (s.expected!.min_pct + s.expected!.max_pct) / 2 }] : [];
         });

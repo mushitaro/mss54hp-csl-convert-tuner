@@ -26,11 +26,14 @@
  * "where was the engine", that one "how much evidence did each cell get".
  */
 
-/** One sample of the log, as Motion needs it. `t` in seconds, `ro` in % (aq_rel), speed in km/h. */
+/** One sample of the log, as Motion needs it. `t` in seconds, speed in km/h. `ro` is the table's RO
+ *  (aq_rel_rf, what kf_rf_soll is binned on); `rawRo` is the map's RO (AQ_REL, the log's `rawLoad`,
+ *  what the DME reads the VANOS maps with). The two part below 2,400 rpm (opening.ts). */
 export interface RegionSample {
     t: number;
     rpm: number;
     ro: number;
+    rawRo: number;
     speed: number;
     /** TUNER's verdict for this sample (see the header). */
     usable: boolean;
