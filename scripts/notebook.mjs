@@ -51,7 +51,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { resolveCarImage } from '../src/lib/db/carImage.ts';
 import {
     answerBody, deskEntry, entriesOf, insertSql, mustExist, parseEvidence, parsePlanFile, planBody, renderNotebook, statementArgs,
-    COMMAND_MAX_CHARS, commandChars,
+    COMMAND_MAX_CHARS, commandChars, wranglerAnswer,
 } from './notebook-desk.mjs';
 import { NOTEBOOK_LIMITS } from '../src/lib/notebook/rules.ts';
 
@@ -91,8 +91,8 @@ function queryOnce(statement) {
         if (dir) rmSync(dir, { recursive: true, force: true });
     }
     if (r.error) throw r.error;
-    let parsed;
-    try { parsed = JSON.parse(r.stdout.trim()); } catch { throw new Error(`wrangler did not answer in JSON (exit ${r.status}): ${(r.stderr || r.stdout).slice(0, 600)}`); }
+    const parsed = wranglerAnswer(r.stdout);
+    if (parsed === null) throw new Error(`wrangler did not answer in JSON (exit ${r.status}): ${(r.stderr || r.stdout).slice(0, 600)}`);
     if (r.status !== 0 || !Array.isArray(parsed) || parsed.some(x => !x.success)) {
         throw new Error(`D1: ${JSON.stringify(parsed.error ?? parsed).slice(0, 1200)}`);
     }
@@ -169,8 +169,14 @@ function add(id, body) {
         console.log(`(dry: nothing written. The insert is ${chars.toLocaleString('en-US')} characters on a command line; it would reach wrangler ${chars > COMMAND_MAX_CHARS ? 'in a file' : 'as a command'}.)`);
         return;
     }
-    query(insertSql(entry));
-    if (!query(`SELECT 1 AS one FROM notebook_entries WHERE id = ${q(entry.id)}`).length) {
+    // Whether it was added is read from the store, not from the insert's answer: an insert that
+    // was written and then reported as failed is sent again, and the entry is there twice.
+    let unread = null;
+    try { query(insertSql(entry)); } catch (error) { unread = error; }
+    const added = query(`SELECT 1 AS one FROM notebook_entries WHERE id = ${q(entry.id)}`).length > 0;
+    if (unread && !added) throw unread;
+    if (unread) console.error(`(the insert's answer could not be read; the entry is in the ${flags.local ? 'local D1' : 'store'}, so it is not sent again: ${String(unread.message ?? unread).slice(0, 200)})`);
+    if (!added) {
         fail(`not added: session ${id} is not in the ${flags.local ? 'local D1' : 'store'}`);
     }
     console.log(`added ${body.kind} ${entry.id} to ${id} as DESK. The owner's device takes it in when it next opens or syncs the session.`);
@@ -297,6 +303,10 @@ try {
             if (size > NOTEBOOK_LIMITS.estimateEntryBytes) {
                 fail(`the file makes an entry of ${size.toLocaleString('en-US')} characters (gzipped and base64'd); the notebook takes a simulation entry of up to ${NOTEBOOK_LIMITS.estimateEntryBytes.toLocaleString('en-US')} (src/lib/notebook/rules.ts estimateEntryBytes). Nothing was sent.`);
             }
+            // The same file twice in one notebook is a mistake every time it has happened (a send
+            // reported as failed that had been written), so it is looked for, not assumed.
+            const same = query(`SELECT id FROM notebook_entries WHERE session_id = ${q(target.to.id)} AND kind = 'estimate' AND json_extract(body_json, '$.sha256') = ${q(body.sha256)}`);
+            if (same.length) fail(`this file is already in that session's notebook (entry ${same[0].id}, the same sha256). Nothing was sent.`);
             add(target.to.id, body);
             console.log(target.why);
             break;

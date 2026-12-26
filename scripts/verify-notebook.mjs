@@ -34,7 +34,7 @@ import { onRequestDelete } from '../functions/api/sessions/[id].ts';
 import { DatabaseSync } from 'node:sqlite';
 import {
     parsePlanFile, parseEvidence, deskEntry, planBody, answerBody, mustExist, insertSql, entriesOf, renderNotebook,
-    statementArgs, commandChars, COMMAND_MAX_CHARS,
+    statementArgs, commandChars, COMMAND_MAX_CHARS, wranglerAnswer,
 } from './notebook-desk.mjs';
 import { NOTEBOOK_LIMITS } from '../src/lib/notebook/rules.ts';
 
@@ -449,11 +449,28 @@ console.log('\n[the desk: npm run notebook]');
         rmSync(dir, { recursive: true, force: true });
     }
 
+    // What wrangler 4.120 prints for `d1 execute --remote --json --file` with no terminal: its
+    // spinner's lines, then the JSON (the shape is read from wrangler's own code; the first real
+    // send, 2026-12-26, was written and reported as failed because of these lines).
+    const answer = [{ results: [{ 'Total queries executed': 1, 'Rows read': 3, 'Rows written': 2, 'Database size (MB)': '5.12' }], success: true, finalBookmark: '0000-x', meta: { duration: 1.2 } }];
+    const printed = `├ Checking if file needs uploading\n\n├ 🌀 Uploading 0123abcd.sql\n│ 🌀 Uploading complete.\n\n${JSON.stringify(answer, null, 2)}\n`;
+    check('wrangler\'s answer is read past the upload\'s progress lines', JSON.stringify(wranglerAnswer(printed)) === JSON.stringify(answer));
+    check('...and as before when it is the JSON alone', JSON.stringify(wranglerAnswer(`${JSON.stringify(answer, null, 2)}\n`)) === JSON.stringify(answer));
+    check('...a progress line that starts with a bracket does not stop it', JSON.stringify(wranglerAnswer(`├ a\n[1/2] uploading\n${JSON.stringify(answer)}`)) === JSON.stringify(answer));
+    check('...an error wrangler printed as a JSON object is still handed on', wranglerAnswer('{"error":{"text":"no such table"}}')?.error?.text === 'no such table');
+    check('...and no JSON at all is no answer', wranglerAnswer('├ Checking if file needs uploading\n✘ [ERROR] fetch failed') === null);
+    check('the same file is found in a notebook by its sha256, so it is not sent twice',
+        db.prepare("SELECT id FROM notebook_entries WHERE session_id = ? AND kind = 'estimate' AND json_extract(body_json, '$.sha256') = ?").all(SID, big.body.sha256).length === 1
+        && db.prepare("SELECT id FROM notebook_entries WHERE session_id = ? AND kind = 'estimate' AND json_extract(body_json, '$.sha256') = ?").all(SID, 'b'.repeat(64)).length === 0);
+
     const cli = readFileSync(new URL('./notebook.mjs', import.meta.url), 'utf8');
+    check('the CLI reads whether an entry was added from the store, not from the insert\'s answer',
+        /try \{ query\(insertSql\(entry\)\); \} catch \(error\) \{ unread = error; \}\s+const added = query\(/.test(cli) && cli.includes('if (unread && !added) throw unread;'));
+    check('...and looks for the same file before it sends one', cli.includes("json_extract(body_json, '$.sha256')") && cli.includes('Nothing was sent.'));
     check('the CLI hands every statement to wrangler through statementArgs, and removes the file it made',
         cli.includes('statementArgs(statement,') && !cli.includes("'--command', statement") && /finally \{\s+if \(dir\) rmSync\(dir/.test(cli));
     check('...and says a file too large for the notebook\'s rule before it sends anything', cli.includes('NOTEBOOK_LIMITS.estimateEntryBytes') && cli.includes('Nothing was sent.'));
-    check('the CLI writes only through deskEntry and its one insert', cli.includes('const entry = deskEntry(id, body);') && cli.includes('query(insertSql(entry));'));
+    check('the CLI writes only through deskEntry and its one insert', cli.includes('const entry = deskEntry(id, body);') && cli.split('insertSql(entry)').length === 3 && cli.includes('try { query(insertSql(entry)); }'));
     check('...says a stored notebook is written to only when its owner asked for the analysis', /only when the owner asked/.test(cli));
     check('...and that PowerShell reads # as a comment', cli.includes('PowerShell reads everything after # as a comment'));
 }

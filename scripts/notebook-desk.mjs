@@ -216,6 +216,25 @@ export function statementArgs(statement, fileFor) {
     return ['--file', file];
 }
 
+/**
+ * wrangler's JSON answer out of what it printed. With `--file` on the store, wrangler 4.120 prints
+ * the progress of the upload first, even with `--json` (its spinner writes straight to stdout when
+ * there is no terminal: "├ Checking if file needs uploading", "├ 🌀 Uploading …"), and the JSON
+ * after it. Read as a whole that is not JSON: the first file sent this way (2026-12-26) was written
+ * and reported as failed. The answer is the array wrangler prints last, from a line that is `[`.
+ * null when there is none.
+ */
+export function wranglerAnswer(stdout) {
+    const text = stdout.trim();
+    for (let at = text.startsWith('[') ? 0 : text.indexOf('\n['); at >= 0; at = text.indexOf('\n[', at + 1)) {
+        try {
+            const parsed = JSON.parse(text.slice(at));
+            if (Array.isArray(parsed)) return parsed;
+        } catch { /* a line of the progress that starts with a bracket: look further on */ }
+    }
+    try { return JSON.parse(text); } catch { return null; }
+}
+
 /** Store rows → entries, as the API's GET builds them. */
 export function entriesOf(rows) {
     return rows.map(r => ({ id: r.id, sessionId: r.session_id, at: r.at, by: r.author, body: JSON.parse(r.body_json) }));
