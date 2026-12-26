@@ -10,10 +10,17 @@
  *     is armed only while nothing is commanded and the car is stationary, every angle in it inside
  *     what the map can store. `next(n)` moves to step n only when n is the step after the current
  *     one; any other number, or any call after a stop, does nothing and says why.
- *   - **A step is sent only when the gate holds** at that moment: engine warm, both cams read in a
- *     fresh sample, RO at or below the step's own ceiling (angles are moved before a pull, not
- *     during one). Absent values are refusals, not passes — except the two this record cannot carry
- *     (`GATE_UNCHECKED`), which the screen names.
+ *   - **A step is sent only when the gate holds** at that moment: both cams read in a fresh
+ *     sample, RO at or below the step's own ceiling (angles are moved before a pull, not during
+ *     one). Absent values are refusals, not passes.
+ *   - **There is no coolant condition.** The DME has none for a cam command: it takes one while the
+ *     engine runs and the oil-pressure latch (`EVAN1_ST` bit 3) is up, and its own lower limit for
+ *     VANOS (`K_EVAN_TMOT_BEGR`, slave 0x1817) is −48 °C on 0401. Until 2026-12-26 this gate
+ *     refused below 75 °C, a number with no source in the car, and the owner's winter drive
+ *     (65–77 °C) could not be tested (owner: 「根拠が無いものは設定してはいけません。」). What a cold
+ *     engine cannot give is caught by what the test reads: a λ integrator that is not regulating
+ *     never turns, so its samples are not counted (passResult.ts), and a cam that does not arrive
+ *     or come back is a stop.
  *   - **Arrival is judged on samples after the DME accepted the command** (`judgeArrival`), two in
  *     a row, both banks present, the commanded cam's DS2-override bit up. Not arriving in time is a
  *     stop.
@@ -112,12 +119,10 @@ export interface CamPlan {
 export interface GateSample extends Omit<StopSample, 'atMs'> {
     rpm?: number;
     rawLoad?: number;
-    coolantTemp?: number;
     vehicleSpeed?: number;
 }
 
 export interface CamControllerOptions {
-    minCoolantC: number;
     /** A sample older than this does not count as "the cams were read". */
     freshMs: number;
     rampStepDeg: number;
@@ -176,7 +181,6 @@ export interface CamControllerOptions {
 export const WINDOW_EPS = 0.05;
 
 export const CAM_CONTROLLER_DEFAULTS: CamControllerOptions = {
-    minCoolantC: 75,
     freshMs: 1000,
     rampStepDeg: 2,
     rampIntervalMs: 150,
@@ -203,7 +207,8 @@ export const CAM_CONTROLLER_DEFAULTS: CamControllerOptions = {
     limits: {},
 };
 
-/** Two conditions the D1 gate names that the VANOS record cannot read; the screen says so. */
+/** Two things the D1 gate names that the VANOS record cannot read; the screen asks the driver to
+ *  look at the car's own gauges for them. */
 export const GATE_UNCHECKED = ['oilTemp', 'voltage'] as const;
 
 export type CamPhase =
@@ -330,7 +335,7 @@ export type Refusal =
     | 'noPoint' | 'noMap' | 'outsideWindow' | 'stepTooLarge' | 'totalTooLarge' | 'partLoadFirst'
     | 'noFollow' | 'releaseSlow' | 'followCheckFirst'
     | 'noPlan' | 'stopped' | 'busy' | 'wrongStep' | 'planEnd'
-    | 'cold' | 'noCams' | 'staleCams' | 'loadTooHigh';
+    | 'noCams' | 'staleCams' | 'loadTooHigh';
 
 export interface Outcome { ok: boolean; refusal?: Refusal; message: string }
 
@@ -726,9 +731,6 @@ export class CamTestController {
         const s = this.latest;
         const now = this.d.now();
         if (!s) return this.refuse('noCams', 'サンプルがまだありません。', false);
-        if (!has(s.coolantTemp) || s.coolantTemp < this.o.minCoolantC) {
-            return this.refuse('cold', `水温が ${this.o.minCoolantC} °C に届いていません。`, false);
-        }
         const cam = [...this.readings].reverse().find(r => has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St));
         if (!cam) return this.refuse('noCams', '両方の実際のカム角が読めていません。VANOS の記録で始めてください。', false);
         if (now - cam.atMs > this.o.freshMs) return this.refuse('staleCams', 'カム角の読みが古くなっています。', false);
@@ -855,7 +857,10 @@ export class CamTestController {
         }
         const offset = offsetAt(spec, stage, r.rpm, r.rawLoad);
         const copy = map + offset;
-        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: inBox(spec, r.rpm, r.rawLoad, fo) };
+        // A standing car is not in the range, wherever its idle lies: the test is of driving, and
+        // at idle the DME learns the cams' stops (checks.ts `standingAt` counts a drive the same way).
+        const standing = has(r.vehicleSpeed) && r.vehicleSpeed <= this.o.parkedMaxKmh;
+        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: !standing && inBox(spec, r.rpm, r.rawLoad, fo) };
         const cell = cellAt(spec, r.rpm, r.rawLoad);
         const sentBefore = this.s.sent[cam];
         const istNow = cam === 'intake' ? r.evan1Ist : r.avan1Ist;
@@ -909,11 +914,10 @@ export class CamTestController {
                 }
             }
         } else {
-            // Waiting: start once the driving has been steady inside the range, engine warm, cams read.
+            // Waiting: start once the driving has been steady inside the range, cams read.
             this.fSteady = steadyStep(this.fPrev, cur, fo) ? this.fSteady + 1 : 0;
-            const warm = has(r.coolantTemp) && r.coolantTemp >= this.o.minCoolantC;
             const cams = has(r.evan1Ist) && has(r.avan1Ist) && has(r.evan1St) && has(r.avan1St);
-            if (this.fSteady >= fo.engageSamples && warm && cams) {
+            if (this.fSteady >= fo.engageSamples && cams) {
                 const ist = (cam === 'intake' ? r.evan1Ist : r.avan1Ist) as number;
                 this.fTrack = { caughtUp: false, samples: 0, allowed: catchUpAllowance(copy - ist, fo) };
                 this.fEngagement++;

@@ -3,6 +3,10 @@ import { STOP_LIMITS } from '@/lib/vanos/camCommand';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 import type { NotPossibleReason } from '@/lib/vanos/checks';
 
+/** Why a cell on the map is not measured this time: today's driving cannot (`NotPossibleReason`),
+ *  or the simulation found no air to gain there (`noChange`, a driven cell that is shown and left alone). */
+export type NotMeasuredReason = NotPossibleReason | 'noChange';
+
 /**
  * FIELD TEST's words, as the owner approved them on 2026-12-23. Ordinary words for a car and its
  * tuning, one fact a line: what the app does, what the driver does, what happens next. The design's
@@ -24,7 +28,8 @@ const ja = {
     cells: 'セル',
 
     bin: { over: '準備', title: '車のデータを読み込みます', sub: 'READ で DME のデータを読み込むか、保存した BIN を開きます。' },
-    simulation: { over: '準備', title: 'シミュレーションがありません', sub: '家の PC で、この車のシミュレーションを行います。その間に、走行データを記録できます。' },
+    noSimulation: 'シミュレーションがありません',
+    patch: (missing: readonly string[]) => ({ over: '準備', title: `${missing.join('、')} を車に書き込みます`, sub: 'VANOS のテストに必要な項目が、車に入っていません。STARTUP の PATCH で項目をオンにして、WRITE を押します。AI に頼むと、WRITE の画面まで用意します。' }),
     record: { over: '走行データの記録', title: 'はじめに、走行データを記録します', sub: 'いつもの道を走ったデータから、測定するセルを決めます。' },
     recording: { over: '走行データの記録', title: 'いつもの道を、いつもどおりに走る', sub: 'カム角は変更しません。走行したセルに、回数が入ります。', legend: 'アクセル一定で走った回数' },
 
@@ -67,14 +72,15 @@ const ja = {
     fresh: { title: (n: number, cells: number) => `第 ${n} 版で、${cells} セルが変わりました`, legend: (n: number) => `第 ${n} 版で値が変わったセル`, legendTest: '測定するセル' },
     measureFull: { title: (n: number) => `全開で ${n} セルを測定` },
     fullLocked: '全開は、同じカムのほかのセルを測定したあとに測定できます。',
-    notToday: { button: (n: number) => `今回は測定できない ${n} セル`, close: '閉じる', legend: '今回は測定できないセル', legendTest: '測定するセル' },
+    notToday: { button: (n: number) => `今回は測定しない ${n} セル`, close: '閉じる', legend: '今回は測定しないセル', legendTest: '測定するセル' },
     nothingToday: { title: '今回測定できるセルはありません', sub: 'いつもの道をもう一度走り、走行データを増やします。' },
     reason: {
         notSteady: { label: 'アクセルが一定でない', short: '開度が変化', how: 'アクセルを一定にして通ると、測定できます。' },
         noUsable: { label: '使えるデータなし', short: '使えない', how: 'エンジンが暖まってから、アクセルを一定にして通ると、測定できます。' },
         pullsTooFast: { label: '回転の上昇が速い', short: '回転の上昇が速い', how: '一段高いギアでゆっくり加速すると、測定できます。' },
         notDriven: { label: '走行データなし', short: 'データなし', how: 'この回転数と RO を通ると、測定できます。' },
-    } satisfies Record<NotPossibleReason, { label: string; short: string; how: string }>,
+        noChange: { label: '空気量が変わらない', short: '変化なし', how: 'シミュレーションでは、このカムを動かしても空気量が変わらないセルです。測定しません。' },
+    } satisfies Record<NotMeasuredReason, { label: string; short: string; how: string }>,
 
     step: (cam: string, change: string, n: number, of: number) => `${cam} ${change}　ステップ ${n} / ${of}`,
     measuring: '測定中',
@@ -135,7 +141,6 @@ const ja = {
         only: (cam: string) => `${cam}のみ。`,
         sameAngle: '現在のマップと同じ角度を指令します',
         unplugTitle: 'ケーブルを抜いたときの確認を開始',
-        before: 'はじめに', clears: 'VANOS の学習値をリセットします',
         release: '指令の解除', releaseDiag: '1 回目と方法を変え、診断モードを終了して解除します',
         unplugMove: '吸気を 5° 動かします', steps: '手順', unplugSteps: '合図のあとにケーブルを抜き、5 秒待って、挿し直します',
         unplugCheck: 'ケーブルが抜けている間に、カムが元の角度に戻ったか',
@@ -171,7 +176,8 @@ const en: typeof ja = {
     cells: 'cells',
 
     bin: { over: 'Setup', title: 'Load the car\'s data', sub: 'READ the DME, or open a BIN you saved.' },
-    simulation: { over: 'Setup', title: 'No simulation yet', sub: 'The PC at home simulates this car. You can record driving data in the meantime.' },
+    noSimulation: 'No simulation yet',
+    patch: (missing: readonly string[]) => ({ over: 'Setup', title: `Write ${missing.join(', ')} to the car`, sub: 'The car does not carry what the VANOS test needs. Turn the items on under PATCH in STARTUP and press WRITE. The assistant can get the WRITE screen ready for you.' }),
     record: { over: 'Driving data', title: 'First, record a drive', sub: 'Your usual road decides which cells are measured.' },
     recording: { over: 'Driving data', title: 'Drive your usual road as usual', sub: 'The cam angles are not changed. Each cell you drive through gets a count.', legend: 'Passes with a steady throttle' },
 
@@ -214,13 +220,14 @@ const en: typeof ja = {
     fresh: { title: (n: number, cells: number) => `Version ${n} changed ${cells} cells`, legend: (n: number) => `Changed in version ${n}`, legendTest: 'Cells to measure' },
     measureFull: { title: (n: number) => `Measure ${n} full-load cells` },
     fullLocked: 'Full load comes after the other cells of the same cam have been measured.',
-    notToday: { button: (n: number) => `${n} cells not possible this time`, close: 'Close', legend: 'Not possible this time', legendTest: 'Cells to measure' },
+    notToday: { button: (n: number) => `${n} cells not measured this time`, close: 'Close', legend: 'Not measured this time', legendTest: 'Cells to measure' },
     nothingToday: { title: 'No cell can be measured yet', sub: 'Drive your usual road again to add driving data.' },
     reason: {
         notSteady: { label: 'Throttle not steady', short: 'Not steady', how: 'Pass through with a steady throttle to measure it.' },
         noUsable: { label: 'No usable data', short: 'Not usable', how: 'Pass through warm and with a steady throttle to measure it.' },
         pullsTooFast: { label: 'Revs rise too fast', short: 'Too fast', how: 'Accelerate gently one gear higher to measure it.' },
         notDriven: { label: 'No driving data', short: 'No data', how: 'Drive through this speed and RO to measure it.' },
+        noChange: { label: 'Air does not change', short: 'No change', how: 'In the simulation, moving this cam does not change the air here. It is not measured.' },
     },
 
     step: (cam: string, change: string, n: number, of: number) => `${cam} ${change}　Step ${n} / ${of}`,
@@ -282,7 +289,6 @@ const en: typeof ja = {
         only: (cam: string) => `${cam} only. `,
         sameAngle: 'Commands the same angle as your current map',
         unplugTitle: 'Start the cable check',
-        before: 'First', clears: 'Resets the VANOS adaptations',
         release: 'Ending', releaseDiag: 'This time by leaving the diagnostic mode',
         unplugMove: 'Moves the intake 5°', steps: 'Steps', unplugSteps: 'When told, pull the cable, wait 5 s and plug it back in',
         unplugCheck: 'The cam went back while the cable was out',

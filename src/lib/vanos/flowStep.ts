@@ -6,8 +6,9 @@
  * apart from both so the screen and the voice cannot name different steps.
  *
  *     no BIN                         -> bin            READ
- *     no simulation for this car     -> simulation     the PC computes one
  *     the simulation is not this car -> mismatch       nothing can be measured
+ *     a patch the test needs is not  -> patch          the assistant says which, turns them on when
+ *       in the car                                     asked and shows WRITE; a person presses it
  *     no driving recorded yet        -> record         LOG, no angle changed
  *     parked test not passed         -> idleTest       CHECK
  *       slow the first way           -> idleRetry      CHECK again, letting go the other way
@@ -19,10 +20,19 @@
  *     first road run not passed      -> followCheck    START, no angle changed
  *     cells of this driving          -> measure        START
  *     none                           -> nothingToday   drive and record more
+ *
+ * A car with no simulation is not stopped (design D8, built 2026-12-26; until then `simulation`
+ * was a step of its own and nothing came after it): its cells are the points of its own map where
+ * it was driven, searched 5 degrees at a time (drivenCells.ts). A simulation, when the PC has made
+ * one, adds its cells, their order and their steps.
+ *
+ * The patch step is the design's own (§3.9.1: the assistant reads out which patches are missing
+ * before anything else) and was not built: on the first car's drive (2026-12-26) WOT TH was not in
+ * the car and nobody was told.
  */
 
 export type FlowStep =
-    | 'bin' | 'simulation' | 'mismatch' | 'record'
+    | 'bin' | 'mismatch' | 'patch' | 'record'
     | 'idleTest' | 'idleRetry' | 'releaseSlow' | 'unplugCheck' | 'unplugFailed'
     | 'followCheck' | 'measure' | 'nothingToday';
 
@@ -31,7 +41,10 @@ export interface FlowFacts {
     hasSimulation: boolean;
     /** The simulation is this car's: the VANOS maps, the VE table and the VIN. Null: not known yet. */
     matches: boolean | null;
-    /** The recorded driving has been read and crossed with the simulation. */
+    /** The patches the VANOS test needs that the car's BIN does not carry, in the manifest's names
+     *  (PATCH, TANK VENT, WOT TH). Empty when all are in, or when no BIN is read. */
+    patchesMissing: string[];
+    /** The recorded driving has been read (and crossed with the simulation, when there is one). */
     hasDriving: boolean;
     /** The parked test: passed only when the cam was back within the limit. */
     idle: 'todo' | 'passed' | 'slowOnce' | 'slowTwice';
@@ -42,14 +55,14 @@ export interface FlowFacts {
     unplugFailed: boolean;
     /** The first road run (no angle changed) passed on this car. */
     followChecked: boolean;
-    /** Test cells this driving reaches. */
+    /** Test cells this driving reaches: the simulation's, and the driven ones it has none for. */
     cells: number;
 }
 
 export function flowStep(f: FlowFacts): FlowStep {
     if (!f.hasBin) return 'bin';
-    if (!f.hasSimulation) return 'simulation';
-    if (f.matches === false) return 'mismatch';
+    if (f.hasSimulation && f.matches === false) return 'mismatch';
+    if (f.patchesMissing.length) return 'patch';
     if (!f.hasDriving) return 'record';
     if (f.idle === 'todo') return 'idleTest';
     if (f.idle === 'slowOnce') return 'idleRetry';

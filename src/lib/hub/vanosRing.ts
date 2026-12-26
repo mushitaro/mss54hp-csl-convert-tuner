@@ -73,6 +73,9 @@ export function vanosRing(f: Facts): VanosRing {
     switch (f.screen) {
         case 'bin': return ring('READ', 'read');
         // A run is kept before anything else: here nothing more can be measured on it.
+        // The patches the test needs are not in the car: the press is the write, once they are set
+        // (under PATCH in STARTUP, or by the assistant up to the WRITE screen).
+        case 'patch': return ring('WRITE', 'write', { disabled: !f.armed });
         case 'mismatch': return f.unsaved ? ring('SAVE', 'save') : ring('START', 'none', { disabled: true });
         case 'idleTest': case 'idleRetry': case 'unplugCheck': return ring('CHECK', 'check', { parked: true, disabled: f.asking });
         case 'followCheck': case 'measure': return ring('START', 'start', { parked: true, disabled: f.asking });

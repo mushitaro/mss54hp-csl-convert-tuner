@@ -6,7 +6,7 @@ import { useDialogLang } from '@/hooks/useDialogLang';
 import type { VanosChange } from '@/hooks/useVanosChange';
 import type { DifferenceView } from '@/hooks/useVanosDifference';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
-import type { VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import type { TestSource } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import { angleRows, blockOf, tableChange, WHY_NOT, type ChangedCell, type ResultCell, type Versions, type WhyNot } from './differenceCells';
 import { DIFFERENCE_TEXT, type DifferenceText } from './differenceText';
@@ -49,10 +49,10 @@ export default function VanosDifference(p: Props) {
 }
 
 function Screen({ view, tabs, change, binary, t }: Props & { t: T }) {
-    const est = tabs.sim?.estimate ?? null;
+    // The simulation's cells and the driven ones: a car with no simulation has results too (D8).
+    const est = tabs.test;
     if (view.screen === 'plan' && binary) return <PlanScreen view={view} change={change} binary={binary} t={t} />;
-    if (view.screen === 'bin') return <Heading {...t.bin} />;
-    if (!est) return <Heading {...t.simulation} />;
+    if (view.screen === 'bin' || !est) return <Heading {...t.bin} />;
     switch (view.screen) {
         case 'after': return <AfterScreen view={view} est={est} t={t} />;
         case 'versions': return <VersionsScreen view={view} v={view.versions!} t={t} />;
@@ -65,7 +65,7 @@ function Screen({ view, tabs, change, binary, t }: Props & { t: T }) {
 
 // ---- the cells ---------------------------------------------------------------------------------
 
-function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: VanosTabs; est: VanosEstimateV2; t: T }) {
+function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: VanosTabs; est: TestSource; t: T }) {
     const f = FIELD_TEST_TEXT[useDialogLang()];
     const [asked, setAsked] = useState<WhyNot | null>(null);
     const { choice, open, setOpen } = view;
@@ -73,6 +73,7 @@ function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: Vanos
     const go = mine.filter(c => c.why === null), not = mine.filter(c => c.why !== null);
     const reasons = WHY_NOT.map(id => ({ id, n: not.filter(c => c.why === id).length })).filter(r => r.n > 0);
     const full = choice === 'full';
+    const mapCam = choice === 'full' ? 'intake' : choice;
     // Two cams share the full-load line of the map; the one that was measured is shown.
     const at = (cells: readonly ResultCell[], rpm: number, ro: number) => cells.find(c => sameCell(c, { rpm, ro }));
 
@@ -88,7 +89,7 @@ function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: Vanos
                     <Sub>{t.why[reason].how}</Sub>
                 </div>
                 <MapBox>
-                    <Grid est={est} t={f} full={full} cell={(rpm, ro) => (at(not.filter(c => c.why === reason), rpm, ro) ? { kind: 'not' } : at(go, rpm, ro) ? { kind: 'value', text: '' } : { kind: 'empty' })} />
+                    <Grid est={est} t={f} cam={mapCam} full={full} cell={(rpm, ro) => (at(not.filter(c => c.why === reason), rpm, ro) ? { kind: 'not' } : at(go, rpm, ro) ? { kind: 'value', text: '' } : { kind: 'empty' })} />
                 </MapBox>
                 <div className="mt-3.5 shrink-0 max-[899px]:hidden"><Legend items={[{ look: { kind: 'not' }, text: t.notLegend }, { look: { kind: 'value', text: '' }, text: t.goLegend }]} /></div>
             </>
@@ -109,7 +110,7 @@ function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: Vanos
             </div>
             <div className={open ? 'contents max-[899px]:hidden' : 'contents'}>
                 <MapBox>
-                    <Grid est={est} t={f} full={full} current={open && placeOf(est, open)}
+                    <Grid est={est} t={f} cam={mapCam} full={full} current={open && placeOf(est, mapCam, open)}
                         cell={(rpm, ro) => {
                             const c = at(go, rpm, ro);
                             if (c) return { kind: 'value', text: signed(c.airPct ?? 0) };
@@ -131,13 +132,13 @@ function CellsScreen({ view, tabs, est, t }: { view: DifferenceView; tabs: Vanos
 }
 
 /** Where a cell stands on the map of `Grid`. */
-function placeOf(est: VanosEstimateV2, c: { rpm: number; ro: number }) {
-    const { rpm, ro } = gridAxes(est);
+function placeOf(est: TestSource, cam: 'intake' | 'exhaust', c: { rpm: number; ro: number }) {
+    const { rpm, ro } = gridAxes(est, cam);
     return { col: rpm.findIndex(v => Math.abs(v - c.rpm) <= 1), row: isFullLoad(c.ro) ? ro.length : ro.findIndex(v => Math.abs(v - c.ro) <= 0.1) };
 }
 
 /** One cell's angles: what was simulated, what was measured, how often. */
-function CellPanel({ c, est, tabs, onClose, t, cam, full }: { c: ResultCell; est: VanosEstimateV2; tabs: VanosTabs; onClose: () => void; t: T; cam: string; full: string }) {
+function CellPanel({ c, est, tabs, onClose, t, cam, full }: { c: ResultCell; est: TestSource; tabs: VanosTabs; onClose: () => void; t: T; cam: string; full: string }) {
     const rows = angleRows(est, c.cell, tabs.stepsVsSim());
     const verdict = tabs.compared.find(x => x.cam === c.cam && sameCell(x, c) && Math.abs(x.angle_display - c.angle) <= 1)?.verdict;
     const says = c.why && c.why !== 'simulation' ? t.why[c.why].how : verdict ? t.verdict[verdict] : c.why ? t.why[c.why].how : '';
@@ -224,14 +225,14 @@ function PlanScreen({ view, change, binary, t }: { view: DifferenceView; change:
 
 // ---- after the write, and a simulation run again -------------------------------------------------
 
-function AfterScreen({ view, est, t }: { view: DifferenceView; est: VanosEstimateV2; t: T }) {
+function AfterScreen({ view, est, t }: { view: DifferenceView; est: TestSource; t: T }) {
     const f = FIELD_TEST_TEXT[useDialogLang()];
     const a = view.after!;
     return (
         <>
             <Heading over={t.after.over} title={t.after.title(a.meanPct)} sub={a.simPct === null ? undefined : t.after.sub(signed(a.simPct, 1))} />
             <MapBox>
-                <Grid est={est} t={f} cell={(rpm, ro) => { const c = a.cells.find(x => sameCell(x, { rpm, ro })); return c ? { kind: 'value', text: signed(c.airPct) } : { kind: 'empty' }; }} />
+                <Grid est={est} t={f} cam={a.cells[0]?.cam ?? 'intake'} cell={(rpm, ro) => { const c = a.cells.find(x => sameCell(x, { rpm, ro })); return c ? { kind: 'value', text: signed(c.airPct) } : { kind: 'empty' }; }} />
             </MapBox>
             <div className="mt-3.5 shrink-0 max-[899px]:hidden"><Legend items={[{ look: { kind: 'value', text: '' }, text: t.after.legend }]} /></div>
         </>
@@ -278,9 +279,9 @@ function VersionsScreen({ view, v, t }: { view: DifferenceView; v: Versions; t: 
 export function VanosDifferenceGraph({ view, tabs }: Pick<Props, 'view' | 'tabs'>) {
     const lang = useDialogLang();
     const t = DIFFERENCE_TEXT[lang], f = FIELD_TEST_TEXT[lang];
-    const est = tabs.sim?.estimate ?? null;
+    const est = tabs.test;
     const at = (ro: number) => (isFullLoad(ro) ? f.cam.full : `RO ${ro}`);
-    if (!est) return <Awaiting>{view.screen === 'bin' ? 'NO BIN' : 'AWAITING SIMULATION'}</Awaiting>;
+    if (!est) return <Awaiting>NO BIN</Awaiting>;
     if (view.screen === 'versions' && view.versions) {
         const v = view.versions;
         return (
@@ -296,14 +297,16 @@ export function VanosDifferenceGraph({ view, tabs }: Pick<Props, 'view' | 'tabs'
 }
 
 /** One opening: the one that is open, else the one with the most measured cells and the largest gain. */
-function Dots({ cells, est, ro }: { cells: readonly { cam: 'intake' | 'exhaust'; rpm: number; ro: number; airPct: number | null }[]; est: VanosEstimateV2; ro?: number }) {
+function Dots({ cells, est, ro }: { cells: readonly { cam: 'intake' | 'exhaust'; rpm: number; ro: number; airPct: number | null }[]; est: TestSource; ro?: number }) {
     const f = FIELD_TEST_TEXT[useDialogLang()];
     const says = (r: number) => { const line = cells.filter(c => c.ro === r); return line.length * 100 + Math.max(...line.map(c => Math.abs(c.airPct ?? 0))); };
     const at = ro ?? [...new Set(cells.map(c => c.ro))].reduce((a, b) => (says(b) > says(a) ? b : a));
     const cam = cells.find(c => c.ro === at)?.cam;
     const points = est.test.cells.filter(c => c.cam === cam && Math.abs(c.ro - at) <= 0.1).sort((a, b) => a.rpm - b.rpm).flatMap(c => {
         const e = expectedAt(c);
-        return e ? [{ rpm: c.rpm, lo: e.lo, hi: e.hi, measured: cells.find(x => sameCell(x, c))?.airPct ?? null }] : [];
+        const measured = cells.find(x => sameCell(x, c))?.airPct ?? null;
+        // A driven cell has no simulated range: its measured value alone.
+        return e ? [{ rpm: c.rpm, lo: e.lo, hi: e.hi, measured }] : measured !== null ? [{ rpm: c.rpm, lo: 0, hi: 0, measured, noSim: true }] : [];
     });
-    return <Figure title={`${f.graph.air}　${isFullLoad(at) ? f.cam.full : `RO ${at}`}`} keys={[simKey(f), measuredKey(f)]}><BandGraph points={points} t={f} /></Figure>;
+    return <Figure title={`${f.graph.air}　${isFullLoad(at) ? f.cam.full : `RO ${at}`}`} keys={points.some(p => !('noSim' in p)) ? [simKey(f), measuredKey(f)] : [measuredKey(f)]}><BandGraph points={points} t={f} /></Figure>;
 }

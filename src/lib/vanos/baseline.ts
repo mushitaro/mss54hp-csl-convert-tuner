@@ -71,6 +71,9 @@ export interface TieredSample extends RegionSample {
     reasons: ModelReason[];
     /** The lambda feedback (mean of the two banks' integrators), when the sample carries both. */
     lambda?: number;
+    /** The road speed the sample carries, km/h; absent when it has none (`speed` is then 0, which
+     *  must not be read as "the car stood"). */
+    roadSpeed?: number;
     /** The exhaust temperature the DME read, °C, when the sample carries it. */
     egt?: number;
 }
@@ -109,7 +112,8 @@ export function tierRun(
         const fresh = (at: number | null) => at !== null && t - at <= g.slowChannelMaxAgeS;
 
         const lambda = p.stft1 !== undefined && p.stft2 !== undefined ? (p.stft1 + p.stft2) / 2 : undefined;
-        const base: RegionSample = { t, rpm: p.rpm, ro: loadOf(p), speed: p.vehicleSpeed ?? 0, usable: kept.has(p.time) };
+        const roadSpeed = typeof p.vehicleSpeed === 'number' && Number.isFinite(p.vehicleSpeed) ? p.vehicleSpeed : undefined;
+        const base: RegionSample & { roadSpeed?: number } = { t, rpm: p.rpm, ro: loadOf(p), speed: p.vehicleSpeed ?? 0, usable: kept.has(p.time), ...(roadSpeed !== undefined ? { roadSpeed } : {}) };
         const egt = typeof p.exhaustTemp === 'number' && Number.isFinite(p.exhaustTemp) ? p.exhaustTemp : undefined;
         if (!base.usable) return { ...base, model: false, reasons: [], lambda, egt };
 
@@ -201,7 +205,11 @@ export function egtNotice(seen: Baseline['exhaustTemp'], limitC: number): { maxC
     return { maxC, limitC, near, words };
 }
 
-export interface BaselinePoint { run: number; t: number; rpm: number; ro: number; usable: boolean }
+export interface BaselinePoint {
+    run: number; t: number; rpm: number; ro: number; usable: boolean;
+    /** Road speed, km/h; null or absent when the sample has none. */
+    speed?: number | null;
+}
 
 const zeroReasons = (): Record<ModelReason, number> =>
     Object.fromEntries(MODEL_REASONS.map(r => [r, 0])) as Record<ModelReason, number>;
@@ -229,7 +237,7 @@ export function buildBaseline(runs: readonly BaselineRun[], axes: MapAxes, optio
     for (const r of inRuns) {
         for (let i = 0; i < r.samples.length; i++) {
             const s = r.samples[i];
-            if (Number.isFinite(s.rpm) && Number.isFinite(s.ro)) points.push({ run: r.run, t: s.t, rpm: s.rpm, ro: s.ro, usable: s.usable });
+            if (Number.isFinite(s.rpm) && Number.isFinite(s.ro)) points.push({ run: r.run, t: s.t, rpm: s.rpm, ro: s.ro, usable: s.usable, speed: s.roadSpeed ?? null });
             if (i > 0) { const d = s.t - r.samples[i - 1].t; if (d > 0) gaps.push(d); }
             if (s.egt !== undefined) { egtN++; if (egtMax === null || s.egt > egtMax) egtMax = s.egt; }
             const row = nearestIndex(axes.ro, s.ro);

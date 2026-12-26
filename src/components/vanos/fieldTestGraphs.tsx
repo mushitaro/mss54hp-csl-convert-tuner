@@ -47,6 +47,8 @@ export function Awaiting({ children }: { children: string }) {
 
 export interface BandPoint {
     rpm: number; lo: number; hi: number; measured: number | null;
+    /** A cell the simulation has no value for (a driven cell): only what the car measured is drawn. */
+    noSim?: boolean;
     /** The version before, drawn in grey behind this one. */
     was?: { lo: number; hi: number } | null;
 }
@@ -55,7 +57,7 @@ export interface BandPoint {
 export function BandGraph({ points, t }: { points: readonly BandPoint[]; t: FieldTestText }) {
     const [ref, { w, h: full }] = useBoxSize<HTMLDivElement>();
     const h = Math.min(full, 330);
-    const all = points.flatMap(p => [p.lo, p.hi, ...(p.was ? [p.was.lo, p.was.hi] : []), ...(p.measured === null ? [] : [p.measured])]);
+    const all = points.flatMap(p => [...(p.noSim ? [] : [p.lo, p.hi]), ...(p.was ? [p.was.lo, p.was.hi] : []), ...(p.measured === null ? [] : [p.measured])]);
     const step = Math.max(...all.map(Math.abs), 0) > 12 ? 5 : 2;
     const top = Math.max(step, Math.ceil(Math.max(0, ...all) / step) * step), low = Math.min(0, Math.floor(Math.min(0, ...all) / step) * step);
     const lines: number[] = [];
@@ -77,7 +79,7 @@ export function BandGraph({ points, t }: { points: readonly BandPoint[]; t: Fiel
                         </g>
                     ))}
                     {points.some(p => p.was) && band(points.flatMap(p => (p.was ? [{ rpm: p.rpm, ...p.was }] : [])), INK.grey, 0.35)}
-                    {band(points, INK.blue, 0.4)}
+                    {points.some(p => !p.noSim) && band(points.filter(p => !p.noSim), INK.blue, 0.4)}
                     {points.map((p, i) => (
                         <g key={p.rpm}>
                             {/* Two lines closer than a label is wide share one: the outer ones win. */}

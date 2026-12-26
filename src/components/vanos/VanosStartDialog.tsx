@@ -28,7 +28,6 @@ export function VanosStartDialog({ flow }: { flow: VanosFlow }) {
     const rows: [string, string][] = ((): [string, string][] => {
         switch (p.kind) {
             case 'idleTest': return [
-                ...(p.clearsAdaptations ? [[d.before, d.clears] as [string, string]] : []),
                 [d.cam, d.idleMove],
                 ...(p.way === 'diagnosticEnded' ? [[d.release, d.releaseDiag] as [string, string]] : []),
                 [d.check, d.idleCheck], [d.where, d.idleWhere]];

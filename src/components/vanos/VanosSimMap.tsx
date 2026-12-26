@@ -101,7 +101,7 @@ export default function VanosSimMap({ tabs, estimates, hasBinary, zoom }: Props)
                         items={VIEW_IDS.map(id => ({ id, label: t.view[id], locked: id !== 'base' && !sim }))} />
                 </div>
                 <div className="flex items-center gap-2.5">
-                    <Title>{!sim ? shared.simulation.title : view === 'base' ? t.titleBase : t.titleSim(sim.version, mapView.changed)}</Title>
+                    <Title>{!sim ? shared.noSimulation : view === 'base' ? t.titleBase : t.titleSim(sim.version, mapView.changed)}</Title>
                     {about.length > 0 && (
                         <button type="button" aria-label={t.about} title={t.about} aria-expanded={aboutOn} onClick={() => setAboutOn(on => !on)}
                             className={`-m-2.5 p-2.5 transition-colors ${aboutOn ? 'text-blue-400' : 'text-slate-500 hover:text-slate-300'}`}>

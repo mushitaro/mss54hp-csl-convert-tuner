@@ -227,9 +227,7 @@ const inPlan = (sent, plan, map) => sent.filter(s => !s.follow).every(s => plan.
     check('above the step\'s RO ceiling nothing is sent', (await w.ctl.next(1)).refusal === 'loadTooHigh' && w.sent.length === 0);
     w.car.load = 1; w.car.coolant = 60;
     await w.run(200);
-    check('cold, nothing is sent', (await w.ctl.next(1)).refusal === 'cold' && w.sent.length === 0);
-    w.car.coolant = 90;
-    await w.run(200);
+    // No coolant condition (owner, 2026-12-26): the DME has none for a cam command, so 60 °C goes.
     const r1 = await w.ctl.next(1);
     check('step 1 is sent, ramped, and arrives', r1.ok && w.ctl.state.phase === 'holding' && w.ctl.state.step === 1,
         `sent ${w.sent.map(s => s.a).join(' ')}`);

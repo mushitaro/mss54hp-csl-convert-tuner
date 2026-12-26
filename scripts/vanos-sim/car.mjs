@@ -260,7 +260,8 @@ export class SimCar {
                 if (!car.linkUp) throw new Error('link lost');
                 const cam = pin === VanosPin.INTAKE ? 'intake' : 'exhaust';
                 car.lastTraffic = car.t;
-                car.sent.push({ t: car.t, cam, angle });
+                // With what the car was doing then (its own truth): the road speed and where its map had the cam.
+                car.sent.push({ t: car.t, cam, angle, kmh: car.speed, map: car.target(cam) });
                 if (car.faults.throwOnSend && car.sent.length >= car.faults.throwOnSend) { car.faults.throwOnSend = 0; throw new Error('echo mismatch'); }
                 if (car.faults.refuse) { car.faults.refuse = false; return describeVanosAck(4); }
                 if (!car.faults.ignoreCommand) car.cmd[cam] = angle;

@@ -37,16 +37,23 @@
  * `estimate` sends a VANOS estimate file into a session as a DESK entry, gzipped
  * (src/lib/notebook/rules.ts EstimateBody), where vanos-target.json says it belongs. It refuses a
  * file computed on another car image than that session's.
+ * Its insert is too long for a command line (Windows takes 32,767 characters, and the sixth file
+ * is 37,128 gzipped), so it reaches wrangler in a temporary file (notebook-desk.mjs
+ * `statementArgs`); on the store that is D1's import, during which the store answers no query for
+ * the moment the one statement takes.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { resolveCarImage } from '../src/lib/db/carImage.ts';
 import {
-    answerBody, deskEntry, entriesOf, insertSql, mustExist, parseEvidence, parsePlanFile, planBody, renderNotebook,
+    answerBody, deskEntry, entriesOf, insertSql, mustExist, parseEvidence, parsePlanFile, planBody, renderNotebook, statementArgs,
+    COMMAND_MAX_CHARS, commandChars, wranglerAnswer,
 } from './notebook-desk.mjs';
+import { NOTEBOOK_LIMITS } from '../src/lib/notebook/rules.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,12 +78,21 @@ function fail(message) {
 }
 
 function queryOnce(statement) {
-    const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'wrangler.mjs'),
-        'd1', 'execute', DB, where, '--json', '--command', statement],
-    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    // A statement too long for a command line goes to wrangler in a file (notebook-desk.mjs
+    // `statementArgs`), in a directory of its own outside the repository, removed afterwards.
+    let dir = null;
+    const how = statementArgs(statement, () => path.join(dir = mkdtempSync(path.join(tmpdir(), 'tuner-notebook-')), 'statement.sql'));
+    let r;
+    try {
+        r = spawnSync(process.execPath, [path.join(root, 'scripts', 'wrangler.mjs'),
+            'd1', 'execute', DB, where, '--json', '--yes', ...how],
+        { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    } finally {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    }
     if (r.error) throw r.error;
-    let parsed;
-    try { parsed = JSON.parse(r.stdout.trim()); } catch { throw new Error(`wrangler did not answer in JSON (exit ${r.status}): ${(r.stderr || r.stdout).slice(0, 600)}`); }
+    const parsed = wranglerAnswer(r.stdout);
+    if (parsed === null) throw new Error(`wrangler did not answer in JSON (exit ${r.status}): ${(r.stderr || r.stdout).slice(0, 600)}`);
     if (r.status !== 0 || !Array.isArray(parsed) || parsed.some(x => !x.success)) {
         throw new Error(`D1: ${JSON.stringify(parsed.error ?? parsed).slice(0, 1200)}`);
     }
@@ -149,11 +165,18 @@ function add(id, body) {
     const entry = deskEntry(id, body);
     if (flags.dry) {
         console.log(JSON.stringify(entry, null, 2));
-        console.log('(dry: nothing written)');
+        const chars = commandChars(insertSql(entry));
+        console.log(`(dry: nothing written. The insert is ${chars.toLocaleString('en-US')} characters on a command line; it would reach wrangler ${chars > COMMAND_MAX_CHARS ? 'in a file' : 'as a command'}.)`);
         return;
     }
-    query(insertSql(entry));
-    if (!query(`SELECT 1 AS one FROM notebook_entries WHERE id = ${q(entry.id)}`).length) {
+    // Whether it was added is read from the store, not from the insert's answer: an insert that
+    // was written and then reported as failed is sent again, and the entry is there twice.
+    let unread = null;
+    try { query(insertSql(entry)); } catch (error) { unread = error; }
+    const added = query(`SELECT 1 AS one FROM notebook_entries WHERE id = ${q(entry.id)}`).length > 0;
+    if (unread && !added) throw unread;
+    if (unread) console.error(`(the insert's answer could not be read; the entry is in the ${flags.local ? 'local D1' : 'store'}, so it is not sent again: ${String(unread.message ?? unread).slice(0, 200)})`);
+    if (!added) {
         fail(`not added: session ${id} is not in the ${flags.local ? 'local D1' : 'store'}`);
     }
     console.log(`added ${body.kind} ${entry.id} to ${id} as DESK. The owner's device takes it in when it next opens or syncs the session.`);
@@ -270,11 +293,21 @@ try {
                 fail(`the session's car image is now ${car?.sha256 ?? 'missing'}; the file was computed on ${from.car_image_sha256}. Compute it again.`);
             }
             const target = vanosTarget(session, car);
-            add(target.to.id, {
+            const body = {
                 kind: 'estimate', schema: data.schema, version: data.identity.version, title: data.identity.title,
                 sha256: sha256(bytes), bytes: bytes.length, base: car.sha256, attach: target.attach,
                 gz: gzipSync(bytes, { level: 9 }).toString('base64'),
-            });
+            };
+            // Said here with the numbers, before the rule's own "the entry is too long".
+            const size = JSON.stringify({ id: '0'.repeat(36), sessionId: target.to.id, at: Date.now(), by: 'desk', body }).length;
+            if (size > NOTEBOOK_LIMITS.estimateEntryBytes) {
+                fail(`the file makes an entry of ${size.toLocaleString('en-US')} characters (gzipped and base64'd); the notebook takes a simulation entry of up to ${NOTEBOOK_LIMITS.estimateEntryBytes.toLocaleString('en-US')} (src/lib/notebook/rules.ts estimateEntryBytes). Nothing was sent.`);
+            }
+            // The same file twice in one notebook is a mistake every time it has happened (a send
+            // reported as failed that had been written), so it is looked for, not assumed.
+            const same = query(`SELECT id FROM notebook_entries WHERE session_id = ${q(target.to.id)} AND kind = 'estimate' AND json_extract(body_json, '$.sha256') = ${q(body.sha256)}`);
+            if (same.length) fail(`this file is already in that session's notebook (entry ${same[0].id}, the same sha256). Nothing was sent.`);
+            add(target.to.id, body);
             console.log(target.why);
             break;
         }

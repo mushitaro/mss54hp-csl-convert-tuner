@@ -20,7 +20,11 @@
  * What a wrong answer costs: the desk inferring what the driver did, a plan lost on reload, or a
  * note in the driver's name that the driver never said.
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { entryProblem, mergeEntries, currentPlan, nextPlanVersion, statusOf, openAsks, stepsDone, lastNote, notebookLine } from '../src/lib/notebook/rules.ts';
 import { stepCounts, stepDone, stepHolds, liveHold, stepGears, checkable } from '../src/lib/notebook/steps.ts';
 import { planEntryFromObserve, observeFromPlanEntry, samePlan } from '../src/lib/notebook/observePlan.ts';
@@ -30,7 +34,9 @@ import { onRequestDelete } from '../functions/api/sessions/[id].ts';
 import { DatabaseSync } from 'node:sqlite';
 import {
     parsePlanFile, parseEvidence, deskEntry, planBody, answerBody, mustExist, insertSql, entriesOf, renderNotebook,
+    statementArgs, commandChars, COMMAND_MAX_CHARS, wranglerAnswer,
 } from './notebook-desk.mjs';
+import { NOTEBOOK_LIMITS } from '../src/lib/notebook/rules.ts';
 
 let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + (d ?? ''))); if (!c) fails++; };
@@ -405,8 +411,67 @@ console.log('\n[the desk: npm run notebook]');
     check('...credits a step to the plan it was driven to, not one written after',
         out.includes('STEP 1 done — Slow tip-in (plan v1)') && !/### v2[\s\S]*RUN 1 steps done/.test(out));
 
+    // A simulation file larger than the sixth (37,128 characters gzipped), which did not fit the
+    // command line Windows starts a process with. Bytes that do not compress, so the size is known.
+    const file = randomBytes(34_000);
+    const big = deskEntry(SID, {
+        kind: 'estimate', schema: 'vanos-estimate/2', version: 7, title: 'larger than the sixth',
+        sha256: createHash('sha256').update(file).digest('hex'), bytes: file.length, base: 'a'.repeat(64), attach: 'this',
+        gz: gzipSync(file, { level: 9 }).toString('base64'),
+    });
+    const dir = mkdtempSync(path.join(tmpdir(), 'tuner-notebook-check-'));
+    try {
+        let asked = 0;
+        const fileFor = () => { asked++; return path.join(dir, 'statement.sql'); };
+        const statement = insertSql(big);
+        const how = statementArgs(statement, fileFor);
+        check('a simulation file larger than the sixth is larger than a Windows command line', big.body.gz.length > 37_128 && statement.length > 32_767, big.body.gz.length);
+        check('...so its insert reaches wrangler in a file, and no argument holds it', how[0] === '--file' && asked === 1 && how.every(a => a.length < 300), how[0]);
+        const sql = readFileSync(how[1], 'utf8');
+        check('...one statement, ended with its semicolon, within what D1 takes for a statement (100,000 bytes)',
+            sql === `${statement};\n` && Buffer.byteLength(sql) < 100_000, Buffer.byteLength(sql));
+        db.exec(sql);
+        db.exec(sql);
+        const stored = entriesOf(db.prepare('SELECT * FROM notebook_entries WHERE id = ?').all(big.id));
+        check('...which adds the entry once, and the file comes back out of it byte for byte',
+            stored.length === 1 && gunzipSync(Buffer.from(stored[0].body.gz, 'base64')).equals(file), stored.length);
+        const ask = (text) => insertSql(deskEntry(SID, { kind: 'ask', to: 'driver', text }));
+        const full = ask('あ'.repeat(NOTEBOOK_LIMITS.text));
+        check('every other entry still goes on the command line, as it did', statementArgs(full, fileFor)[0] === '--command' && asked === 1, commandChars(full));
+        // No entry is like this; it shows that what node adds on Windows is counted, not only the length.
+        const quotes = ask('QQ').replace('QQ', '"'.repeat(NOTEBOOK_LIMITS.entryBytes));
+        check('...and one that node\'s backslashes would carry past the limit goes in a file instead',
+            quotes.length < COMMAND_MAX_CHARS && commandChars(quotes) > COMMAND_MAX_CHARS && statementArgs(quotes, fileFor)[0] === '--file' && asked === 2, commandChars(quotes));
+        check('...the limit leaves room for the three command lines\' own paths', COMMAND_MAX_CHARS <= 32_767 - 8_000);
+        check('a statement that reads is never sent as a file: a file answers with counts, not rows',
+            throws(() => statementArgs(`SELECT '${'x'.repeat(COMMAND_MAX_CHARS)}'`, fileFor), /only an insert/) && asked === 2);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+
+    // What wrangler 4.120 prints for `d1 execute --remote --json --file` with no terminal: its
+    // spinner's lines, then the JSON (the lines as the first real send printed them, 2026-12-26,
+    // which was written and reported as failed because of them).
+    const answer = [{ results: [{ 'Total queries executed': 1, 'Rows read': 3, 'Rows written': 2, 'Database size (MB)': '5.12' }], success: true, finalBookmark: '0000-x', meta: { duration: 1.2 } }];
+    const printed = `├ Checking if file needs uploading\n│\n├ 🌀 Uploading 0123abcd.sql\n│ 🌀 Uploading complete.\n│\n${JSON.stringify(answer, null, 2)}\n`;
+    check('wrangler\'s answer is read past the upload\'s progress lines', JSON.stringify(wranglerAnswer(printed)) === JSON.stringify(answer));
+    check('...and as before when it is the JSON alone', JSON.stringify(wranglerAnswer(`${JSON.stringify(answer, null, 2)}\n`)) === JSON.stringify(answer));
+    check('...and when a line follows the JSON', JSON.stringify(wranglerAnswer(`${printed}│ done\n`)) === JSON.stringify(answer));
+    check('...a progress line that starts with a bracket does not stop it', JSON.stringify(wranglerAnswer(`├ a\n[1/2] uploading\n${JSON.stringify(answer)}`)) === JSON.stringify(answer));
+    check('...an error wrangler printed as a JSON object is still handed on', wranglerAnswer('{"error":{"text":"no such table"}}')?.error?.text === 'no such table');
+    check('...and no JSON at all is no answer', wranglerAnswer('├ Checking if file needs uploading\n✘ [ERROR] fetch failed') === null);
+    check('the same file is found in a notebook by its sha256, so it is not sent twice',
+        db.prepare("SELECT id FROM notebook_entries WHERE session_id = ? AND kind = 'estimate' AND json_extract(body_json, '$.sha256') = ?").all(SID, big.body.sha256).length === 1
+        && db.prepare("SELECT id FROM notebook_entries WHERE session_id = ? AND kind = 'estimate' AND json_extract(body_json, '$.sha256') = ?").all(SID, 'b'.repeat(64)).length === 0);
+
     const cli = readFileSync(new URL('./notebook.mjs', import.meta.url), 'utf8');
-    check('the CLI writes only through deskEntry and its one insert', cli.includes('const entry = deskEntry(id, body);') && cli.includes('query(insertSql(entry));'));
+    check('the CLI reads whether an entry was added from the store, not from the insert\'s answer',
+        /try \{ query\(insertSql\(entry\)\); \} catch \(error\) \{ unread = error; \}\s+const added = query\(/.test(cli) && cli.includes('if (unread && !added) throw unread;'));
+    check('...and looks for the same file before it sends one', cli.includes("json_extract(body_json, '$.sha256')") && cli.includes('Nothing was sent.'));
+    check('the CLI hands every statement to wrangler through statementArgs, and removes the file it made',
+        cli.includes('statementArgs(statement,') && !cli.includes("'--command', statement") && /finally \{\s+if \(dir\) rmSync\(dir/.test(cli));
+    check('...and says a file too large for the notebook\'s rule before it sends anything', cli.includes('NOTEBOOK_LIMITS.estimateEntryBytes') && cli.includes('Nothing was sent.'));
+    check('the CLI writes only through deskEntry and its one insert', cli.includes('const entry = deskEntry(id, body);') && cli.split('insertSql(entry)').length === 3 && cli.includes('try { query(insertSql(entry)); }'));
     check('...says a stored notebook is written to only when its owner asked for the analysis', /only when the owner asked/.test(cli));
     check('...and that PowerShell reads # as a comment', cli.includes('PowerShell reads everything after # as a comment'));
 }

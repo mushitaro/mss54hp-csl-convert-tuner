@@ -3155,12 +3155,13 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     /**
-     * Clears VANOS adaptation only — the prerequisite for the max-power cam sweep, which drives cam
-     * targets over DS2 and cannot tolerate a learned offset between commanded and actual position.
-     *
-     * Separate from clearTuneAdaptations because it is a separate decision with a separate reason,
-     * not a parameterisation of the same one. A re-tune must NOT clear this (see
-     * TUNE_ADAPTATION_CLEAR); the cam sweep must.
+     * Clears VANOS adaptation only. Nothing in the app calls it since 2026-12-26: the cam test
+     * used to clear before its first parked try, and the DME's code says that is wrong. The value
+     * is the cam sensor's zero at the mechanical stop (not an offset between commanded and actual),
+     * the DME learns it only at a warm idle (coolant and oil 70 °C or more), never while driving,
+     * and a clear leaves the reading uncorrected until then (0401 slave 0x0245B8–0x02474A,
+     * 0x024BCA–0x024CB4; useVanosFlow.ts). Kept as the link's job for a person who replaced a
+     * VANOS part and asks for it; a re-tune must NOT clear this (see TUNE_ADAPTATION_CLEAR).
      */
     async clearVanosAdaptations(): Promise<AdaptationSnapshot> {
         return this.withGate(() => this.clearAdaptationsInner(VANOS_ADAPTATION_CLEAR, 'VANOS adaptation clear'));

@@ -25,7 +25,7 @@ import schema from './vanos_estimate.v2.schema.json';
 import { validate, type JsonSchema } from './jsonSchema';
 import { checkTable, displayToDegKw, type Cam, type FillCell, type TableBytes, type TableCheck } from './estimate';
 import { CAM_CONTROLLER_DEFAULTS, type CamControllerOptions, type CamStep, type CamPlan } from './camController';
-import type { NotPossibleReason, TodaysChecks } from './checks';
+import type { CamAlonePoint, NotPossibleReason, TodaysChecks } from './checks';
 import type { StepRatio } from './stepResult';
 import type { FollowCell, FollowSpec } from './follow';
 
@@ -64,6 +64,20 @@ export interface TestCell {
     hold: string;
     car_angles: { intake: number; exhaust: number };
     steps: TestStep[];
+    /** Not in the file: a cell the app made from the car's own driving, where the simulation has
+     *  none (drivenCells.ts, design D8). Its steps carry no simulated value. */
+    source?: 'driving';
+    /** A driven cell whose search has ended in both directions. */
+    searched?: boolean;
+    /** A driven cell today's driving cannot measure: a simulation's cell beside it stays at the
+     *  car's angle in the plan (checks.ts `DrivenCell.notSteady`). Listed, not offered. */
+    notSteady?: boolean;
+    /** A driven cell the simulation computed and found no air to gain in by moving this cam
+     *  (checks.ts `DrivenCell.noChange`). Listed with its passes, never measured. */
+    noChange?: boolean;
+    /** A driven cell: angles measured earlier in the search that `steps` (the next plan) does not
+     *  pass through. Shown with the results; never planned from. */
+    tried?: TestStep[];
 }
 
 export interface ResultRow {
@@ -74,6 +88,14 @@ export interface ResultRow {
     compare_gain_pct: (number | null)[] | null;
     proposal_gain_pct: (number | null)[];
     proposal_angles: [number, number][];
+    /**
+     * Since 2026-12-26, where the file has it: per cam and rpm, the most air (%, against the car's
+     * own angles) the simulation found with only that cam moved, up to 15° either way from the
+     * car's map in steps of 5° or finer; null where that was not all computed. It is what tells
+     * "computed, and the cam changes nothing here" from "not computed": the proposal's angles are
+     * the car's in both cases (`camAloneView`).
+     */
+    cam_alone_gain_pct?: { intake: (number | null)[]; exhaust: (number | null)[] };
 }
 
 export interface SessionLink {
@@ -118,6 +140,17 @@ export interface VanosEstimateV2 {
     test: { what: string; move_max_ro: number; cells: TestCell[] };
     missing_runs: unknown[];
     limits: string[];
+}
+
+/**
+ * What a part-load plan and the test's screens read of a simulation: its test cells, the grid its
+ * results stand on, and the car's breakpoints around. A simulation file is one; so is what the
+ * car's own driving gives where no simulation reaches (drivenCells.ts `drivenSource`).
+ */
+export interface TestSource {
+    test: { move_max_ro: number; cells: TestCell[] };
+    results: { rpm: number[]; rows: { ro: number }[] };
+    maps: Record<Cam, { car: { x_axis: number[]; y_axis: number[] } }>;
 }
 
 export type V2Parse = { ok: true; estimate: VanosEstimateV2 } | { ok: false; errors: string[] };
@@ -286,7 +319,7 @@ const outside = (axis: readonly number[], v: number, side: -1 | 1, fallback: num
  * longer the one the file was computed on.
  */
 export function followPlanFor(
-    est: VanosEstimateV2, cam: Cam, offered: readonly TestCell[],
+    est: TestSource, cam: Cam, offered: readonly TestCell[],
     opts: { limits?: PlanLimits; referenceOnly?: boolean; fullLoadRo?: number; carMap?: (rpm: number, ro: number) => number | null | undefined } = {},
 ): CamPlan {
     const limits = opts.limits ?? CAM_CONTROLLER_DEFAULTS;
@@ -371,7 +404,7 @@ export function followPlanFor(
 /** Whether a test cell of the file is offered as a plan today, and why not when it is not. */
 export type TestCellToday =
     | { offered: true; form: 'pass' | 'pull'; gear: number | null }
-    | { offered: false; why: 'noBaseline' | 'notInResults' | NotPossibleReason; proposedGear: number | null };
+    | { offered: false; why: 'noBaseline' | 'notInResults' | 'searched' | 'noChange' | NotPossibleReason; proposedGear: number | null };
 
 export interface OrderedTestCell { index: number; cell: TestCell; today: TestCellToday }
 
@@ -437,11 +470,11 @@ const matchesCell = (cell: TestCell, h: StepRatio) => {
  * cell's (`TEST_MATCH`), the cell's cam is at the step's angle and the other cam is on the map. The
  * reference steps get no verdict — they are what the others are measured against.
  */
-export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): StepComparison[] {
+export function compareTest(est: Pick<TestSource, 'test'>, held: readonly StepRatio[]): StepComparison[] {
     const out: StepComparison[] = [];
     for (const cell of est.test.cells) {
         const other: Cam = cell.cam === 'intake' ? 'exhaust' : 'intake';
-        for (const st of cell.steps) {
+        for (const st of [...cell.steps, ...(cell.tried ?? [])]) {
             if (st.role !== 'test') continue;
             const kw = displayToDegKw(cell.cam, st.angle_display);
             const runs = held
@@ -475,7 +508,7 @@ export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): S
  * DME's way. Without it the list said "read a simulation file" with one loaded (design-flow test,
  * 2026-12-19): version 1 was retired and BASELINE still asked for it.
  */
-export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] } } {
+export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] }; camAlone: CamAlonePoint[] } {
     const at = (m: Map16, rpm: number, ro: number) => {
         // Bilinear on the car's breakpoints, clamped at the edges, as lookup() in simLayers does.
         const seg = (axis: number[], v: number) => {
@@ -513,7 +546,29 @@ export function fillView(est: VanosEstimateV2): { fill: { cells: FillCell[] } } 
         const s = Object.values(c.estimate.proposal).map(m => Math.sign(m.inlet_gain_pct)).filter(x => x !== 0);
         c.direction = s.length && s.every(x => x > 0) ? 'up' : s.length && s.every(x => x < 0) ? 'down' : 'split';
     }
-    return { fill: { cells } };
+    return { fill: { cells }, camAlone: camAloneView(est) };
+}
+
+/**
+ * What the file says a cam moved alone gains, per computed (rpm, RO): the largest value over every
+ * row of that RO (each setting, each reverse-flow factor), and null as soon as one row has none —
+ * a calculation that was not run under one setting is not "no change" under it. Empty for a file
+ * made before the rows carried it.
+ */
+export function camAloneView(est: VanosEstimateV2): CamAlonePoint[] {
+    if (!est.results.rows.some(r => r.cam_alone_gain_pct)) return [];
+    const out: CamAlonePoint[] = [];
+    for (const ro of [...new Set(est.results.rows.map(r => r.ro))]) {
+        const rows = est.results.rows.filter(r => r.ro === ro);
+        est.results.rpm.forEach((rpm, k) => {
+            const most = (cam: Cam): number | null => {
+                const v = rows.map(r => r.cam_alone_gain_pct?.[cam][k] ?? null);
+                return v.some(x => x === null) ? null : Math.max(...(v as number[]));
+            };
+            out.push({ rpm, ro, intake: most('intake'), exhaust: most('exhaust') });
+        });
+    }
+    return out;
 }
 
 /**

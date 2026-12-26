@@ -137,8 +137,9 @@ export const NOTEBOOK_LIMITS = {
     channel: 40,
     /** One entry as JSON. The store refuses anything larger. */
     entryBytes: 16_000,
-    /** An estimate entry: the gzipped file is 11-21 KB today; the desk's insert stays far below D1's
-     *  100 KB statement limit at this size. */
+    /** An estimate entry: the gzipped file was 11-21 KB when this was set and is 37 KB at the sixth
+     *  version (2026-12-26); the desk's insert stays below D1's 100 KB statement limit at this size.
+     *  Past a Windows command line it reaches wrangler in a file (scripts/notebook-desk.mjs). */
     estimateEntryBytes: 64_000,
     /** The estimate file itself, unpacked. */
     estimateFileBytes: 1_000_000,
