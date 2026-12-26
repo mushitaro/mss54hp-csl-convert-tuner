@@ -70,7 +70,7 @@ export class SimPage {
         // page.tsx: useVanosChange(carImage ?? binaryBuffer, vanosCarKey)
         this.changeHost = new HookHost((src, key) => useVanosChange(src, key));
         this.tabsHost = new HookHost((args) => useVanosTabs(args));
-        // page.tsx: useVanosFlow({ camTest, tabs, hasBin, connected, record, clearVanos })
+        // page.tsx: useVanosFlow({ camTest, tabs, hasBin, connected, record })
         this.flowHost = new HookHost((args) => useVanosFlow(args));
         // One page: a state change in any hook renders them all again (React renders the component).
         for (const h of [this.camHost, this.changeHost, this.tabsHost, this.flowHost]) h.schedule = () => this.schedule();
@@ -132,9 +132,6 @@ export class SimPage {
     writeCells() { return this.change.writeCells(this.cam.stepResults(), this.gateSim()); }
     /** VanosChange.tsx: the Add button of one listed result. */
     add(step) { return this.change.addFromStep(step, this.cam.stepResults(), this.gateSim()); }
-    /** VanosCamTest.tsx: the button that clears the VANOS adaptations. It cannot run while not
-     *  connected or while a record is running (the button is off then). */
-    async clearVanos() { if (!this.connected || !this.car.linkUp || this.recording) return null; return this.car.clearVanosAdaptations(); }
     /**
      * The cable is gone. page.tsx link event 'lost': the controller is told. A running record does
      * NOT end: liveSupervisor reconnects in place (waits 0.5, 1, 2, 3, 3… s between tries) for up
@@ -173,8 +170,6 @@ export class SimPage {
         this.flowHost.render({
             camTest: this.cam, tabs: this.tabs, hasBin: !!(this.carImage ?? this.binaryBuffer), connected: this.connected,
             record: { running: !!this.recording, refusal: () => this.startRefusal(), start: () => { this.startRecord(); } },
-            // page.tsx: dmeLink.state === 'connected' ? dmeLink.resetVanosAdaptations : null (not while a record runs)
-            clearVanos: this.connected && !this.recording ? () => this.car.clearVanosAdaptations() : null,
         });
     }
     /** One render of the page: every hook, in the page's order, with what the page holds now. */

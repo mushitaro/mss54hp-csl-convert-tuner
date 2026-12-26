@@ -16,8 +16,14 @@
  *
  * What it does not do: write to the DME, or allow a cable. Those stay a press on the screen.
  *
- * The parked test is run here from end to end (start the record, clear the VANOS adaptations once,
- * move the intake cam 5°, let go, time the return, keep the result), so nothing is ticked by hand:
+ * The parked test is run here from end to end (start the record, move the intake cam 5°, let go,
+ * time the return, keep the result), so nothing is ticked by hand. It does not touch the VANOS
+ * adaptations. From 2026-12-23 to 2026-12-26 it cleared them once before the first try; the DME's
+ * code says that helps nothing and harms a cold car (0401 slave 0x0245B8–0x02474A, 0x024BCA–0x024CB4):
+ * the adaptation is the cam sensor's zero at the mechanical stop, learned only at a standstill at
+ * idle with coolant and oil at 70 °C or more, never while driving, and a clear leaves the reading
+ * uncorrected until the DME can learn again (the owner's first drive, −3 °C outside: cleared at
+ * 73 °C, and the intake side was still without a value afterwards).
  *
  *   - slow the first way (more than 1.5 s after the keep-alive stopped): the next try ends the
  *     diagnostic mode at once and times that. Slow again: no road test on this car
@@ -57,9 +63,7 @@ export interface Prepared {
     stages: number[];
     /** A full-load cell: the cam is fixed at each angle, not made to follow the map. */
     fullLoad?: boolean;
-    /** The parked test only: this try clears the VANOS adaptations first (once per car), and how it
-     *  lets go. */
-    clearsAdaptations: boolean;
+    /** The parked test only: how this try lets go. */
     way: IdleTry['way'] | null;
     /** The confirmation's sentences, as the assistant reads them out. The question follows. */
     says: string;
@@ -115,9 +119,6 @@ export interface FlowArgs {
         /** Starts the record (the page's START). */
         start(): void;
     };
-    /** Clears the VANOS adaptations and reads them back; null result when it could not. Null when
-     *  the link cannot do it now (not connected, or a record is running). */
-    clearVanos: (() => Promise<unknown | null>) | null;
 }
 
 interface View { prepared: Prepared | null; running: FlowKind | null; unplug: UnplugPhase | null; last: FlowOutcome | null }
@@ -244,16 +245,15 @@ class FlowHost {
             // The first try of a series stops the keep-alive; after one slow try, the next ends the
             // diagnostic mode at once.
             const way: IdleTry['way'] = facts.idle === 'slowOnce' ? 'diagnosticEnded' : 'keepAliveStopped';
-            const clears = way === 'keepAliveStopped' && !a.camTest.idle?.adaptationsClearedAt;
             const says = way === 'diagnosticEnded'
                 ? `指令の解除方法を変えて、もう一度テストします。停車したまま、吸気カムを ${IDLE_STEP_DEG}° 動かし、診断モードを終えて指令を解除します。1.5 秒以内に元の角度に戻れば合格です。`
-                : `カム角の動作テストを行います。停車したまま、${clears ? 'VANOS の学習値を消してから、' : ''}吸気カムを ${IDLE_STEP_DEG}° 動かして、元に戻します。`;
-            return this.ready({ kind: 'idleTest', cam: 'intake', plan: null, cells: 0, stages: [], clearsAdaptations: clears, way, says, ask: 'いいですか' });
+                : `カム角の動作テストを行います。停車したまま、吸気カムを ${IDLE_STEP_DEG}° 動かして、元に戻します。`;
+            return this.ready({ kind: 'idleTest', cam: 'intake', plan: null, cells: 0, stages: [], way, says, ask: 'いいですか' });
         }
         if (want === 'unplugCheck') {
             if (a.camTest.idleState !== 'passed') return this.no('先に、停車中の動作テストを行います。');
             return this.ready({
-                kind: 'unplugCheck', cam: 'intake', plan: null, cells: 0, stages: [], clearsAdaptations: false, way: null,
+                kind: 'unplugCheck', cam: 'intake', plan: null, cells: 0, stages: [], way: null,
                 says: `ケーブルが抜けたときに、カムが元の角度に戻るかを確かめます。停車したまま、吸気カムを ${IDLE_STEP_DEG}° 動かしたら知らせます。ケーブルを抜き、5 秒待って、挿し直してください。`,
                 ask: 'いいですか',
             });
@@ -279,7 +279,7 @@ class FlowHost {
             const kw = plan.steps.map(s => s[cell.cam]);
             const stages = kw.map(v => (v === null || kw[0] === null ? 0 : Math.round(degKwToDisplay(cell.cam, v) - degKwToDisplay(cell.cam, kw[0]!))));
             return this.ready({
-                kind: 'measure', cam: cell.cam, fullLoad: true, plan, cells: 1, stages, clearsAdaptations: false, way: null,
+                kind: 'measure', cam: cell.cam, fullLoad: true, plan, cells: 1, stages, way: null,
                 says: `全開加速のときの空気量を測定します。${cell.rpm.toLocaleString('en-US')} rpm 付近で、${CAM_JA[cell.cam]}カムの角度を、${stages.map(signed).join('、')}の順に固定します。`
                     + `異常があれば、自動で中止し、カム角を元に戻します。排気温度が ${STOP_LIMITS.egtMaxC} ℃ を超えたときも中止します。`,
                 ask: '始めていいですか',
@@ -298,14 +298,14 @@ class FlowHost {
         if (!n) return this.no(`${CAM_JA[which]}カムには、いまの走行データの範囲で測定できるセルがありません。`);
         if (want === 'followCheck') {
             return this.ready({
-                kind: 'followCheck', cam: which, plan, cells: n, stages: [], clearsAdaptations: false, way: null,
+                kind: 'followCheck', cam: which, plan, cells: n, stages: [], way: null,
                 says: '走行中の動作テストを行います。カム角は変更しません。カムが指令に追従するかをテストします。異常があれば、自動で中止します。',
                 ask: '始めていいですか',
             });
         }
         const stages = stageChanges(plan);
         return this.ready({
-            kind: 'measure', cam: which, plan, cells: n, stages, clearsAdaptations: false, way: null,
+            kind: 'measure', cam: which, plan, cells: n, stages, way: null,
             says: `${CAM_JA[which]}カムの角度を、${stages.map(signed).join('、')}の順に変えて、${n} セルを測定します。${someStopShort(plan) ? 'セルによっては、途中の角度までです。' : ''}`
                 + `異常があれば、自動で中止し、カム角を元に戻します。排気温度が ${STOP_LIMITS.egtMaxC} ℃ を超えたときも中止します。`,
             ask: '始めていいですか',
@@ -382,19 +382,6 @@ class FlowHost {
     private async runIdle(p: Prepared): Promise<FlowOutcome> {
         const a = this.a!;
         const cam = a.camTest;
-        if (p.clearsAdaptations) {
-            // The clear cannot share the line with a record (the link refuses), and stopping a record
-            // is not this test's to decide.
-            if (a.record.running) return { ok: false, message: 'VANOS の学習値を消すには、記録を止める必要があります。記録を止めてから、もう一度言ってください。' };
-            if (!a.clearVanos) return { ok: false, message: 'VANOS の学習値を消せません。接続を確かめてください。' };
-            const snap = await a.clearVanos().catch(() => null);
-            if (!snap) return { ok: false, message: 'VANOS の学習値を消せませんでした。テストは始めていません。' };
-            cam.keepIdle(rec => ({ ...rec, adaptationsClearedAt: new Date().toISOString() }));
-            // The clear answers before the page has rendered the link as free again, and a record
-            // asked for in that moment is refused as "not connected".
-            const until = performance.now() + SAMPLES_WAIT_MS;
-            while (!this.a!.clearVanos && performance.now() < until) await this.sleep(100);
-        }
         const why = await this.samples();
         if (why) return { ok: false, message: why };
         const plan = this.parkedPlan();
@@ -411,7 +398,7 @@ class FlowHost {
         if (!t) return { ok: false, message: end.message };
         // The record the try was just kept in, worked out here: the kept one re-renders a moment later.
         const series = idleStateOf(before) === 'slowOnce' ? [...(before?.tries ?? []), t] : [t];
-        const state = idleStateOf({ tries: series, adaptationsClearedAt: null, unplug: null });
+        const state = idleStateOf({ tries: series, unplug: null });
         const parts = t.rungS !== null && t.dmeReleaseS !== null && t.camMoveS !== null
             ? `（DME が指令を解除するまで ${sec(t.dmeReleaseS)} 秒、カムが元の角度に動くまで ${sec(t.camMoveS)} 秒）` : '';
         if (state === 'passed') return { ok: true, ran: true, message: `合格です。カムは ${sec(t.rungS)} 秒で元の角度に戻りました${parts}。` };

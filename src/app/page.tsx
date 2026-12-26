@@ -4763,7 +4763,6 @@ export default function Home() {
     camTest, tabs: vanosTabs, hasBin: !!vanosCarBytes,
     connected: dmeLink.state === 'connected' || dmeLink.state === 'tuning',
     record: { running: dmeLink.state === 'tuning', refusal: startRefusal, start: () => { void handleStartTune(); } },
-    clearVanos: dmeLink.state === 'connected' ? dmeLink.resetVanosAdaptations : null,
   });
   const vanosConnected = dmeLink.state !== 'disconnected' && dmeLink.state !== 'connecting';
   const vanosView = useVanosFieldTest({

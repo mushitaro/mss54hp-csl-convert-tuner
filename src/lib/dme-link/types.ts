@@ -839,10 +839,9 @@ export interface DmeLink {
      */
     clearTuneAdaptations(): Promise<AdaptationSnapshot>;
     /**
-     * Clears the VANOS adaptation only (the learned offsets of the two bank-1 cams), waits for the
-     * DME to commit, and re-reads. The cam test's first idle check asks for it once: a learned
-     * offset sits between the commanded angle and the actual one. Optional: a link without it
-     * cannot offer the button, and the screen then says where the offsets stand instead.
+     * Clears the VANOS adaptation only (the learned zero of the two cam sensors at their stops),
+     * waits for the DME to commit, and re-reads. Nothing calls it since 2026-12-26 (the cam test no
+     * longer clears: webSerialDmeLink.ts says why). Optional: a link may not have it.
      */
     clearVanosAdaptations?(): Promise<AdaptationSnapshot>;
     /** Re-reads the flash counter (2 x 256 bytes), so the header can refresh without a reconnect. */

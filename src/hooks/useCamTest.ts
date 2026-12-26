@@ -64,8 +64,6 @@ export interface IdleTry {
 /** What the parked test has found about one car. */
 export interface IdleRecord {
     tries: IdleTry[];
-    /** When the VANOS adaptations were cleared for the test (once, before the first try). */
-    adaptationsClearedAt: string | null;
     /** The cable pulled while the cam was held: whether the DME had let go when the app looked
      *  again, and how long after the pull that was. Asked only of a car that lets go by ending the
      *  diagnostic mode (see `needsUnplugCheck`). */
@@ -536,7 +534,7 @@ function loadPerCar<T>(key: string): Record<string, T> {
     } catch { return {}; }
 }
 const loadIdleTests = () => loadPerCar<IdleRecord>(IDLE_TEST_KEY);
-const NO_IDLE: IdleRecord = { tries: [], adaptationsClearedAt: null, unplug: null };
+const NO_IDLE: IdleRecord = { tries: [], unplug: null };
 const loadFollowChecks = () => loadPerCar<FollowCheckRecord>(FOLLOW_CHECK_KEY);
 
 /**

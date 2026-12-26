@@ -189,14 +189,13 @@ function idleBrief(rec: IdleRecord | null) {
             way: t.way, releasedBy: t.releasedBy, backAfterS: t.rungS === null ? null : r1(t.rungS),
             dmeReleasedAfterS: t.dmeReleaseS === null ? null : r1(t.dmeReleaseS), camMovedBackInS: t.camMoveS === null ? null : r1(t.camMoveS),
         })),
-        vanosAdaptationsCleared: rec.adaptationsClearedAt !== null,
         ...(rec.unplug ? { cablePulled: { dmeLetGo: rec.unplug.released } } : {}),
     };
 }
 
 const preparedBrief = (p: Prepared) => ({
     what: p.kind, cam: p.cam, ...(p.cells ? { cells: p.cells } : {}), ...(p.stages.length ? { changesDeg: p.stages } : {}), ...(p.fullLoad ? { fullLoad: true } : {}),
-    ...(p.kind === 'idleTest' ? { clearsVanosAdaptations: p.clearsAdaptations, letsGoBy: p.way } : {}),
+    ...(p.kind === 'idleTest' ? { letsGoBy: p.way } : {}),
     readOut: p.says, ask: p.ask,
 });
 

@@ -115,7 +115,7 @@ async function idlePassed(page) {
     const at = new Date().toISOString();
     page.cam.keepIdle(() => ({
         tries: [{ at, way: 'keepAliveStopped', releasedBy: 'diagnosticEnded', totalS: 3.4, rungS: 0.4, dmeReleaseS: 0.2, camMoveS: 0.2 }],
-        adaptationsClearedAt: at, unplug: { at, released: true, seconds: 6 },
+        unplug: { at, released: true, seconds: 6 },
     }));
     await clock.flush(); await page.rerender();
 }
@@ -322,29 +322,26 @@ out = await armOnScreen(page, { kind: 'idle', steps: [{ n: 1, intake: idleI, exh
 check('2.1c', 'マップから 15 度より離れた角度のある計画は始められない', out.refusal === 'outsideWindow' || out.refusal === 'stepTooLarge', out.message);
 // The AI makes the test ready: the confirmation goes up and is read out. Nothing goes to the car.
 const prep2 = await voice.call('tuner_vanos_prepare');
-check('2.2', '準備：AI が頼むと、アプリが確認の画面を出し、読み上げる文と「いいですか」を返す。文は、最初の一回だけ VANOS の学習値を消すことも言う。この時点では車に何も送らない',
-    prep2.prepared === true && prep2.what === 'idleTest' && prep2.clearsVanosAdaptations === true && /VANOS の学習値を消してから、吸気カムを 5° 動かして、元に戻します/.test(prep2.readOut) && prep2.ask === 'いいですか'
+check('2.2', '準備：AI が頼むと、アプリが確認の画面を出し、読み上げる文と「いいですか」を返す。文は VANOS の学習値を消すとは言わない（運営者の決定、2026-12-26）。この時点では車に何も送らない',
+    prep2.prepared === true && prep2.what === 'idleTest' && !('clearsVanosAdaptations' in prep2) && /停車したまま、吸気カムを 5° 動かして、元に戻します/.test(prep2.readOut) && !/学習値/.test(prep2.readOut) && prep2.ask === 'いいですか'
     && page.flow.prepared?.kind === 'idleTest' && car.sent.length === 0 && clearedCount(car) === 0,
     `「${prep2.readOut}${prep2.ask}」`);
 const prepAngle = await voice.call('tuner_vanos_prepare', { what: 'parked_test', angle: 30, intake: 30, step: 12, plan: { steps: [{ n: 1, intake: 30 }] } });
 check('2.2a', 'AI が角度や計画を渡しても、アプリは読まない（角度はアプリが決める：停車中は 5°、走行は車のマップとシミュレーションのファイル）', prepAngle.prepared === true && prepAngle.readOut === prep2.readOut && car.sent.length === 0, prepAngle.readOut);
 const noYes = await voice.call('tuner_vanos_start', {});
 check('2.2b', '「はい」を聞く前（confirmed なし）に AI が開始を呼んでも、始まらない', noYes.started === false && car.sent.length === 0 && clearedCount(car) === 0, noYes.next ?? '');
-const whileRec = await voice.call('tuner_vanos_start', { confirmed: true });
-check('2.2c', '記録中は VANOS の学習値を消せないので、最初の一回は始まらず、記録を止めるように言う（アプリは、人が始めた記録を勝手に止めない）',
-    whileRec.started === false && /記録を止め/.test(whileRec.said) && car.sent.length === 0 && clearedCount(car) === 0, whileRec.said);
-page.stopRecord();
-await voice.call('tuner_vanos_prepare');
+const recBefore = !!page.recording;
 const start2 = await voice.call('tuner_vanos_start', { confirmed: true });
+check('2.2c', '記録中でも、そのまま始まる。記録は止めず、同じ記録に続けて残す（学習値を消さなくなったので、記録を止める必要が無い）',
+    recBefore && start2.started === true && !!page.recording && clearedCount(car) === 0, start2.said);
 const try1 = page.cam.idle?.tries[0];
 {
     const firstSent = car.sent[0];
-    const clearedAt = car.events.find(e => /VANOS adaptations cleared/.test(e.what))?.t;
-    check('2.3', '「はい」で始まる：アプリが VANOS の学習値を消し（読み返すと 0）、記録を始め、吸気カムを 5° 動かす。排気は動かさない。人はボタンを押さない',
-        start2.started === true && clearedCount(car) === 1 && car.vanosAdapt.evan1_adap === 0 && car.vanosAdapt.avan1_adap === 0 && !!firstSent && clearedAt < firstSent.t
+    check('2.3', '「はい」で始まる：アプリは VANOS の学習値を消さず（テストの前と同じ値）、吸気カムを 5° 動かす。排気は動かさない。人はボタンを押さない',
+        start2.started === true && clearedCount(car) === 0 && car.vanosAdapt.evan1_adap === adaptBefore.evan1_adap && car.vanosAdapt.avan1_adap === adaptBefore.avan1_adap && !!firstSent
         && car.sent.every(s => s.cam === 'intake' && Math.abs(s.angle - Math.round(idleMap)) <= 5) && Math.abs(Math.abs(car.sent.at(-1).angle - Math.round(idleMap)) - 5) < 0.01 && !!page.recording
         && Math.max(...page.recording.map(s => Math.abs(s.evan1Ist - idleMap))) >= 4,
-        `学習値 吸気 ${adaptBefore.evan1_adap}°・排気 ${adaptBefore.avan1_adap}° → ${car.vanosAdapt.evan1_adap}・${car.vanosAdapt.avan1_adap}。送った角度 ${[...new Set(car.sent.map(s => s.angle))].join('、')}°（マップ ${r1(idleMap)}°）。実際に動いた量 ${r1(Math.max(...page.recording.map(s => Math.abs(s.evan1Ist - idleMap))))}°`);
+        `学習値 吸気 ${adaptBefore.evan1_adap}°・排気 ${adaptBefore.avan1_adap}° → ${car.vanosAdapt.evan1_adap}・${car.vanosAdapt.avan1_adap}（変わらない）。送った角度 ${[...new Set(car.sent.map(s => s.angle))].join('、')}°（マップ ${r1(idleMap)}°）。実際に動いた量 ${r1(Math.max(...page.recording.map(s => Math.abs(s.evan1Ist - idleMap))))}°`);
     check('2.4', '2 秒そのままにしたあと指令を解除し、元の角度に戻るまでの秒数をアプリが測る。この車は記録の通信が診断を保つので、キープアライブを止めても戻らず、診断モードを終えて戻った。その方法で 1.5 秒以内なので合格',
         start2.passed === true && /合格/.test(start2.said) && !!try1 && try1.way === 'keepAliveStopped' && try1.releasedBy === 'diagnosticEnded' && try1.rungS <= 1.5 && try1.totalS > 3 && !car.overridden('intake'),
         try1 ? `「${start2.said}」止めてから ${r1(try1.totalS)} 秒、診断モードを終えてから ${r1(try1.rungS)} 秒` : start2.said);
@@ -392,7 +389,7 @@ await clock.advance(12000);
         reCable.connected !== true && page.linkResumes === 1 && rec?.unplug?.released === true && f?.parkedTest?.cablePulled?.dmeLetGo === true && f.last?.ok === true && /確認は合格/.test(f.last.said) && !!page.recording,
         `「${f?.last?.said}」（抜いてから見るまで ${r1(rec?.unplug?.seconds)} 秒）`);
     check('2.10', 'これで停車中の動作テストが済み、走行のテストに進める。走行中に指令を解除する方法は、合格した方法（診断モードを終える）',
-        page.cam.idlePassed && page.cam.controller.idleTestPassed && page.cam.quickRelease === 'diagnosticEnded' && f?.step === 'followCheck' && clearedCount(car) === 1,
+        page.cam.idlePassed && page.cam.controller.idleTestPassed && page.cam.quickRelease === 'diagnosticEnded' && f?.step === 'followCheck' && clearedCount(car) === 0,
         `次に行うこと ${f?.step}、解除の方法 ${page.cam.quickRelease}、学習値を消した回数 ${clearedCount(car)}`);
 }
 {
@@ -409,8 +406,8 @@ await clock.advance(12000);
     const p2 = await w.voice.call('tuner_vanos_prepare', { what: 'parked_test' });
     const s2 = await w.voice.call('tuner_vanos_start', { confirmed: true });
     const a2 = w.page.cam.idle?.tries.at(-1);
-    check('2.11b', '2 回目は、キープアライブを止めて待たずに、すぐ診断モードを終えて解除する（学習値はもう消さない）',
-        p2.prepared === true && p2.letsGoBy === 'diagnosticEnded' && p2.clearsVanosAdaptations === false && /指令の解除方法を変えて/.test(p2.readOut) && !!a2 && a2.way === 'diagnosticEnded' && w.page.cam.idle.tries.length === 2 && clearedCount(w.car) === 1,
+    check('2.11b', '2 回目は、キープアライブを止めて待たずに、すぐ診断モードを終えて解除する（学習値は 1 回目も 2 回目も消さない）',
+        p2.prepared === true && p2.letsGoBy === 'diagnosticEnded' && !('clearsVanosAdaptations' in p2) && /指令の解除方法を変えて/.test(p2.readOut) && !!a2 && a2.way === 'diagnosticEnded' && w.page.cam.idle.tries.length === 2 && clearedCount(w.car) === 0,
         p2.prepared ? `「${p2.readOut}」` : `準備できない：${p2.said}`);
     const plan = followPlanFor(est, 'intake', est.test.cells, { referenceOnly: true });
     const road = await armOnScreen(w.page, plan);
@@ -1334,11 +1331,11 @@ check('6.9', '三つの表とチェックサムのほかは、1 バイトも変�
 check('6.10', '「試験の前」と「一つ前」が記録される', !!page.change.beforeTest && page.change.history.length === 1, `一つ前 ${page.change.history.length} 件`);
 check('6.11', 'セッションは書き込みで閉じる（チューンとして記録）', page.session.status === 'archived' && wr.claimsTune, page.session.status);
 const afterW1 = tablesOf(car.image);
-// After a write: key off and on (the DME starts on the new image). The VANOS adaptations are NOT
-// cleared again: the design clears them once, before the cam test (section 2), and never after.
+// After a write: key off and on (the DME starts on the new image). The VANOS adaptations are never
+// cleared by the test, before or after a write (owner, 2026-12-26).
 car.keyCycle();
-check('6.12', '書いたあとのキー OFF → ON で、VANOS の学習値は消されない（消すのはカムの試験の前の一度だけ）',
-    !car.events.some(e => e.t > wr.at && /adaptations cleared/.test(e.what)) && car.events.filter(e => /adaptations cleared/.test(e.what)).length === 1, `学習値を消した回数 ${car.events.filter(e => /adaptations cleared/.test(e.what)).length}`);
+check('6.12', '書いたあとのキー OFF → ON でも、VANOS の学習値は消されない（テストは、最初から最後まで一度も消さない）',
+    car.events.filter(e => /adaptations cleared/.test(e.what)).length === 0, `学習値を消した回数 ${car.events.filter(e => /adaptations cleared/.test(e.what)).length}`);
 // The link dropped with the write. The assistant asks for key OFF, 10 s, ON; the driver says it is
 // back on; the assistant connects (design §3.9.4, owner 2026-12-23: 「最初の手順でAIが接続」).
 {
@@ -1352,7 +1349,7 @@ check('6.12', '書いたあとのキー OFF → ON で、VANOS の学習値は�
     const none = resets();
     const yesR = await voice.call('tuner_reset_adaptations', { confirmed: true });
     check('6.14', '学習値のリセット（声）：AI が「学習値をリセットしますか」と聞き、「いいよ」でアプリがリセットして、消えたことを読んで確かめる。VANOS の学習値は、ここでは消さない',
-        askR.reset === false && askR.ask === '学習値をリセットしますか' && none === 0 && yesR.reset === true && resets() === 1 && car.events.filter(e => /VANOS adaptations cleared/.test(e.what)).length === 1,
+        askR.reset === false && askR.ask === '学習値をリセットしますか' && none === 0 && yesR.reset === true && resets() === 1 && car.events.filter(e => /VANOS adaptations cleared/.test(e.what)).length === 0,
         `「${askR.ask}」→「${yesR.said}」`);
 }
 
