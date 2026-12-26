@@ -82,6 +82,7 @@ console.log('\n[what the owner reads and hears]');
         ...under('src/components/vanos', () => true),
         'src/lib/bridge/vanosTools.ts',
         'scripts/verify-vanos-workflow.mjs',
+        'scripts/verify-vanos-daily.mjs',
     ];
     let texts = 0;
     const scan = (file, about = () => true) => {

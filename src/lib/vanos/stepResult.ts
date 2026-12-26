@@ -104,7 +104,11 @@ export interface StepRatio {
      *  test's own grid, one value per separate visit at this angle, and the reference visits (the
      *  car's own map) it is measured against. `rpm` and `ro` are the cell's; `ratio` needs three
      *  visits on each side. */
-    pass?: { cam: 'intake' | 'exhaust'; cell: { rpm: number; ro: number }; visits: PassVisit[]; baseVisits: number };
+    pass?: {
+        cam: 'intake' | 'exhaust'; cell: { rpm: number; ro: number }; visits: PassVisit[]; baseVisits: number;
+        /** The car's own angle at the cell when this was measured, °KW: what the ratio is against. */
+        car?: number;
+    };
 }
 
 export interface PassVisit { ratio: number; samples: number; bankRatios?: number[] }

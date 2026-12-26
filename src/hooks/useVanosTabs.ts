@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CamTest } from '@/hooks/useCamTest';
 import type { CamPlan } from '@/lib/vanos/camController';
-import { compareTest, fillView, followPlanFor, orderTestCells, planFor, testFillView, TEST_MATCH, type OrderedTestCell, type StepComparison } from '@/lib/vanos/estimateV2';
+import { compareTest, fillView, followPlanFor, orderTestCells, planFor, testFillView, TEST_MATCH, type OrderedTestCell, type StepComparison, type TestSource } from '@/lib/vanos/estimateV2';
+import { drivenSource, drivenTestCells, isDriven, orderDriven, planGroup } from '@/lib/vanos/drivenCells';
 import type { TodaysChecks } from '@/lib/vanos/checks';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
@@ -149,16 +150,44 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
         const h = setInterval(read, 1000);
         return () => clearInterval(h);
     }, [active, camTest]);
-    const compared: StepComparison[] = useMemo(() => (est ? compareTest(est, vsSim(held)) : []), [est, held, vsSim]);
-    const cells = est?.test.cells ?? [];
     /**
      * Step 0's list of "today's checks" (BASELINE computes it from the driven region and the
      * simulation's cells and hands it up). A plan is made from that list, not from the file's cells
-     * alone (design §3.4 → §3.5): `order` is the file's test cells in driving order, part load first
-     * and full load last, each with whether today's driving reaches it.
+     * alone (design §3.4 → §3.5): `order` is the test cells in driving order, part load first and
+     * full load last, each with whether today's driving reaches it.
      */
     const [today, setToday] = useState<TodaysChecks | null>(null);
-    const order: OrderedTestCell[] = useMemo(() => (est ? orderTestCells(est, today) : []), [est, today]);
+    // Where the car was driven and the simulation has no cell (design D8): cells of their own, on
+    // the map's breakpoints, their steps searched 5 degrees at a time from what was measured. Not
+    // while the simulation is another car's: nothing is measured then (design §3.1).
+    const maps = camTest.maps;
+    // What a plan goes by: the results measured on the tables the car holds now. One kept from
+    // before a write (useCamTest keeps them per car) is against another map and another kf_rf_soll;
+    // going by it, the cells a write had moved were taken as tested and left out of the next plan.
+    const heldNow = useMemo(() => (image0 ? onTable(held, image0) : held), [held, image0]);
+    const drivenCells = useMemo(
+        () => (today && matches !== false ? drivenTestCells(today.driven, heldNow) : []),
+        [today, matches, heldNow]);
+    /** What the test's screens and plans read: the simulation's cells and the driven ones, on the
+     *  simulation's grid — or, for a car with no simulation, the driven ones alone. */
+    const test: TestSource | null = useMemo(() => {
+        if (est) return { test: { ...est.test, cells: [...est.test.cells, ...drivenCells] }, results: est.results, maps: est.maps };
+        return maps ? drivenSource(maps, drivenCells) : null;
+    }, [est, maps, drivenCells]);
+    const compared: StepComparison[] = useMemo(() => (test ? compareTest(test, vsSim(held)) : []), [test, held, vsSim]);
+    const cells = test?.test.cells ?? [];
+    const order: OrderedTestCell[] = useMemo(() => {
+        const file = est ? orderTestCells(est, today) : [];
+        const driven = orderDriven(drivenCells, est?.test.cells.length ?? 0);
+        // Offered first, then the rest. Among the offered, part load comes before full load (design
+        // 0.13), so the driven cells, which are all part load, stand before the file's full-load ones.
+        const offered = file.filter(o => o.today.offered);
+        const fullLoad = (o: OrderedTestCell) => o.cell.ro >= TEST_MATCH.fullLoadRo;
+        return [
+            ...offered.filter(o => !fullLoad(o)), ...driven.filter(o => o.today.offered), ...offered.filter(fullLoad),
+            ...file.filter(o => !o.today.offered), ...driven.filter(o => !o.today.offered),
+        ];
+    }, [est, today, drivenCells]);
     const cellIndex = ftCell !== null && ftCell < cells.length ? ftCell : order[0]?.index ?? 0;
     /** The cells the screen lists without being asked for all of them: the ones offered today (a
      *  file with generated cells has a few hundred), or the first few in order while none is, and
@@ -176,17 +205,21 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
      * A part-load cell gives its cam's ONE plan (design 0.13): every part-load cell of that cam
      * today's driving reaches, followed as a copy of the map (estimateV2 `followPlanFor`) — until
      * the first road run has passed on this car, the same range with no angle changed, which is
-     * that run. A full-load cell gives its own steps at a fixed angle, as before.
+     * that run. The simulation's cells and the driven ones are two plans (`planOf`). A full-load
+     * cell gives its own steps at a fixed angle, as before.
      */
+    const planOf = useCallback((cam: 'intake' | 'exhaust', referenceOnly: boolean): { plan: CamPlan; from: 'simulation' | 'driving' } | null => {
+        const group = planGroup(order, cam, heldNow);
+        const source = group?.from === 'driving' ? (maps ? drivenSource(maps, group.cells) : null) : est;
+        if (!group || !source) return null;
+        const m = maps?.[cam];
+        return { from: group.from, plan: followPlanFor(source, cam, group.cells, { referenceOnly, carMap: (rpm, ro) => (m ? vanosMapTarget(m, rpm, ro) : null) }) };
+    }, [order, heldNow, maps, est]);
     const takePlan = (i: number): boolean => {
-        const cell = est?.test.cells[i];
-        if (!est || !cell || matches === false || !order.find(o => o.index === i)?.today.offered) return false;
-        const plan = cell.ro < TEST_MATCH.fullLoadRo
-            ? followPlanFor(est, cell.cam, order.filter(o => o.today.offered).map(o => o.cell), {
-                referenceOnly: !camTest.followChecked,
-                carMap: (rpm, ro) => { const m = camTest.maps?.[cell.cam]; return m ? vanosMapTarget(m, rpm, ro) : null; },
-            })
-            : planFor(est, cell);
+        const cell = cells[i];
+        if (!cell || matches === false || !order.find(o => o.index === i)?.today.offered) return false;
+        const plan = cell.ro < TEST_MATCH.fullLoadRo ? planOf(cell.cam, !camTest.followChecked)?.plan : est && !isDriven(cell) ? planFor(est, cell) : null;
+        if (!plan) return false;
         setDraft(prev => ({ id: (prev?.id ?? 0) + 1, plan, rpm: cell.rpm, ro: cell.ro, leftOut: plan.leftOut ?? [] }));
         return true;
     };
@@ -217,7 +250,7 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     return {
         v1, sim, fill, testFill, matches, match, elsewhere, earlier, stepsVsSim, settings, setting, tables,
         map, setMap, view, mapView,
-        ftCell: cellIndex, setFtCell, held, compared, draft, takePlan, today, setToday, order, listed,
+        ftCell: cellIndex, setFtCell, held, compared, draft, takePlan, planOf, today, setToday, order, listed, test,
         diff, setDiff, actual, diffView,
     };
 }

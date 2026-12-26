@@ -2,7 +2,7 @@ import type { AfterWrite } from '@/lib/vanos/afterWrite';
 import type { Cam } from '@/lib/vanos/camCommand';
 import { readRfAxes, readRfGrid, readVanosAxes, type ChangePlan, type ChangeTable, type VanosAxes } from '@/lib/vanos/change';
 import { degKwToDisplay, displayToDegKw } from '@/lib/vanos/estimate';
-import { TEST_MATCH, type TestCell, type VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import { TEST_MATCH, type TestCell, type TestSource, type VanosEstimateV2 } from '@/lib/vanos/estimateV2';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import { banksAgree, WRITE_GATE, type WriteGate } from '@/lib/vanos/writeGate';
@@ -37,8 +37,11 @@ const pct = (ratio: number) => (ratio - 1) * 100;
 /** A step's own runs, %: a visit each for part load, the step itself otherwise. */
 const runsOfStep = (s: StepRatio): number[] => (s.pass ? s.pass.visits.map(v => pct(v.ratio)) : s.ratio === null ? [] : [pct(s.ratio)]);
 
+/** The test's cells: a simulation file's, with the driven ones (useVanosTabs `test`). */
+type Cells = Pick<TestSource, 'test'>;
+
 /** The steps of a test cell: only its cam commanded, counted for this cell or held nearest to it. */
-function stepsOf(est: VanosEstimateV2, steps: readonly StepRatio[], cell: TestCell): StepRatio[] {
+function stepsOf(est: Cells, steps: readonly StepRatio[], cell: TestCell): StepRatio[] {
     const other: Cam = cell.cam === 'intake' ? 'exhaust' : 'intake';
     const full = isFullLoad(cell.ro);
     const nearest = (rpm: number) => !est.test.cells.some(c => c.cam === cell.cam && isFullLoad(c.ro) === full
@@ -70,7 +73,7 @@ function whyNot(cell: TestCell, step: StepRatio, gate: WriteGate): WhyNot {
  * angle, is `list`'s to say (lib/vanos/writePick.ts: the write is made from it and the assistant
  * reads it); this only adds why the others are not, by kind, and the cells the list does not hold.
  */
-export function resultCells(est: VanosEstimateV2, steps: readonly StepRatio[], list: readonly WriteCell[], gateOf: (s: StepRatio) => WriteGate): ResultCell[] {
+export function resultCells(est: Cells, steps: readonly StepRatio[], list: readonly WriteCell[], gateOf: (s: StepRatio) => WriteGate): ResultCell[] {
     return est.test.cells.flatMap((cell): ResultCell[] => {
         const base = { cell, cam: cell.cam, rpm: cell.rpm, ro: cell.ro };
         const go = list.find(c => c.ok && c.cam === cell.cam && sameCell(c, cell));
@@ -102,11 +105,11 @@ export interface AngleRow {
 }
 
 /** Each angle of a cell's test: what was simulated, what was measured, and how often. */
-export function angleRows(est: VanosEstimateV2, cell: TestCell, steps: readonly StepRatio[]): AngleRow[] {
+export function angleRows(est: Cells, cell: TestCell, steps: readonly StepRatio[]): AngleRow[] {
     const mine = stepsOf(est, steps, cell);
     const base = Math.max(0, ...mine.map(s => (s.pass ? s.pass.baseVisits : s.baseN > 0 ? 1 : 0)));
     const car = cell.car_angles[cell.cam];
-    const tests = cell.steps.filter(s => s.role === 'test').map((s): AngleRow => {
+    const tests = [...cell.steps, ...(cell.tried ?? [])].filter(s => s.role === 'test').map((s): AngleRow => {
         const kw = displayToDegKw(cell.cam, s.angle_display);
         const runs = mine.filter(m => Math.abs(m[cell.cam]! - kw) <= TEST_MATCH.angleDeg).flatMap(runsOfStep);
         const m = mean(runs);
@@ -187,7 +190,7 @@ export interface AfterView {
 
 /** The simulation's air change when a cam goes from one angle to another at a cell, %. Its test steps
  *  are against the car's own angle; between two of them the line, outside them nothing. */
-export function simChange(est: VanosEstimateV2, cam: Cam, rpm: number, ro: number, fromKw: number, toKw: number): number | null {
+export function simChange(est: Cells, cam: Cam, rpm: number, ro: number, fromKw: number, toKw: number): number | null {
     const cell = est.test.cells.find(c => c.cam === cam && sameCell(c, { rpm, ro }));
     if (!cell) return null;
     const line = [{ at: cell.car_angles[cam], pct: 0 }, ...cell.steps.flatMap(s => (s.role === 'test' && s.expected ? [{ at: s.angle_display, pct: (s.expected.min_pct + s.expected.max_pct) / 2 }] : []))]
@@ -205,7 +208,7 @@ export function simChange(est: VanosEstimateV2, cam: Cam, rpm: number, ro: numbe
 }
 
 /** afterWrite.ts's result as the screen shows it; null while the drive reached none of the cells. */
-export function afterView(est: VanosEstimateV2, r: AfterWrite): AfterView | null {
+export function afterView(est: Cells, r: AfterWrite): AfterView | null {
     const cells = r.cells.flatMap(c => {
         if (c.airPct === null) return [];
         // The map's breakpoint (RO 10.9985) under the simulation's name for it (RO 11).

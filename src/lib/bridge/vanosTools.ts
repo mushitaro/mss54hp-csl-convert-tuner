@@ -34,7 +34,7 @@
 import { APP_CONFIG } from '@/config/constants';
 import type { MapAxes } from '@/lib/vanos/drivenRegion';
 import { buildBaseline, tierRun, MODEL_GATE_UNCHECKED, type BaselineRun, type VanosRunInput } from '@/lib/vanos/baseline';
-import { todaysChecks } from '@/lib/vanos/checks';
+import { NO_FILL, todaysChecks } from '@/lib/vanos/checks';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { markExcluded, readExcluded } from '@/lib/vanos/excluded';
 import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
@@ -169,8 +169,8 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
  *  2026-12-23: the assistant leads, the driver says yes). */
 const STEP_DO: Record<FlowStep, string> = {
     bin: 'No BIN yet: connect (tuner_connect); reading the BIN is on the screen.',
-    simulation: 'No simulation for this car yet: it is made on the PC at home and arrives by SYNC.',
     mismatch: 'The simulation is not this car\'s. Say what differs (flow.mismatch.words). No test can be started.',
+    patch: 'A patch the VANOS test needs is not in the car. Read flow.patches.words aloud (it names what is in and what is missing) and ask once whether to turn the missing ones on and show WRITE. After a yes, call tuner_prepare_write with confirmed: true for each missing one: what "patch" for PATCH or TANK VENT (one switch writes both), what "wot_th" for WOT TH. A person presses WRITE. After the write: key off, 10 s, key on, tuner_connect.',
     record: 'No driving recorded yet: propose recording an ordinary drive (tuner_start_log), then tuner_vanos_coverage.',
     idleTest: 'Propose the parked test: tuner_vanos_prepare, read `readOut` and `ask` aloud, wait for a yes, then tuner_vanos_start with confirmed: true.',
     idleRetry: 'The parked test was slow once. tuner_vanos_prepare makes the second try (the other way of letting go); read it out and wait for a yes.',
@@ -178,8 +178,8 @@ const STEP_DO: Record<FlowStep, string> = {
     unplugCheck: 'One more check while parked: tuner_vanos_prepare, read it out, wait for a yes, tuner_vanos_start. Then the driver pulls the cable, waits 5 s, puts it back and says so; call tuner_connect.',
     unplugFailed: 'The DME kept holding the cam after the cable was pulled: no road test on this car. Say so; offer to save and to note it for the desk.',
     followCheck: 'Propose the driving test (no angle is changed): tuner_vanos_prepare, read it out, wait for a yes, tuner_vanos_start with confirmed: true.',
-    measure: 'Propose the measurement: tuner_vanos_prepare, read it out, wait for a yes, tuner_vanos_start with confirmed: true. While driving, "next" is tuner_vanos_next.',
-    nothingToday: 'No cell of the simulation is inside today\'s driving: propose recording more of the usual road.',
+    measure: 'Propose the measurement: tuner_vanos_prepare, read it out, wait for a yes, tuner_vanos_start with confirmed: true. While driving, "next" is tuner_vanos_next. When prepared.cellsFrom is "driving", the cells are points of the car\'s own map where it was driven and the simulation has no value: the app changes the angle 5 degrees at a time and goes one step further, in the next measurement, only where the car measured more air.',
+    nothingToday: 'The recorded driving gave no cell to measure (no steady pass through any point): propose recording more of the usual road.',
 };
 
 function idleBrief(rec: IdleRecord | null) {
@@ -189,14 +189,13 @@ function idleBrief(rec: IdleRecord | null) {
             way: t.way, releasedBy: t.releasedBy, backAfterS: t.rungS === null ? null : r1(t.rungS),
             dmeReleasedAfterS: t.dmeReleaseS === null ? null : r1(t.dmeReleaseS), camMovedBackInS: t.camMoveS === null ? null : r1(t.camMoveS),
         })),
-        vanosAdaptationsCleared: rec.adaptationsClearedAt !== null,
         ...(rec.unplug ? { cablePulled: { dmeLetGo: rec.unplug.released } } : {}),
     };
 }
 
 const preparedBrief = (p: Prepared) => ({
     what: p.kind, cam: p.cam, ...(p.cells ? { cells: p.cells } : {}), ...(p.stages.length ? { changesDeg: p.stages } : {}), ...(p.fullLoad ? { fullLoad: true } : {}),
-    ...(p.kind === 'idleTest' ? { clearsVanosAdaptations: p.clearsAdaptations, letsGoBy: p.way } : {}),
+    ...(p.kind === 'idleTest' ? { letsGoBy: p.way } : {}), ...(p.from ? { cellsFrom: p.from } : {}),
     readOut: p.says, ask: p.ask,
 });
 
@@ -208,9 +207,13 @@ function flowOf(v: VanosBridge): Record<string, unknown> {
     const p = f.prepared();
     const undone = f.undone();
     const last = f.last();
+    const patches = f.patches();
     return {
         flow: {
             step, do: STEP_DO[step], facts: f.facts(),
+            // Which patches the car carries. Say `words` once at the start of the VANOS work, also
+            // when nothing is missing (owner, 2026-12-26: the patch state was never said).
+            ...(patches ? { patches } : {}),
             ...(m ? {
                 // Same / different / not known only: the VIN itself never leaves the tab.
                 mismatch: { matches: m.matches, vin: m.vin === null ? 'not known' : m.vin ? 'same' : 'different', vanosCells: m.vanos.length, veCells: m.ve.length, axes: m.axes, veComparable: m.veKnown, ...(m.matches ? {} : { words: mismatchWords(m) }) },
@@ -255,11 +258,25 @@ function airAfterWriteOf(v: VanosBridge): Record<string, unknown> {
 
 const CHECK_WHY = 'Points half-way from each VANOS cell the last write changed to its neighbouring breakpoints: the cam moves part of the way there and the fuel is a straight line between breakpoints, which the air need not follow. The cell was measured; these were not. They are read from ordinary driving that passes through them (nobody can hold an opening on the road, and nobody is asked to); tuner_vanos_coverage then gives the lambda integrator there, against its value before the write when that session drove it. Say what it read and by how much it moved; do not say it is fixed.';
 
+/** The coverage in one sentence to say: what can be measured, and where the cells come from. */
+function coverageWords(hasSim: boolean, possible: number, notPossible: number, drivenIn: number, drivenEx: number): string {
+    const driven = drivenIn || drivenEx ? `シミュレーションの無い所で、走行データのあるセルは、吸気 ${drivenIn}・排気 ${drivenEx} です。カム角を 5° ずつ変えて測定します。` : '';
+    if (!hasSim) return driven || 'この車のシミュレーションはまだありません。走行データのあるセルも、まだありません。いつもの道を走って記録します。';
+    const sim = possible ? `シミュレーションのあるセルのうち、今回の走行データで測定できるのは ${possible} セルです。`
+        : notPossible ? `今回の走行データは、シミュレーションを計算した範囲の外です（シミュレーションのある ${notPossible} セルは、どれも測定できません）。` : '';
+    return `${sim}${driven}` || '測定できるセルは、まだありません。いつもの道を走って記録します。';
+}
+
 export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } = {}): Promise<Record<string, unknown>> {
     const { runs, baseline } = await baselineOf(v);
     const est = v.checkCells();
     const max = Math.max(1, Math.min(60, opts.maxRows ?? 12));
-    const today = est ? todaysChecks(est, baseline, AXES, { maps: v.maps?.() ?? null }) : null;
+    // A car with no simulation has its driving read too: its cells are the driven ones (design D8).
+    const today = baseline.included.length ? todaysChecks(est ?? NO_FILL, baseline, AXES, { maps: v.maps?.() ?? null }) : null;
+    // The driven cells today's driving can measure; the ones a simulation's cell beside them blocks
+    // today are counted apart (they stay on the screen).
+    const driven = (today?.driven ?? []).filter(d => !d.notSteady);
+    const blocked = (today?.driven ?? []).filter(d => d.notSteady);
     // The same list the FIELD TEST screen hands up: a test can then be prepared by voice.
     v.setToday?.(today);
     const egt = egtNotice(baseline.exhaustTemp, STOP_LIMITS.egtMaxC);
@@ -287,7 +304,15 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
             notPossibleCount: today.notPossible.length,
             proposals: today.proposals.slice(0, max).map(p => ({ ...cell(p.cell), gear: p.gear, expectedRpmPerS: p.expectedRpmPerS })),
             wanted: today.wanted,
-        } : { checks: 'No simulation file is loaded on the VANOS tab, so there is nothing to check against yet.' }),
+            // Where the car was driven and the simulation has no cell: points of the cam's own map,
+            // measured 5 degrees at a time (the simulation gives no value there).
+            drivenWithoutSimulation: driven.slice(0, max).map(d => ({ cam: d.cam, rpm: d.rpm, ro: d.ro, visitsInThisRecord: d.visitsSeen })),
+            drivenWithoutSimulationCount: { intake: driven.filter(d => d.cam === 'intake').length, exhaust: driven.filter(d => d.cam === 'exhaust').length },
+            // Driven steadily, and not measurable today: a simulation's cell beside it stays at the
+            // car's angle in the plan, and the cam cannot follow from one to the other.
+            ...(blocked.length ? { drivenNotMeasurableTodayCount: { intake: blocked.filter(d => d.cam === 'intake').length, exhaust: blocked.filter(d => d.cam === 'exhaust').length } } : {}),
+            words: coverageWords(!!est, today.possible.length, today.notPossible.length, driven.filter(d => d.cam === 'intake').length, driven.filter(d => d.cam === 'exhaust').length),
+        } : { checks: 'No driving is recorded in this session yet.' }),
         ...(w && readings ? {
             checkAfterWrite: {
                 writtenAt: w.at,
@@ -409,9 +434,9 @@ export async function vanosPrepare(v: VanosBridge, args: { what?: string; cam?: 
     if (args.what && args.what !== 'next' && !kind) throw new Error(`what is one of: next, ${Object.keys(KINDS).join(', ')}.`);
     if (args.cam !== undefined && args.cam !== 'intake' && args.cam !== 'exhaust' && args.cam !== 'full') throw new Error('cam is intake, exhaust or full (the next full-load cell).');
     // The recorded driving, read the way the screen reads it, when no screen has yet.
-    if (!f.facts().hasDriving && v.loadRuns && v.checkCells()) {
+    if (!f.facts().hasDriving && v.loadRuns) {
         const { baseline } = await baselineOf(v);
-        if (baseline.included.length) v.setToday?.(todaysChecks(v.checkCells()!, baseline, AXES, { maps: v.maps?.() ?? null }));
+        if (baseline.included.length) v.setToday?.(todaysChecks(v.checkCells() ?? NO_FILL, baseline, AXES, { maps: v.maps?.() ?? null }));
         await new Promise(r => setTimeout(r, 0));
     }
     const out = f.prepare(kind, args.cam as CamChoice | undefined);

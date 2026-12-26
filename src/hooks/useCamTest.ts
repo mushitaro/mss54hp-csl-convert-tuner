@@ -36,6 +36,29 @@ const IGNITION_KEYS = ['ignitionAngle1', 'ignitionAngle2', 'ignitionAngle3', 'ig
 /** Per car: { [carKey]: IdleRecord }. Version 2 held one hand-confirmed record (① – ④ ticked on
  *  the screen); it was never made on a car and is dropped. */
 const IDLE_TEST_KEY = 'tuner.vanos.idleTest.v3';
+/**
+ * Per car: { [carKey]: { results, followed } } — the part-load results that have a value, and the
+ * angles of each cell a test has been run at (with or without a value), kept when a plan stops and
+ * when a record ends. Until 2026-12-26 both lived only as long as the page: the cells a drive gives
+ * (design D8) are searched 5 degrees a measurement, one ordinary drive holds about one measurement,
+ * and each new page started the search again at the first step.
+ */
+const PASS_RESULTS_KEY = 'tuner.vanos.passResults.v1';
+const samePass = (a: StepRatio, b: StepRatio) => !!a.pass && !!b.pass && a.pass.cam === b.pass.cam && (a.table ?? null) === (b.table ?? null)
+    && a.rpm === b.rpm && a.ro === b.ro && Math.abs((a[a.pass.cam] ?? NaN) - (b[b.pass.cam] ?? NaN)) < 0.06;
+interface Followed { table: string | null; cam: Cam; rpm: number; ro: number; angle: number; step: number }
+interface KeptPasses { results: StepRatio[]; followed: Followed[] }
+const followedKey = (f: Followed) => `${f.table}|${f.cam}|${f.rpm}|${f.ro}|${Math.round(f.angle * 10) / 10}`;
+function readKept(carKey: string): KeptPasses {
+    try {
+        const all = JSON.parse(localStorage.getItem(PASS_RESULTS_KEY) ?? '{}') as Record<string, Partial<KeptPasses>>;
+        const mine = all[carKey];
+        return {
+            results: Array.isArray(mine?.results) ? mine.results.filter(r => !!r.pass && typeof r.ratio === 'number') : [],
+            followed: Array.isArray(mine?.followed) ? mine.followed.filter(f => typeof f.rpm === 'number' && typeof f.angle === 'number') : [],
+        };
+    } catch { return { results: [], followed: [] }; }
+}
 /** Per car: { [carKey]: FollowCheckRecord } — the first road run (design 0.13 §3.5). */
 const FOLLOW_CHECK_KEY = 'tuner.vanos.followCheck.v1';
 /** Earlier records: one for the whole browser (until 2026-12-21), then the hand-confirmed one. */
@@ -64,8 +87,6 @@ export interface IdleTry {
 /** What the parked test has found about one car. */
 export interface IdleRecord {
     tries: IdleTry[];
-    /** When the VANOS adaptations were cleared for the test (once, before the first try). */
-    adaptationsClearedAt: string | null;
     /** The cable pulled while the cam was held: whether the DME had let go when the app looked
      *  again, and how long after the pull that was. Asked only of a car that lets go by ending the
      *  diagnostic mode (see `needsUnplugCheck`). */
@@ -186,6 +207,10 @@ class CamTestHost {
     /** The samples taken while following a copy (passResult.ts reads the part-load results off
      *  them), the plan they belong to, and when the last one came (the record's period). */
     private followSamples: PassSample[] = [];
+    /** The part-load results of earlier pages on this car (PASS_RESULTS_KEY), and of samples that
+     *  have left the buffer. A result this page measures takes the place of the kept one. */
+    private kept: StepRatio[] = [];
+    private carKey: string | null = null;
     private planSeq = 0;
     private followPeriods: number[] = [];
     private lastFollowAt: number | null = null;
@@ -291,6 +316,41 @@ class CamTestHost {
      *  will be pulled). Null when the flow gives it up before a plan was armed. */
     beginIdle(run: IdleTry['way'] | 'unplug' | null) { this.idleRun = run; this.idleArrived = false; this.lastTry = null; }
 
+    /** The car this page is on: its kept part-load results are read once. */
+    setCarKey(carKey: string | null) {
+        if (carKey === this.carKey) return;
+        this.carKey = carKey;
+        const was = carKey ? readKept(carKey) : { results: [], followed: [] };
+        this.kept = was.results;
+        for (const f of was.followed) if (!this.followed.has(followedKey(f))) this.followed.set(followedKey(f), f);
+    }
+    /** This page's part-load results that have a value, over the kept ones they replace. */
+    private withKept(passes: readonly StepRatio[]): StepRatio[] {
+        const mine = passes.filter(p => p.ratio !== null);
+        return [...this.kept.filter(k => !mine.some(p => samePass(p, k))), ...mine];
+    }
+    /** Writes the results that have a value to the car's record (a plan stopped, a record ended, a
+     *  stretch was taken back or put back). Rebuilt from the kept ones and this page's samples each
+     *  time, so taking a stretch back takes its result back too. */
+    keepResults() {
+        if (!this.carKey) return;
+        try {
+            const all = JSON.parse(localStorage.getItem(PASS_RESULTS_KEY) ?? '{}') as Record<string, KeptPasses>;
+            all[this.carKey] = { results: this.withKept(this.passes()), followed: [...this.followed.values()] };
+            localStorage.setItem(PASS_RESULTS_KEY, JSON.stringify(all));
+        } catch { /* private mode: the results stay for this page only */ }
+    }
+    /** The part-load results of this page's samples. Read on a timer by three screens and by every
+     *  status the assistant asks for, over up to 20,000 samples: computed once per new sample. */
+    private passCache: { n: number; last: PassSample | undefined; undone: string; out: StepRatio[] } | null = null;
+    private passes(): StepRatio[] {
+        const n = this.followSamples.length, last = this.followSamples[n - 1], undone = this.undoneStretches.join('|');
+        const c = this.passCache;
+        if (c && c.n === n && c.last === last && c.undone === undone) return c.out;
+        const out = passResults(this.counted());
+        this.passCache = { n, last, undone, out };
+        return out;
+    }
     /** The samples results are read from: all but the stretches taken back. */
     private counted(): PassSample[] {
         return this.undoneStretches.length ? this.followSamples.filter(s => !this.undoneStretches.includes(s.stretch)) : this.followSamples;
@@ -387,7 +447,11 @@ class CamTestHost {
                     cam: tick.cam, stretch: `${this.planSeq}:${tick.engagement}`, step: tick.step, stage: tick.stage, tracking: tick.tracking, delta: tick.delta,
                     cell: tick.counted && tick.cell ? { rpm: tick.cell.rpm, ro: tick.cell.ro, angle: cellAngle(tick.cell, tick.stage), car: tick.cell.car } : null,
                 });
-                if (this.followSamples.length > 20000) this.followSamples.splice(0, this.followSamples.length - 20000);
+                if (this.followSamples.length > 20000) {
+                    // What the oldest samples gave is kept as a result before they leave.
+                    this.kept = this.withKept(this.passes());
+                    this.followSamples.splice(0, this.followSamples.length - 20000);
+                }
             }
         } else this.lastFollowAt = null;
         if (state && stft.length && typeof s.rpm === 'number' && typeof s.rawLoad === 'number') {
@@ -428,7 +492,7 @@ class CamTestHost {
      * left one angle of one place with no counted sample: the table showed the place's other angle
      * and nothing for this one).
      */
-    private followed = new Map<string, { table: string | null; cam: Cam; rpm: number; ro: number; angle: number; step: number }>();
+    private followed = new Map<string, Followed>();
     private followedAt = '';
     private noteFollowed(cam: Cam, stage: number, step: number) {
         const at = `${this.planSeq}:${stage}:${this.table}`;
@@ -437,21 +501,21 @@ class CamTestHost {
         for (const c of this.controller.state.plan?.follow?.cells ?? []) {
             const angle = cellAngle(c, stage);
             if (Math.abs(angle - c.car) <= PASS_RESULT_DEFAULTS.angleDeg) continue;
-            const k = `${this.table}|${cam}|${c.rpm}|${c.ro}|${Math.round(angle * 10) / 10}`;
-            if (!this.followed.has(k)) this.followed.set(k, { table: this.table, cam, rpm: c.rpm, ro: c.ro, angle, step });
+            const f: Followed = { table: this.table, cam, rpm: c.rpm, ro: c.ro, angle, step };
+            if (!this.followed.has(followedKey(f))) this.followed.set(followedKey(f), f);
         }
     }
     /** Held and pulled steps (stepResult.ts), then the part-load results read by visits (passResult.ts),
      *  then a row for each followed angle of a place that no sample was counted for. */
     results(): StepRatio[] {
         const samples = this.counted();
-        const passes = passResults(samples);
+        const passes = this.passes();
         const none: StepRatio[] = [];
         if (this.followed.size) {
             const need = PASS_RESULT_DEFAULTS.minVisits;
             const refs = referenceVisits(samples);
             for (const f of this.followed.values()) {
-                if (passes.some(r => r.pass?.cam === f.cam && (r.table ?? null) === f.table && r.rpm === f.rpm && r.ro === f.ro && Math.abs((r[f.cam] ?? NaN) - f.angle) < 0.06)) continue;
+                if ([...passes, ...this.kept].some(r => r.pass?.cam === f.cam && (r.table ?? null) === f.table && r.rpm === f.rpm && r.ro === f.ro && Math.abs((r[f.cam] ?? NaN) - f.angle) < 0.06)) continue;
                 const base = refs.find(r => r.cam === f.cam && r.table === f.table && r.rpm === f.rpm && r.ro === f.ro)?.visits ?? 0;
                 const where = `${Math.round(f.rpm).toLocaleString('en-US')} rpm・RO ${f.ro}`;
                 none.push({
@@ -465,7 +529,10 @@ class CamTestHost {
                 });
             }
         }
-        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now()), ...passes, ...none];
+        // Kept results first: a row of this page for the same cell and angle that has no value yet
+        // (too few visits so far) stands after the kept one, and does not hide it.
+        const earlier = this.kept.filter(k => !passes.some(p => p.ratio !== null && samePass(p, k)));
+        return [...this.stepsDone, ...stepRatios(this.stepSamples, this.stepWindows, performance.now()), ...earlier, ...passes, ...none];
     }
     /** The samples taken while following, for a screen that shows the visits so far. */
     passSamples(): readonly PassSample[] { return this.counted(); }
@@ -536,7 +603,7 @@ function loadPerCar<T>(key: string): Record<string, T> {
     } catch { return {}; }
 }
 const loadIdleTests = () => loadPerCar<IdleRecord>(IDLE_TEST_KEY);
-const NO_IDLE: IdleRecord = { tries: [], adaptationsClearedAt: null, unplug: null };
+const NO_IDLE: IdleRecord = { tries: [], unplug: null };
 const loadFollowChecks = () => loadPerCar<FollowCheckRecord>(FOLLOW_CHECK_KEY);
 
 /**
@@ -558,6 +625,7 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
     const table = useMemo(() => (image ? tablesFingerprint(new Uint8Array(image)) : null), [image]);
     useEffect(() => { host.setTable(table); }, [host, table]);
     useEffect(() => { host.setMark(onMark); }, [host, onMark]);
+    useEffect(() => { host.setCarKey(carKey); }, [host, carKey]);
 
     const [state, setState] = useState<CamState>(() => ctl.state);
     const [followChecks, setFollowChecks] = useState<Record<string, FollowCheckRecord>>(loadFollowChecks);
@@ -612,7 +680,8 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
     /** The record's poll loop ended: `failure` null when someone stopped it, a message when the link did. */
     const onRecordEnd = useCallback((failure: string | null) => {
         if (failure) ctl.onLinkLost(); else ctl.onRecordEnded();
-    }, [ctl]);
+        host.keepResults();
+    }, [ctl, host]);
 
     /** The link dropped in the middle of a record (it may come back): whatever was held is let go
      *  by the DME, and the controller must not go on believing it holds an angle. */
@@ -620,8 +689,10 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
 
     const beginIdle = useCallback((run: IdleTry['way'] | 'unplug' | null) => { host.beginIdle(run); }, [host]);
     const lastIdleTry = useCallback(() => host.lastTry, [host]);
-    const undoLast = useCallback(() => host.undoLast(), [host]);
-    const restoreLast = useCallback(() => host.restoreLast(), [host]);
+    const undoLast = useCallback(() => { const u = host.undoLast(); host.keepResults(); return u; }, [host]);
+    const restoreLast = useCallback(() => { const u = host.restoreLast(); host.keepResults(); return u; }, [host]);
+    // A plan stopped: what it measured is kept for the next page on this car.
+    useEffect(() => { if (state.phase === 'stopped') host.keepResults(); }, [host, state.phase, state.stopReason]);
 
     const latest = useCallback(() => host.latest, [host]);
     const stepResults = useCallback(() => host.results(), [host]);
