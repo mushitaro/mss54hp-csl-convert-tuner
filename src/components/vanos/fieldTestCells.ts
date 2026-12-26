@@ -2,7 +2,8 @@ import type { Cam } from '@/lib/vanos/camCommand';
 import type { CamPlan } from '@/lib/vanos/camController';
 import type { TodaysChecks } from '@/lib/vanos/checks';
 import { degKwToDisplay, displayToDegKw } from '@/lib/vanos/estimate';
-import { TEST_MATCH, type OrderedTestCell, type StepComparison, type TestCell, type VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import { isDriven } from '@/lib/vanos/drivenCells';
+import { TEST_MATCH, type OrderedTestCell, type StepComparison, type TestCell, type TestSource } from '@/lib/vanos/estimateV2';
 import type { FollowSpec } from '@/lib/vanos/follow';
 
 /** What FIELD TEST and DIFFERENCE count and place on the one map of rpm by RO. Pure. */
@@ -11,10 +12,18 @@ export type CamChoice = Cam | 'full';
 
 export const isFullLoad = (ro: number) => ro >= TEST_MATCH.fullLoadRo;
 
-/** The map's lines: the simulation's own points, part load; full load is one line of its own. */
-export function gridAxes(est: VanosEstimateV2): { rpm: number[]; ro: number[] } {
+/**
+ * The map's lines: the simulation's own points at part load, and the points of `cam`'s own map
+ * where the car was driven and the simulation has no cell (the driven cells, design D8). Full load
+ * is one line of its own.
+ */
+export function gridAxes(est: TestSource, cam: Cam): { rpm: number[]; ro: number[] } {
     const uniq = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
-    return { rpm: uniq(est.results.rpm), ro: uniq(est.results.rows.map(r => r.ro).filter(ro => !isFullLoad(ro))) };
+    const driven = est.test.cells.filter(c => isDriven(c) && c.cam === cam);
+    return {
+        rpm: uniq([...est.results.rpm, ...driven.map(c => c.rpm)]),
+        ro: uniq([...est.results.rows.map(r => r.ro).filter(ro => !isFullLoad(ro)), ...driven.map(c => c.ro)]),
+    };
 }
 
 export const sameCell = (a: { rpm: number; ro: number }, b: { rpm: number; ro: number }) =>
@@ -48,13 +57,16 @@ export function nearestLine(axis: readonly number[], v: number): number {
     return best;
 }
 
-/** Steady passes the recorded driving made through a cell; 0 where it made none. */
-export function passesAt(today: TodaysChecks | null, rpm: number, ro: number): number {
-    return today?.possible.find(p => p.form === 'pass' && sameCell(p.cell, { rpm, ro }))?.visitsSeen ?? 0;
+/** Steady passes the recorded driving made through a cell (a simulated one, or a driven one of
+ *  `cam`'s map); 0 where it made none. */
+export function passesAt(today: TodaysChecks | null, rpm: number, ro: number, cam: Cam): number {
+    return today?.possible.find(p => p.form === 'pass' && sameCell(p.cell, { rpm, ro }))?.visitsSeen
+        ?? today?.driven.find(d => d.cam === cam && sameCell(d, { rpm, ro }))?.visitsSeen ?? 0;
 }
 
-/** How many part-load cells the driving gave a steady pass. */
-export const drivenCells = (today: TodaysChecks | null) => today?.possible.filter(p => p.form === 'pass').length ?? 0;
+/** How many part-load cells the driving gave a steady pass: the simulation's, and `cam`'s driven ones. */
+export const drivenCells = (today: TodaysChecks | null, cam: Cam) =>
+    (today?.possible.filter(p => p.form === 'pass').length ?? 0) + (today?.driven.filter(d => d.cam === cam).length ?? 0);
 
 const change = (cam: Cam, fromKw: number, toKw: number) => degKwToDisplay(cam, toKw) - degKwToDisplay(cam, fromKw);
 

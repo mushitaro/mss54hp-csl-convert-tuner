@@ -41,11 +41,11 @@ import type { LiveMeasurement } from '@/lib/dme-link/types';
 import { CAM_CONTROLLER_DEFAULTS, type CamPlan } from '@/lib/vanos/camController';
 import { isStorable, STOP_LIMITS, type Cam } from '@/lib/vanos/camCommand';
 import { degKwToDisplay } from '@/lib/vanos/estimate';
-import { followPlanFor, planFor, TEST_MATCH } from '@/lib/vanos/estimateV2';
+import { DRIVEN_SEARCH } from '@/lib/vanos/drivenCells';
+import { planFor, TEST_MATCH } from '@/lib/vanos/estimateV2';
 import { cellAngle } from '@/lib/vanos/follow';
 import { flowStep, type FlowFacts, type FlowStep } from '@/lib/vanos/flowStep';
 import { mismatchWords, type SimMatch } from '@/lib/vanos/match';
-import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
 
 export type FlowKind = 'idleTest' | 'unplugCheck' | 'followCheck' | 'measure';
 
@@ -63,6 +63,8 @@ export interface Prepared {
     stages: number[];
     /** A full-load cell: the cam is fixed at each angle, not made to follow the map. */
     fullLoad?: boolean;
+    /** A measurement over cells the app made from the driving, where the simulation has none (D8). */
+    from?: 'driving';
     /** The parked test only: how this try lets go. */
     way: IdleTry['way'] | null;
     /** The confirmation's sentences, as the assistant reads them out. The question follows. */
@@ -95,6 +97,9 @@ export interface FlowLive {
     cancel(): FlowOutcome;
     idle(): IdleRecord | null;
     mismatch(): SimMatch | null;
+    /** The patches the VANOS test needs: which the car carries, and the sentence that says so.
+     *  Null when no BIN is read. */
+    patches(): { inCar: string[]; missing: string[]; words: string } | null;
     undone(): UndoneStretch | null;
     undoLast(): UndoneStretch | null;
     restoreLast(): UndoneStretch | null;
@@ -119,6 +124,8 @@ export interface FlowArgs {
         /** Starts the record (the page's START). */
         start(): void;
     };
+    /** What the car's BIN carries of the patches the VANOS test needs; null when no BIN is read. */
+    patches: { patch: boolean; tankVent: boolean; wotTh: boolean } | null;
 }
 
 interface View { prepared: Prepared | null; running: FlowKind | null; unplug: UnplugPhase | null; last: FlowOutcome | null }
@@ -136,18 +143,33 @@ const sec = (s: number | null) => (s === null ? '—' : s.toFixed(1));
 const signed = (d: number) => (d === 0 ? '現在値' : `${d > 0 ? '+' : '−'}${Math.abs(d)}°`);
 
 /** The facts `flowStep` reads, from what the page's hooks already hold. */
-export function flowFacts(a: Pick<FlowArgs, 'camTest' | 'tabs' | 'hasBin'>): FlowFacts {
+export function flowFacts(a: Pick<FlowArgs, 'camTest' | 'tabs' | 'hasBin' | 'patches'>): FlowFacts {
     const cells = a.tabs.order.filter(o => o.today.offered && o.cell.ro < TEST_MATCH.fullLoadRo).length;
     return {
         hasBin: a.hasBin, hasSimulation: !!a.tabs.sim, matches: a.tabs.matches, hasDriving: a.tabs.today !== null,
+        patchesMissing: patchesMissing(a.patches),
         idle: a.camTest.idleState, unplugOwed: a.camTest.needsUnplugCheck, unplugFailed: a.camTest.unplugFailed, followChecked: a.camTest.followChecked, cells,
     };
+}
+
+/** The manifest's names of the patches the car does not carry (PATCH writes TANK VENT with it). */
+export function patchesMissing(p: FlowArgs['patches']): string[] {
+    if (!p) return [];
+    return [...(p.patch ? [] : ['PATCH']), ...(p.tankVent ? [] : ['TANK VENT']), ...(p.wotTh ? [] : ['WOT TH'])];
+}
+
+/** The patch step in the words to say: which are in the car and which are not. */
+export function patchWords(p: FlowArgs['patches']): string {
+    if (!p) return '';
+    const missing = patchesMissing(p);
+    const inCar = ['PATCH', 'TANK VENT', 'WOT TH'].filter(n => !missing.includes(n));
+    if (!missing.length) return 'PATCH、TANK VENT、WOT TH は、車に入っています。';
+    return `${missing.join('、')} が車に入っていません${inCar.length ? `（${inCar.join('、')} は入っています）` : ''}。VANOS のテストの前に、オンにして書き込みます。書き込むのは、画面の WRITE を押す人です。`;
 }
 
 /** Why nothing can be prepared at a step that is not a test, in the screen's words. */
 const NOT_A_TEST: Partial<Record<FlowStep, string>> = {
     bin: '車の BIN をまだ読んでいません。接続して、BIN を読んでください。',
-    simulation: 'この車のシミュレーションがまだありません。家の PC でシミュレーションをして、SYNC で受け取ってください。',
     record: '走行データがまだありません。いつもの道を走って記録してから、測定するセルを決めます。',
     releaseSlow: '停車中の動作テストで、指令を解除してからカムが元の角度に戻るまでが 2 回とも 1.5 秒より長かったので、走行中の測定には進めません。原因を調べたあと、動作テストをやり直せます。',
     unplugFailed: 'ケーブルを抜いても DME が指令を解除しなかったので、この車では走行中の測定に進めません。原因を調べたあと、ケーブルを抜いたときの確認をやり直せます。',
@@ -193,7 +215,7 @@ class FlowHost {
     get args(): FlowArgs | null { return this.a; }
     facts(): FlowFacts {
         return this.a ? flowFacts(this.a)
-            : { hasBin: false, hasSimulation: false, matches: null, hasDriving: false, idle: 'todo', unplugOwed: false, unplugFailed: false, followChecked: false, cells: 0 };
+            : { hasBin: false, hasSimulation: false, matches: null, patchesMissing: [], hasDriving: false, idle: 'todo', unplugOwed: false, unplugFailed: false, followChecked: false, cells: 0 };
     }
     get state(): View { return this.view; }
     subscribe(f: (v: View) => void): () => void { this.listeners.add(f); return () => { this.listeners.delete(f); }; }
@@ -234,7 +256,7 @@ class FlowHost {
         const step = flowStep(facts);
         const want: FlowKind | null = kind ?? (step === 'idleTest' || step === 'idleRetry' ? 'idleTest'
             : step === 'unplugCheck' ? 'unplugCheck' : step === 'followCheck' ? 'followCheck' : step === 'measure' ? 'measure' : null);
-        if (!want) return this.no(step === 'mismatch' && a.tabs.match ? mismatchWords(a.tabs.match) : NOT_A_TEST[step] ?? '次に行うテストがありません。');
+        if (!want) return this.no(step === 'mismatch' && a.tabs.match ? mismatchWords(a.tabs.match) : step === 'patch' ? patchWords(a.patches) : NOT_A_TEST[step] ?? '次に行うテストがありません。');
         if (!a.hasBin) return this.no(NOT_A_TEST.bin!);
         if (!a.camTest.hasCar) return this.no('セッションを開いてから始めてください。動作テストの結果は、車ごとに保存します。');
         this.tick();
@@ -261,8 +283,8 @@ class FlowHost {
         // The two road kinds: one plan per cam over the cells today's driving reaches.
         // A car that failed the pulled-cable check hears that first: nothing else it lacks matters.
         if (a.camTest.unplugFailed) return this.no(NOT_A_TEST.unplugFailed!);
-        if (!a.tabs.sim) return this.no(NOT_A_TEST.simulation!);
         if (a.tabs.match && !a.tabs.match.matches) return this.no(mismatchWords(a.tabs.match));
+        if (facts.patchesMissing.length) return this.no(patchWords(a.patches));
         if (a.tabs.today === null) return this.no(NOT_A_TEST.record!);
         if (!a.camTest.idlePassed) return this.no(a.camTest.unplugFailed ? NOT_A_TEST.unplugFailed! : a.camTest.needsUnplugCheck ? '先に、ケーブルを抜いたときの確認を行います。' : '先に、停車中の動作テストを行います。');
         if (want === 'measure' && !a.camTest.followChecked) return this.no('先に、走行中の動作テスト（カム角は変更しません）を行います。');
@@ -275,6 +297,7 @@ class FlowHost {
             if (want !== 'measure') return this.no('走行中の動作テストは、全開ではなく、ふだんの走行で行います。');
             const cell = offered.find(c => c.ro >= TEST_MATCH.fullLoadRo);
             if (!cell) return this.no('全開で測定できるセルが、まだありません。先に、同じ回転数の範囲を、ふだんの走行で測定します。');
+            if (!a.tabs.sim) return this.no('全開の測定は、シミュレーションのあるセルで行います。');
             const plan = planFor(a.tabs.sim.estimate, cell);
             const kw = plan.steps.map(s => s[cell.cam]);
             const stages = kw.map(v => (v === null || kw[0] === null ? 0 : Math.round(degKwToDisplay(cell.cam, v) - degKwToDisplay(cell.cam, kw[0]!))));
@@ -288,13 +311,11 @@ class FlowHost {
         const part = offered.filter(c => c.ro < TEST_MATCH.fullLoadRo);
         const which: Cam | null = cam ?? (part.some(c => c.cam === 'intake') ? 'intake' : part.some(c => c.cam === 'exhaust') ? 'exhaust' : null);
         if (!which) return this.no(NOT_A_TEST.nothingToday!);
-        const est = a.tabs.sim.estimate;
-        const map = a.camTest.maps?.[which];
-        const plan = followPlanFor(est, which, offered, {
-            referenceOnly: want === 'followCheck',
-            carMap: (rpm, ro) => (map ? vanosMapTarget(map, rpm, ro) : null),
-        });
-        const n = plan.follow?.cells.length ?? 0;
+        // One plan: the simulation's cells of the cam first, then the driven ones (useVanosTabs `planOf`).
+        const made = a.tabs.planOf(which, want === 'followCheck');
+        const plan = made?.plan ?? null;
+        const n = plan?.follow?.cells.length ?? 0;
+        if (!plan || !made) return this.no(`${CAM_JA[which]}カムには、いまの走行データの範囲で測定できるセルがありません。`);
         if (!n) return this.no(`${CAM_JA[which]}カムには、いまの走行データの範囲で測定できるセルがありません。`);
         if (want === 'followCheck') {
             return this.ready({
@@ -304,6 +325,21 @@ class FlowHost {
             });
         }
         const stages = stageChanges(plan);
+        if (made.from === 'driving') {
+            // Cells the simulation has none for (design D8): 5 degrees a step from the car's own
+            // angle, each cell in the direction its search is at (drivenCells.ts).
+            const last = Math.max(...plan.steps.map(s => s.stage ?? 0));
+            const dirs = (plan.follow?.cells ?? []).map(c => Math.sign(degKwToDisplay(which, cellAngle(c, last)) - degKwToDisplay(which, c.car)));
+            const mixed = dirs.some(d => d > 0) && dirs.some(d => d < 0);
+            const list = stages.map(d => (d === 0 ? '現在値' : mixed ? `±${Math.abs(d)}°` : signed(d)));
+            return this.ready({
+                kind: 'measure', cam: which, plan, cells: n, stages, way: null, from: 'driving',
+                says: `シミュレーションの無い ${n} セルを測定します。走行データのあるセルです。${CAM_JA[which]}カムの角度を、${list.join('、')}の順に変えます。`
+                    + `${mixed ? 'セルによって、変える向きが違います。' : ''}空気量が増えたセルは、次の測定でさらに ${DRIVEN_SEARCH.stepDeg}° 進めます。`
+                    + `異常があれば、自動で中止し、カム角を元に戻します。排気温度が ${STOP_LIMITS.egtMaxC} ℃ を超えたときも中止します。`,
+                ask: '始めていいですか',
+            });
+        }
         return this.ready({
             kind: 'measure', cam: which, plan, cells: n, stages, way: null,
             says: `${CAM_JA[which]}カムの角度を、${stages.map(signed).join('、')}の順に変えて、${n} セルを測定します。${someStopShort(plan) ? 'セルによっては、途中の角度までです。' : ''}`
@@ -522,8 +558,10 @@ export function useVanosFlow(args: FlowArgs) {
     // After every render: the sequences read what the page holds now.
     useEffect(() => { host.set(args); host.tick(); });
 
-    const { camTest, tabs, hasBin, connected } = args;
-    const facts = useMemo(() => flowFacts({ camTest, tabs, hasBin }), [camTest, tabs, hasBin]);
+    const { camTest, tabs, hasBin, connected, patches } = args;
+    const patchKey = patches ? `${patches.patch}${patches.tankVent}${patches.wotTh}` : '';
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `patches` is a new object each render; its three flags are the key
+    const facts = useMemo(() => flowFacts({ camTest, tabs, hasBin, patches }), [camTest, tabs, hasBin, patchKey]);
     const step = flowStep(facts);
 
     // The pulled-cable check goes on by what the link does, not by a press.
@@ -540,6 +578,12 @@ export function useVanosFlow(args: FlowArgs) {
         last: () => host.state.last,
         prepare: (kind, cam) => host.prepare(kind, cam), start: () => host.start(), cancel: () => host.cancel(),
         idle: () => host.args?.camTest.idle ?? null, mismatch: () => host.args?.tabs.match ?? null,
+        patches: () => {
+            const p = host.args?.patches ?? null;
+            if (!p) return null;
+            const missing = patchesMissing(p);
+            return { inCar: ['PATCH', 'TANK VENT', 'WOT TH'].filter(n => !missing.includes(n)), missing, words: patchWords(p) };
+        },
         undone: () => host.args?.camTest.undone ?? null,
         undoLast: () => host.args?.camTest.undoLast() ?? null, restoreLast: () => host.args?.camTest.restoreLast() ?? null,
     }), [host]);

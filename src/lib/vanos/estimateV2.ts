@@ -64,6 +64,14 @@ export interface TestCell {
     hold: string;
     car_angles: { intake: number; exhaust: number };
     steps: TestStep[];
+    /** Not in the file: a cell the app made from the car's own driving, where the simulation has
+     *  none (drivenCells.ts, design D8). Its steps carry no simulated value. */
+    source?: 'driving';
+    /** A driven cell whose search has ended in both directions. */
+    searched?: boolean;
+    /** A driven cell: angles measured earlier in the search that `steps` (the next plan) does not
+     *  pass through. Shown with the results; never planned from. */
+    tried?: TestStep[];
 }
 
 export interface ResultRow {
@@ -118,6 +126,17 @@ export interface VanosEstimateV2 {
     test: { what: string; move_max_ro: number; cells: TestCell[] };
     missing_runs: unknown[];
     limits: string[];
+}
+
+/**
+ * What a part-load plan and the test's screens read of a simulation: its test cells, the grid its
+ * results stand on, and the car's breakpoints around. A simulation file is one; so is what the
+ * car's own driving gives where no simulation reaches (drivenCells.ts `drivenSource`).
+ */
+export interface TestSource {
+    test: { move_max_ro: number; cells: TestCell[] };
+    results: { rpm: number[]; rows: { ro: number }[] };
+    maps: Record<Cam, { car: { x_axis: number[]; y_axis: number[] } }>;
 }
 
 export type V2Parse = { ok: true; estimate: VanosEstimateV2 } | { ok: false; errors: string[] };
@@ -286,7 +305,7 @@ const outside = (axis: readonly number[], v: number, side: -1 | 1, fallback: num
  * longer the one the file was computed on.
  */
 export function followPlanFor(
-    est: VanosEstimateV2, cam: Cam, offered: readonly TestCell[],
+    est: TestSource, cam: Cam, offered: readonly TestCell[],
     opts: { limits?: PlanLimits; referenceOnly?: boolean; fullLoadRo?: number; carMap?: (rpm: number, ro: number) => number | null | undefined } = {},
 ): CamPlan {
     const limits = opts.limits ?? CAM_CONTROLLER_DEFAULTS;
@@ -371,7 +390,7 @@ export function followPlanFor(
 /** Whether a test cell of the file is offered as a plan today, and why not when it is not. */
 export type TestCellToday =
     | { offered: true; form: 'pass' | 'pull'; gear: number | null }
-    | { offered: false; why: 'noBaseline' | 'notInResults' | NotPossibleReason; proposedGear: number | null };
+    | { offered: false; why: 'noBaseline' | 'notInResults' | 'searched' | NotPossibleReason; proposedGear: number | null };
 
 export interface OrderedTestCell { index: number; cell: TestCell; today: TestCellToday }
 
@@ -437,11 +456,11 @@ const matchesCell = (cell: TestCell, h: StepRatio) => {
  * cell's (`TEST_MATCH`), the cell's cam is at the step's angle and the other cam is on the map. The
  * reference steps get no verdict — they are what the others are measured against.
  */
-export function compareTest(est: VanosEstimateV2, held: readonly StepRatio[]): StepComparison[] {
+export function compareTest(est: Pick<TestSource, 'test'>, held: readonly StepRatio[]): StepComparison[] {
     const out: StepComparison[] = [];
     for (const cell of est.test.cells) {
         const other: Cam = cell.cam === 'intake' ? 'exhaust' : 'intake';
-        for (const st of cell.steps) {
+        for (const st of [...cell.steps, ...(cell.tried ?? [])]) {
             if (st.role !== 'test') continue;
             const kw = displayToDegKw(cell.cam, st.angle_display);
             const runs = held

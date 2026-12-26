@@ -10,7 +10,7 @@ import type { Cam } from '@/lib/vanos/camCommand';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 import { CHECK_DEFAULTS, type NotPossibleReason } from '@/lib/vanos/checks';
 import { degKwToDisplay } from '@/lib/vanos/estimate';
-import type { VanosEstimateV2 } from '@/lib/vanos/estimateV2';
+import type { TestSource } from '@/lib/vanos/estimateV2';
 import type { MismatchCell } from '@/lib/vanos/match';
 import type { SessionEstimate } from '@/lib/vanos/notebookEstimate';
 import type { CamTrace } from './camTrace';
@@ -52,7 +52,7 @@ const ENGAGEMENTS = 3;
 
 export default function VanosFieldTest({ view, tabs, camTest, estimates }: Props) {
     const t = FIELD_TEST_TEXT[useDialogLang()];
-    const est = tabs.sim?.estimate ?? null;
+    const est = tabs.test;
     return (
         <>
             <Pane>
@@ -64,15 +64,16 @@ export default function VanosFieldTest({ view, tabs, camTest, estimates }: Props
     );
 }
 
-interface ScreenProps { view: FieldTestView; tabs: VanosTabs; camTest: CamTest; est: VanosEstimateV2 | null; t: FieldTestText }
+/** `est` is what the test stands on: the simulation's cells and the driven ones (useVanosTabs `test`). */
+interface ScreenProps { view: FieldTestView; tabs: VanosTabs; camTest: CamTest; est: TestSource | null; t: FieldTestText }
 
 function Screen(p: ScreenProps) {
     const { view, t, est } = p;
     switch (view.screen) {
         case 'bin': return <Heading {...t.bin} />;
         case 'mismatch': return <MismatchScreen {...p} />;
-        case 'simulation': return <Heading {...t.simulation} />;
-        case 'record': return <><Heading {...t.record} />{est && <MapBox><Grid est={est} t={t} cell={() => ({ kind: 'driven', quiet: true })} /></MapBox>}</>;
+        case 'patch': return <Heading {...t.patch(view.flow.facts.patchesMissing)} />;
+        case 'record': return <><Heading {...t.record} />{est && <MapBox><Grid est={est} t={t} cam={camOf(view.choice)} cell={() => ({ kind: 'driven', quiet: true })} /></MapBox>}</>;
         case 'recording': return <RecordingScreen {...p} />;
         case 'idleTest': case 'idleRetry': case 'releaseSlow': case 'unplugCheck': case 'followCheck': return <CheckScreen {...p} />;
         case 'starting': return <DrivingHeading over={t.starting.over} mark="measuring" title={t.starting.title}><Sub>{t.starting.sub}</Sub></DrivingHeading>;
@@ -85,16 +86,19 @@ function Screen(p: ScreenProps) {
     }
 }
 
-/** The map, on the simulation's own points. `full` adds the full-load line under the others. */
-export function Grid({ est, t, cell, current, full = false, trace, onPress }: {
-    est: VanosEstimateV2; t: FieldTestText; full?: boolean;
+const camOf = (c: CamChoice): Cam => (c === 'full' ? 'intake' : c);
+
+/** The map, on the simulation's own points and the driven cells of `cam`. `full` adds the full-load
+ *  line under the others. */
+export function Grid({ est, t, cam, cell, current, full = false, trace, onPress }: {
+    est: TestSource; t: FieldTestText; cam: Cam; full?: boolean;
     cell: (rpm: number, ro: number) => CellLook;
     current?: { row: number; col: number } | null;
     /** While driving: the ring follows the engine. */
     trace?: CamTrace;
     onPress?: (rpm: number, ro: number) => void;
 }) {
-    const { rpm, ro } = gridAxes(est);
+    const { rpm, ro } = gridAxes(est, cam);
     const rows = full ? [...ro.map(String), t.cam.full] : ro.map(String);
     const roOf = (row: number) => (row < ro.length ? ro[row] : 100);
     const at = (row: number, col: number) => cell(rpm[col], roOf(row));
@@ -119,7 +123,7 @@ function RecordingScreen({ view, est, t }: ScreenProps) {
             <Heading {...t.recording} />
             {est && (
                 <>
-                    <MapBox><Grid est={est} t={t} trace={view.trace} cell={(rpm, ro) => { const n = passesAt(today, rpm, ro); return n ? { kind: 'passes', n } : { kind: 'driven', quiet: true }; }} /></MapBox>
+                    <MapBox><Grid est={est} t={t} cam={camOf(view.choice)} trace={view.trace} cell={(rpm, ro) => { const n = passesAt(today, rpm, ro, camOf(view.choice)); return n ? { kind: 'passes', n } : { kind: 'driven', quiet: true }; }} /></MapBox>
                     <div className="mt-3.5 shrink-0 max-[899px]:hidden"><Legend items={[{ look: { kind: 'passes', n: 3 }, text: t.recording.legend }]} /></div>
                 </>
             )}
@@ -130,7 +134,7 @@ function RecordingScreen({ view, est, t }: ScreenProps) {
 function CheckScreen({ view, t }: ScreenProps) {
     const { screen, flow, driving } = view;
     const sec = (s: number | null | undefined) => (typeof s === 'number' ? t.row.sec(s) : t.row.none);
-    const cells = t.row.drivingN(drivenCells(driving.today));
+    const cells = t.row.drivingN(drivenCells(driving.today, camOf(view.choice)));
     const last = flow.idleTries.at(-1);
     if (screen === 'idleRetry' || screen === 'releaseSlow') {
         const h = screen === 'releaseSlow' ? t.releaseSlow : typeof last?.rungS === 'number' ? t.idleRetry(last.rungS.toFixed(1)) : t.idleRetryUnseen;
@@ -222,7 +226,7 @@ function CellsScreen({ view, tabs, est, t }: ScreenProps) {
                     <Sub>{t.reason[reason].how}</Sub>
                 </div>
                 <MapBox>
-                    <Grid est={est} t={t} full={full} cell={(rpm, ro) => (
+                    <Grid est={est} t={t} cam={camOf(choice)} full={full} cell={(rpm, ro) => (
                         not.some(x => x.why === reason && sameCell(x.cell, { rpm, ro })) ? { kind: 'not' }
                             : go.some(c => sameCell(c, { rpm, ro })) ? { kind: 'value', text: '' } : { kind: 'empty' })} />
                 </MapBox>
@@ -261,11 +265,11 @@ function CellsScreen({ view, tabs, est, t }: ScreenProps) {
                 {none && <Sub>{t.nothingToday.sub}</Sub>}
             </div>
             <MapBox>
-                <Grid est={est} t={t} full={full} cell={(rpm, ro) => {
+                <Grid est={est} t={t} cam={camOf(choice)} full={full} cell={(rpm, ro) => {
                     const c = go.find(x => sameCell(x, { rpm, ro }));
                     const e = c && expectedAt(c);
                     if (c) return { kind: 'value', text: e ? signed(e.mid) : '', fresh: isNew(c) };
-                    return passesAt(today, rpm, ro) ? { kind: 'driven' } : { kind: 'empty' };
+                    return passesAt(today, rpm, ro, camOf(choice)) ? { kind: 'driven' } : { kind: 'empty' };
                 }} />
             </MapBox>
             <div className="mt-1.5 flex shrink-0 items-center justify-between gap-4 max-[899px]:mt-auto">
@@ -373,7 +377,7 @@ function DrivingScreen({ view, tabs, camTest, est, t }: ScreenProps) {
     const cell = (rpm: number, ro: number): CellLook => {
         if (full) { const n = isFullLoad(ro) ? pulls(rpm) : null; return n === null ? { kind: 'driven', quiet: true } : { kind: 'visits', n, need: needPulls }; }
         const p = progress?.places.find(x => sameCell(x, { rpm, ro }));
-        return p ? { kind: 'visits', n: p.visits, need: progress!.need } : passesAt(view.driving.today, rpm, ro) ? { kind: 'driven', quiet: true } : { kind: 'empty' };
+        return p ? { kind: 'visits', n: p.visits, need: progress!.need } : passesAt(view.driving.today, rpm, ro, cam) ? { kind: 'driven', quiet: true } : { kind: 'empty' };
     };
     const count = !full && progress ? { text: `${progress.enough} / ${progress.places.length}`, unit: t.cells } : null;
     const undone = view.flow.undone;
@@ -414,7 +418,7 @@ function DrivingScreen({ view, tabs, camTest, est, t }: ScreenProps) {
     return (
         <>
             {heading}
-            <MapBox><Grid est={est} t={t} full={full} cell={cell} trace={view.recording && screen !== 'returning' && screen !== 'lost' && !over_ ? view.trace : undefined} /></MapBox>
+            <MapBox><Grid est={est} t={t} cam={cam} full={full} cell={cell} trace={view.recording && screen !== 'returning' && screen !== 'lost' && !over_ ? view.trace : undefined} /></MapBox>
             {over_
                 ? <div className="mt-4 shrink-0 max-[899px]:hidden"><Sub>{!check && measuredTo ? t.upTo(measuredTo) : ''}{hasResult(plan, at) ? t.save : t.saveOnly}</Sub></div>
                 : screen !== 'returning' && screen !== 'lost' && (
@@ -440,7 +444,7 @@ function IdleFigure({ trace, tried, t }: { trace: CamTrace; tried?: IdleTry; t: 
 /** FIELD TEST's figure in GRAPH: what matters at this moment, one at a time. */
 export function VanosFieldTestGraph({ view, tabs, camTest }: Omit<Props, 'estimates'>) {
     const t = FIELD_TEST_TEXT[useDialogLang()];
-    const est = tabs.sim?.estimate ?? null;
+    const est = tabs.test;
     const { screen, trace } = view;
     const s: FieldTestScreen = screen;
     if (s === 'recording') return <><VanosLiveStrip trace={trace} /><Figure title={t.graph.air} keys={[simKey(t)]}><Awaiting>AWAITING LOG</Awaiting></Figure></>;
@@ -457,11 +461,17 @@ export function VanosFieldTestGraph({ view, tabs, camTest }: Omit<Props, 'estima
         const ros = [...new Set(go.map(c => c.ro))];
         const says = (ro: number) => { const line = go.filter(c => c.ro === ro); return line.length * 100 + Math.max(...line.map(c => Math.abs(expectedAt(c)?.hi ?? 0))); };
         const ro = ros.reduce((a, b) => (says(b) > says(a) ? b : a), ros[0] ?? 0);
-        const points = go.filter(c => c.ro === ro).sort((a, b) => a.rpm - b.rpm).flatMap(c => { const e = expectedAt(c); return e ? [{ rpm: c.rpm, lo: e.lo, hi: e.hi, measured: measuredAt(tabs.compared, c)?.meanPct ?? null }] : []; });
-        const measured = points.some(p => p.measured !== null);
-        return <Figure title={`${t.graph.air}　${isFullLoad(ro) ? t.cam.full : `RO ${ro}`}`} keys={measured ? [simKey(t), measuredKey(t)] : [simKey(t)]}><BandGraph points={points} t={t} /></Figure>;
+        const points = go.filter(c => c.ro === ro).sort((a, b) => a.rpm - b.rpm).flatMap(c => {
+            const e = expectedAt(c), m = measuredAt(tabs.compared, c)?.meanPct ?? null;
+            // A driven cell has no simulated range: its measured value alone, once there is one.
+            return e ? [{ rpm: c.rpm, lo: e.lo, hi: e.hi, measured: m }] : m !== null ? [{ rpm: c.rpm, lo: 0, hi: 0, measured: m, noSim: true }] : [];
+        });
+        const measured = points.some(p => p.measured !== null), simulated = points.some(p => !('noSim' in p));
+        const title = `${t.graph.air}　${isFullLoad(ro) ? t.cam.full : `RO ${ro}`}`;
+        if (!points.length) return <Figure title={title} keys={[measuredKey(t)]}><Awaiting>AWAITING TEST</Awaiting></Figure>;
+        return <Figure title={title} keys={[...(simulated ? [simKey(t)] : []), ...(measured ? [measuredKey(t)] : [])]}><BandGraph points={points} t={t} /></Figure>;
     }
-    if (s === 'record' || s === 'nothingToday' || s === 'simulation') return <Figure title={t.graph.air} keys={[simKey(t)]}><Awaiting>{s === 'simulation' ? 'AWAITING SIMULATION' : 'AWAITING LOG'}</Awaiting></Figure>;
+    if (s === 'record' || s === 'nothingToday') return <Figure title={t.graph.air} keys={[simKey(t)]}><Awaiting>AWAITING LOG</Awaiting></Figure>;
     if (s === 'starting') return <Awaiting>STARTING</Awaiting>;
     return <Awaiting>{s === 'bin' ? 'NO BIN' : 'NO TEST'}</Awaiting>;
 }

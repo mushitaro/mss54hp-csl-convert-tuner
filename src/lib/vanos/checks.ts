@@ -40,7 +40,9 @@ import { PULL_RANGE_DEFAULTS } from './pullRange';
 import { FOLLOW_DEFAULTS, inBox, inCellPlace, offsetAt, replayFollow, type FollowOptions, type FollowSpec } from './follow';
 import type { Cam } from './camCommand';
 import { vanosMapTarget, type VanosMap } from './vanosMaps';
-import { displayToDegKw } from './estimate';
+import { degKwToDisplay, displayToDegKw } from './estimate';
+import { VANOS_STORABLE } from '@/lib/dme-link/ds2';
+import { CAM_CONTROLLER_DEFAULTS } from './camController';
 
 export interface CheckOptions {
     /** Part load: separate visits one setting needs (passResult.ts `minVisits`). */
@@ -62,7 +64,14 @@ export interface CheckOptions {
     nearRo: number;
     /** Two samples of one run further apart than this are two visits, s (drivenRegion maxGapS). */
     maxGapS: number;
+    /** At or under this road speed the car stands (the controller's own `parkedMaxKmh`). A standing
+     *  sample is not driving: the app does not follow there, and it gives a cell no visit. */
+    parkedMaxKmh: number;
 }
+
+/** The car stood at this sample. A sample with no road speed is not taken as standing. */
+export const standingAt = (p: { speed?: number | null }, o: Pick<CheckOptions, 'parkedMaxKmh'>) =>
+    p.speed !== null && p.speed !== undefined && p.speed <= o.parkedMaxKmh;
 
 export const CHECK_DEFAULTS: CheckOptions = {
     passVisitsPerSetting: 3,
@@ -77,6 +86,7 @@ export const CHECK_DEFAULTS: CheckOptions = {
     nearRpm: 150,
     nearRo: 2,
     maxGapS: 1.5,
+    parkedMaxKmh: CAM_CONTROLLER_DEFAULTS.parkedMaxKmh,
 };
 
 /** The estimate's word on one cell, reduced to what ordering and labelling need. */
@@ -159,12 +169,47 @@ export interface WantedPoint {
     covered: boolean;
 }
 
+/**
+ * A point of the car's own VANOS map where the recorded driving went, steadily enough to be
+ * followed, and for which the simulation has computed nothing (design D8: with no simulation, the
+ * driven range is searched in small angle steps; a simulation, where there is one, gives the order
+ * and the step). The test range is the driving, not the simulation's grid: the first car's daily
+ * drive (2026-12-26: 1,500–2,950 rpm, RO under 3) lay wholly below a simulation computed from
+ * 3,000 rpm up, and the screen showed no cell at all.
+ */
+export interface DrivenCell {
+    cam: Cam;
+    /** A breakpoint of that cam's map; RO to two decimals (the axis stores 0.4 as 0.39978). */
+    rpm: number;
+    ro: number;
+    /** The map's own angle there, and the other cam's map at the same point, °KW. */
+    car: number;
+    otherCar: number;
+    /** How often the recorded driving came through in a way the app could have followed. */
+    visitsSeen: number;
+    samplesSeen: number;
+}
+
 export interface TodaysChecks {
     possible: PossibleCheck[];
     notPossible: NotPossibleCheck[];
     proposals: Proposal[];
     /** Full load at 3,300 / 3,500 / 3,700 rpm: where C2 and D2 part (design §3.4). */
     wanted: WantedPoint[];
+    /** Where the driving went and the simulation has no cell (D8). Empty without the car's maps. */
+    driven: DrivenCell[];
+}
+
+/** A file with no cell: a car that has no simulation still has its driving read. */
+export const NO_FILL: Pick<VanosEstimate, 'fill'> = { fill: { cells: [] } };
+
+/** The first angle a driven cell is tried at, °KW: `stepDeg` towards the larger display value, or
+ *  the other way where the map cannot store that. Null when it can store neither. */
+export function firstDrivenStep(cam: Cam, car: number, stepDeg: number): number | null {
+    const w = VANOS_STORABLE[cam];
+    const up = displayToDegKw(cam, degKwToDisplay(cam, car) + stepDeg), down = displayToDegKw(cam, degKwToDisplay(cam, car) - stepDeg);
+    const ok = (a: number) => a >= w.min && a <= w.max;
+    return ok(up) ? up : ok(down) ? down : null;
 }
 
 /** The three full-load points between the 3,100 and 3,900 columns where the two settings part most. */
@@ -240,7 +285,7 @@ function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[]
     const replay = (cam: Cam) => replayFollow(points, cam, {
         copyAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, p.ro) + (specs[cam] ? offsetAt(specs[cam]!, 1, p.rpm, p.ro) : 0) : 0),
         mapAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, p.ro) : 0),
-        inside: p => (specs[cam] ? inBox(specs[cam]!, p.rpm, p.ro) : where(p) !== null),
+        inside: p => !standingAt(p as BaselinePoint, o) && (specs[cam] ? inBox(specs[cam]!, p.rpm, p.ro) : where(p) !== null),
     }, o.follow).map(r => r.tracking);
     const ok = { intake: replay('intake'), exhaust: replay('exhaust') };
     const out = new Map<string, PassCount>();
@@ -269,6 +314,85 @@ function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[]
     }
     return out;
 }
+
+/** The farthest a simulation's cell takes `cam` from the car's angle there, °KW (0: it does not move this cam). */
+function farthestMove(c: FillCell, cam: Cam): number {
+    const car = displayToDegKw(cam, c.angles.stock[cam]);
+    return Math.max(0, ...[...c.angles.steps, c.angles.proposal].map(a => Math.abs(displayToDegKw(cam, a[cam]) - car)));
+}
+
+/**
+ * The driven cells (D8): every part-load point of a cam's map the drive's samples are nearest to,
+ * counted the way the simulation's cells are (`passCounts`: the visits the app could have followed,
+ * replayed against the map with each such point moved by `stepDeg`), less the map points a
+ * simulation's test cell of that cam stands at (the nearest map point to it): there the simulation
+ * gives the angles. Until 2026-12-26 every point inside the simulation's whole grid was left out;
+ * the sixth simulation has rows down to RO 0.4 and test cells only from RO 1.4, and six tenths of
+ * the first car's daily drive, below that, would have been offered by neither.
+ */
+function drivenOutside(points: readonly BaselinePoint[], simCells: readonly FillCell[], o: CheckOptions, stepDeg: number): DrivenCell[] {
+    const maps = o.maps;
+    if (!maps) return [];
+    const sim = simCells.filter(c => c.ro < o.fullLoadRo);
+    const out: DrivenCell[] = [];
+    for (const cam of ['intake', 'exhaust'] as const) {
+        const map = maps[cam], other = maps[cam === 'intake' ? 'exhaust' : 'intake'];
+        const roAxis = map.load.filter(r => r < o.fullLoadRo);
+        const simAt = new Set<string>();
+        for (const c of sim) {
+            if (farthestMove(c, cam) < 0.75) continue;
+            const col = gridIndex(map.rpm, c.rpm, o.nearRpm), r = gridIndex(roAxis, c.ro, o.nearRo);
+            if (col >= 0 && r >= 0) simAt.add(`${map.rpm[col]}:${roAxis[r]}`);
+        }
+        const inSim = (rpm: number, ro: number) => simAt.has(`${rpm}:${ro}`);
+        const touched = new Map<string, { rpm: number; ro: number; row: number; col: number }>();
+        for (const p of points) {
+            if (p.ro >= o.fullLoadRo) continue;
+            const col = gridIndex(map.rpm, p.rpm, o.nearRpm), row = gridIndex(roAxis, p.ro, o.nearRo);
+            if (col >= 0 && row >= 0) touched.set(`${map.rpm[col]}:${roAxis[row]}`, { rpm: map.rpm[col], ro: roAxis[row], row, col });
+        }
+        // Where the car stood idling for a visit's length: this car's idle cells. They are not
+        // driving, and they are where the DME learns each cam's stop (0401 slave 0x0245B8: idle,
+        // V = 0, the target within 4 degrees of the stop), so no test or write moves them.
+        const idle = new Set<string>();
+        {
+            let run = 0, key: string | null = null, prev: BaselinePoint | null = null;
+            for (const p of points) {
+                const col = gridIndex(map.rpm, p.rpm, o.nearRpm), r = gridIndex(roAxis, p.ro, o.nearRo);
+                const k = standingAt(p, o) && p.ro < o.fullLoadRo && col >= 0 && r >= 0 ? `${map.rpm[col]}:${roAxis[r]}` : null;
+                run = k !== null && k === key && prev !== null && prev.run === p.run && p.t - prev.t <= o.maxGapS ? run + 1 : k !== null ? 1 : 0;
+                if (k !== null && run >= o.minVisitSamples) idle.add(k);
+                key = k; prev = p;
+            }
+        }
+        // Every touched point stays in the count's grid (a sample goes to its nearest point); only
+        // the ones outside the simulation's grid are moved, and only those are listed.
+        const cells = [...touched.values()].map((t): { cell: FillCell; car: number; otherCar: number; mine: boolean } => {
+            const car = map.values[row(map, t.ro)][t.col], otherCar = vanosMapTarget(other, t.rpm, t.ro);
+            const to = inSim(t.rpm, t.ro) || idle.has(`${t.rpm}:${t.ro}`) ? null : firstDrivenStep(cam, car, stepDeg);
+            const pair = (a: number) => (cam === 'intake'
+                ? { intake: degKwToDisplay('intake', a), exhaust: degKwToDisplay('exhaust', otherCar) }
+                : { intake: degKwToDisplay('intake', otherCar), exhaust: degKwToDisplay('exhaust', a) });
+            const stock = pair(car), moved = pair(to ?? car);
+            return {
+                cell: { rpm: t.rpm, ro: t.ro, table_pct: 0, angles: { stock, proposal: moved, steps: [moved] }, estimate: { proposal: {}, steps: [] }, direction: 'up', write_candidate_pct: null },
+                car, otherCar, mine: to !== null,
+            };
+        });
+        const counts = passCounts(points, cells.map(c => c.cell), o);
+        for (const c of cells) {
+            const n = counts.get(`${c.cell.rpm}:${c.cell.ro}`);
+            if (c.mine && n && n.visits > 0 && n.usable > 0) out.push({ cam, rpm: c.cell.rpm, ro: Math.round(c.cell.ro * 100) / 100, car: c.car, otherCar: c.otherCar, visitsSeen: n.visits, samplesSeen: n.steady });
+        }
+    }
+    // The most driven first: where the result comes soonest.
+    return out.sort((a, b) => b.visitsSeen - a.visitsSeen || b.samplesSeen - a.samplesSeen);
+}
+const row = (map: VanosMap, ro: number) => map.load.findIndex(l => Math.abs(l - ro) < 1e-6);
+
+/** The step a driven cell is first moved by, °KW (camController `maxStepDegNoSim`: design §3.5's
+ *  "± 5° ずつ" for a step with no simulation). */
+export const DRIVEN_STEP_DEG = 5;
 
 export function todaysChecks(
     estimate: Pick<VanosEstimate, 'fill'>, baseline: Baseline, axes: MapAxes, options: Partial<CheckOptions> = {},
@@ -334,5 +458,5 @@ export function todaysChecks(
             && p.fullLoad!.rpmPerS > 0 && p.fullLoad!.rpmPerS <= o.maxPullRpmPerS),
     }));
 
-    return { possible, notPossible, proposals, wanted };
+    return { possible, notPossible, proposals, wanted, driven: drivenOutside(baseline.points, estimate.fill.cells, o, DRIVEN_STEP_DEG) };
 }

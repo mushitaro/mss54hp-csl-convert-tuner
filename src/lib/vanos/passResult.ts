@@ -179,7 +179,7 @@ export function passResults(samples: readonly PassSample[], opts: Partial<Opts> 
             exhaust: first.cam === 'exhaust' ? c.angle : null,
             rpm: c.rpm, ro: c.ro, heldN, baseN, ratio: null, missing: null,
             ...(table ? { table } : {}),
-            pass: { cam: first.cam, cell: { rpm: c.rpm, ro: c.ro }, visits: [], baseVisits: base.length },
+            pass: { cam: first.cam, cell: { rpm: c.rpm, ro: c.ro }, visits: [], baseVisits: base.length, car: c.car },
         };
         const where = `${Math.round(c.rpm).toLocaleString('en-US')} rpm・RO ${c.ro}`;
         let offAngle = 0;

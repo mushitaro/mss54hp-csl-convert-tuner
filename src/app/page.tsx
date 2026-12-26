@@ -4763,6 +4763,8 @@ export default function Home() {
     camTest, tabs: vanosTabs, hasBin: !!vanosCarBytes,
     connected: dmeLink.state === 'connected' || dmeLink.state === 'tuning',
     record: { running: dmeLink.state === 'tuning', refusal: startRefusal, start: () => { void handleStartTune(); } },
+    // What the car's bytes carry of the patches the VANOS test needs (Motion design §3.9.1).
+    patches: patchStatus && vanosCarBytes ? { patch: bytesPatched, tankVent: bytesTankVentShut, wotTh: patchStatus.wotDisabled } : null,
   });
   const vanosConnected = dmeLink.state !== 'disconnected' && dmeLink.state !== 'connecting';
   const vanosView = useVanosFieldTest({
@@ -4929,7 +4931,9 @@ export default function Home() {
       patches: () => {
         const missing = missingPatches(LOG_PROFILES[logProcess], { patched: bytesPatched, tankVentShut: bytesTankVentShut });
         return [
-          { id: 'patch' as const, on: applyPatch, inCar: bytesPatched, needed: missing.length > 0 },
+          // One switch writes PATCH and TANK VENT: "in the car" means both (until 2026-12-26 this
+          // read PATCH alone, and a car with TANK VENT open was told PATCH was in).
+          { id: 'patch' as const, on: applyPatch, inCar: bytesPatched && bytesTankVentShut, needed: missing.length > 0 },
           // The VANOS work asks for it with PATCH (Motion design §3.9.1): λ stays closed-loop at full load.
           { id: 'wot_th' as const, on: applyWotDisable, inCar: patchStatus.wotDisabled, needed: logProcess === 'VANOS' && !patchStatus.wotDisabled },
         ];

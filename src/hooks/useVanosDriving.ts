@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_CONFIG } from '@/config/constants';
 import type { MapAxes } from '@/lib/vanos/drivenRegion';
 import { buildBaseline, tierRun, type Baseline, type BaselineRun, type VanosRunInput } from '@/lib/vanos/baseline';
-import { todaysChecks, type TodaysChecks } from '@/lib/vanos/checks';
+import { NO_FILL, todaysChecks, type TodaysChecks } from '@/lib/vanos/checks';
 import { EXCLUDED_EVENT, readExcluded } from '@/lib/vanos/excluded';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import type { VanosMap } from '@/lib/vanos/vanosMaps';
@@ -100,8 +100,10 @@ export function useVanosDriving({ active, sessionId, loadRuns, loadLive, revisio
         const runs = [...(mine ?? []), ...(current && !mine?.some(r => r.run === current.run) ? [current] : [])];
         return runs.length ? buildBaseline(runs, AXES) : null;
     }, [mine, current]);
+    // Without a simulation the driving is still read (design D8): the cells are the map's own
+    // points where the car was driven (`today.driven`).
     const today = useMemo(
-        () => (baseline && estimate ? todaysChecks(estimate, baseline, AXES, { maps }) : null),
+        () => (baseline ? todaysChecks(estimate ?? NO_FILL, baseline, AXES, { maps }) : null),
         [baseline, estimate, maps]);
     useEffect(() => { onToday(today); }, [onToday, today]);
 

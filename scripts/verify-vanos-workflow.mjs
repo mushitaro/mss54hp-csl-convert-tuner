@@ -32,8 +32,8 @@
  *      second write
  *   8  back: "one before" and "before the test", through the same build and check; another car sees
  *      none of this car's tables
- *   9  a car with no simulation file (D8): the limits; the part-load test in the pass form is not
- *      built for it yet
+ *   9  a car with no simulation file (D8): the limits of a plan made by hand. The cells its own
+ *      driving gives, searched 5 degrees a measurement, are driven by verify-vanos-daily.mjs
  *
  * The exit code is 1 when a check failed.
  *
@@ -59,7 +59,7 @@ const { readVanosMap, vanosMapTarget } = await import('../src/lib/vanos/vanosMap
 const { readRfGrid, reachedRfCells } = await import('../src/lib/vanos/change.ts');
 const { displayToDegKw } = await import('../src/lib/vanos/estimate.ts');
 const { TOOL_NAMES } = await import('../src/lib/bridge/tools.ts');
-const { readLogicPatches } = await import('../src/lib/binary-engine/patcher.ts');
+const { patchOnImage, readLogicPatches } = await import('../src/lib/binary-engine/patcher.ts');
 const { egtNotice } = await import('../src/lib/vanos/baseline.ts');
 const { STOP_LIMITS } = await import('../src/lib/vanos/camCommand.ts');
 
@@ -89,10 +89,15 @@ const tablesOf = (img) => Object.values(CHANGE_TABLES).map(g => Buffer.from(img.
 
 // ── one world: a car, a page around it, a driver and a voice ──────────────────────────────────────
 const voices = [];
-/** `image`: what this car holds and the session's BASE was read from (the mock BIN unless given). */
+/** The mock BIN with the patches the VANOS test needs written (PATCH with TANK VENT and K HOLD, and
+ *  WOT TH): what every car here holds except the first, which starts without them and goes through
+ *  the patch step (0b). */
+const PATCHED = new Uint8Array(patchOnImage(BASE.buffer.slice(BASE.byteOffset, BASE.byteOffset + BASE.byteLength),
+    { applyPatch: true, applyWotDisable: true, applyTankVentDisable: true, applyRfKorrHold: true, applyRfKorrGateDrop: false }));
+/** `image`: what this car holds and the session's BASE was read from (the patched mock BIN unless given). */
 function world(opts = {}) {
     const carOpts = { ...opts }; delete carOpts.sessionId; delete carOpts.image;
-    const image = opts.image ?? BASE;
+    const image = opts.image ?? PATCHED;
     const car = new SimCar({ base: image, truth: TRUTH, ...carOpts });
     car.t = clock.now;   // the car's own clock is the page's
     const page = new SimPage({ car, base: image, clock, ...(opts.sessionId ? { sessionId: opts.sessionId } : {}) });
@@ -140,7 +145,7 @@ const HABITS = [64, 68, 72, 74, 78];
 const FIRM = 82;
 async function passes(w, feet, { gear = 4, from = 2200, to = 3750 } = {}) { for (const f of feet) await w.dr.pass(gear, from, to, f); }
 
-const W = world();
+const W = world({ image: BASE });
 const { car, page, dr, voice } = W;
 await withEstimate(page);
 
@@ -169,9 +174,25 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
     const wotOn = () => page.toggles(new Uint8Array(page.binaryBuffer)).applyWotDisable;
     const st0 = await voice.call('tuner_status');
     const f0 = st0.vanos?.flow;
-    check('0.6', '「準備して」と言われた AI が、アプリから読むもの：シミュレーションと車が同じかどうか（VIN は「同じ」とだけ返り、番号は返らない）と、次に行うこと（まだ走行データが無いので、記録）',
-        f0?.mismatch?.matches === true && f0.mismatch.vin === 'same' && f0.step === 'record' && typeof f0.do === 'string' && !JSON.stringify(st0).includes(car.vin),
+    check('0.6', '「準備して」と言われた AI が、アプリから読むもの：シミュレーションと車が同じかどうか（VIN は「同じ」とだけ返り、番号は返らない）と、次に行うこと。この車には PATCH が入っていないので、次に行うことは PATCH の書き込み',
+        f0?.mismatch?.matches === true && f0.mismatch.vin === 'same' && f0.step === 'patch' && typeof f0.do === 'string' && !JSON.stringify(st0).includes(car.vin),
         `次に行うこと ${f0?.step}、VIN ${f0?.mismatch?.vin}、VANOS の違うセル ${f0?.mismatch?.vanosCells}、VE テーブルの違うセル ${f0?.mismatch?.veCells}`);
+    check('0.6a', 'PATCH の状態を、AI が最初に読み上げられる：入っていない項目（PATCH、TANK VENT、WOT TH）を名前で言う文が、状態の答えに入っている（運営者、2026-12-26：PATCH の確認が会話に出なかった）',
+        f0?.patches?.missing?.join() === 'PATCH,TANK VENT,WOT TH' && f0.patches.inCar.length === 0 && /PATCH、TANK VENT、WOT TH が車に入っていません/.test(f0.patches.words) && /patches\.words/.test(f0.do),
+        `「${f0?.patches?.words}」`);
+    const early = await voice.call('tuner_vanos_prepare');
+    check('0.6b', 'PATCH が入っていない間は、AI がテストの準備を頼んでも始まらず、入っていない項目を答える。車には何も送らない',
+        early.prepared === false && /PATCH、TANK VENT、WOT TH が車に入っていません/.test(early.said) && car.sent.length === 0, `「${early.said}」`);
+    const logEarly = await voice.call('tuner_start_log').catch(e => ({ error: String(e.message ?? e) }));
+    check('0.6c', 'PATCH が入っていない間は、AI が記録を始めようとしても始まらない（アプリの START TUNE と同じ答え）',
+        !page.recording && /PATCH/.test(JSON.stringify(logEarly)), JSON.stringify(logEarly).slice(0, 160));
+    const askP = await voice.call('tuner_prepare_write', { what: 'patch' });
+    const onP = await voice.call('tuner_prepare_write', { what: 'patch', confirmed: true });
+    check('0.6d', '「はい」：AI が PATCH をオンにする（TANK VENT も一緒にオンになる）。書き込みは始まらない',
+        askP.prepared === false && /オンにしますか/.test(askP.ask ?? '') && onP.prepared === true && onP.wrote === false
+        && page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch === true && page.toggles(new Uint8Array(page.binaryBuffer)).applyTankVentDisable === true && !car.events.some(e => e.what === 'flash'),
+        `「${askP.ask}」→「${onP.said}」`);
+    page.shown.length = 0;
     const askW = await voice.call('tuner_prepare_write', { what: 'wot_th' });
     check('0.7', '「WOT TH をオンにしますか」：AI が聞く文を返すだけで、何も変えない', askW.prepared === false && /オンにしますか/.test(askW.ask ?? '') && askW.needed === true && wotOn() === false && page.shown.length === 0,
         `「${askW.ask}」。スイッチ ${wotOn() ? 'オン' : 'オフ'}`);
@@ -180,8 +201,9 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
         onW.prepared === true && onW.wrote === false && wotOn() === true && page.shown.at(-1) === 'dash' && !car.events.some(e => e.what === 'flash') && readLogicPatches(car.image.buffer.slice(0)).applyWotDisable === false,
         `「${onW.said}」`);
     const w0 = await page.write();          // the person presses WRITE and confirms on the screen
-    check('0.9', '人が WRITE を押すと、WOT TH が車に書かれる。二つの VANOS マップと VE テーブルは 1 バイトも変わらない。書き込みが終わると接続が切れる',
-        w0.written && w0.readbackSame && readLogicPatches(car.image.buffer.slice(0)).applyWotDisable === true && tablesOf(car.image) === tablesOf(BASE) && page.connected === false,
+    const inCar0 = readLogicPatches(car.image.buffer.slice(0));
+    check('0.9', '人が WRITE を押すと、PATCH、TANK VENT、WOT TH が車に書かれる。二つの VANOS マップと VE テーブルは 1 バイトも変わらない。書き込みが終わると接続が切れる',
+        w0.written && w0.readbackSame && inCar0.applyWotDisable === true && inCar0.applyPatch === true && inCar0.applyTankVentDisable === true && tablesOf(car.image) === tablesOf(BASE) && page.connected === false,
         `読み返し ${w0.readbackSame}、接続 ${page.connected ? 'あり' : '切れた'}`);
     const tooEarly = await voice.call('tuner_connect');
     check('0.10', 'キーを OFF にして戻す前に AI が接続しようとすると、接続できなかったと答える（接続したことにしない）', /Not connected/.test(tooEarly.error ?? '') && page.connected === false, tooEarly.error ?? JSON.stringify(tooEarly));
@@ -189,6 +211,11 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
     car.keyCycle();                         // key ON; the driver says 「戻した」
     const re = await voice.call('tuner_connect');
     check('0.11', 'キーを OFF にして 10 秒待ち、ON に戻して「戻した」と言うと、AI が接続し直す（人は CONNECTION を押さない）', re.connected === true && page.connected === true, re.error ?? re.note ?? '');
+    {
+        const f1 = (await voice.call('tuner_status')).vanos?.flow;
+        check('0.11a', '書き込んだあとは、三つとも入っていると AI が言え、次に行うことは走行データの記録になる',
+            f1?.patches?.missing?.length === 0 && f1.patches.words === 'PATCH、TANK VENT、WOT TH は、車に入っています。' && f1.step === 'record', `「${f1?.patches?.words}」次に行うこと ${f1?.step}`);
+    }
     check('0.12', 'PATCH を書いて BIN 全体のハッシュが変わっても、シミュレーションはそのまま使える（比べるのは二つの VANOS マップ、VE テーブル、VIN だけ）',
         page.carSha !== sha(BASE) && page.tabs.sim?.base === sha(BASE) && page.tabs.matches === true && page.tabs.match.earlier === null,
         `車の BIN は書き込みで変わった。シミュレーション 第 ${page.tabs.sim?.estimate.identity.version} 版、一致 ${page.tabs.matches}`);
@@ -714,7 +741,7 @@ const cellC = cellOf('C');
     const c = o.find(x => idOf(x) === 'C');
     check('3.2', '別の日のいつもの道を記録すると（4 速のいつもの加速と強めの加速、5 速でのゆっくりした加速、提案のギアでの全開）、一覧が作り直される。排気のセルと全開の C も計画にできるようになり、並びは部分負荷が先、全開の C が最後',
         o.some(x => x.cell.cam === 'exhaust' && x.today.offered) && c.today.offered && c.today.form === 'pull' && idOf(o.filter(x => x.today.offered).at(-1)) === 'C',
-        o.map(x => `${idOf(x)}（RO ${x.cell.ro}）：${whyNot(x)}`).join(' → ') + `。全開は ${pr.proposedGear} 速（${Math.round(dr.kmhAt(pr.proposedGear, 3400))}〜${Math.round(dr.kmhAt(pr.proposedGear, 4000))} km/h）`);
+        o.map(x => `${idOf(x) ?? `走行データのあるセル ${x.cell.cam === 'intake' ? '吸気' : '排気'} ${x.cell.rpm} rpm`}（RO ${x.cell.ro}）：${whyNot(x)}`).join(' → ') + `。全開は ${pr.proposedGear} 速（${Math.round(dr.kmhAt(pr.proposedGear, 3400))}〜${Math.round(dr.kmhAt(pr.proposedGear, 4000))} km/h）`);
     page.startRecord();
     await dr.park(3);
     page.tabs.takePlan(iOf(W, 'C')); await page.rerender();
@@ -1135,7 +1162,10 @@ const vRows = compared.map(c => {
 check('5.4', '実証テスト（シミュレーションとの比べ）：値が出た所の判定は、車の本当の空気量の変化から言える判定と同じ。値が出ていない所は、隣の開度や隣の回転数に値があっても「測れていない」と言う',
     vRows.every(v => v.ok === null || v.ok.has(v.c.verdict)) && vRows.filter(v => v.row).length >= 6 && vRows.some(v => !v.row && v.c.ro < 85),
     vRows.map(v => `${v.id} ${v.c.angle_display}：${v.c.verdict}${v.row ? `（本当 ${pc(v.row.t.pct)} %、シミュレーション ${v.c.expected.min_pct}〜${v.c.expected.max_pct}）` : ''}`).join('／'));
-check('5.4s', '…画面が実際に出している比べ（今の page の状態）も同じ', JSON.stringify(page.tabs.compared.map(c => c.verdict)) === JSON.stringify(compared.map(c => c.verdict)),
+// The screen compares the driven cells too (they have no simulation, so their verdict says so).
+const onScreen = page.tabs.compared.filter(c => CELLS.some(x => x.cam === c.cam && x.rpm === c.rpm && x.ro === c.ro));
+check('5.4s', '…画面が実際に出している比べ（今の page の状態）も同じ。シミュレーションの無いセル（走行データから足したセル）は、どれも「シミュレーションなし」で、合っている・外れているの判定を付けない',
+    JSON.stringify(onScreen.map(c => c.verdict)) === JSON.stringify(compared.map(c => c.verdict)) && page.tabs.compared.filter(c => !onScreen.includes(c)).every(c => c.verdict === 'noExpectation'),
     page.tabs.compared.map(c => c.verdict).join(','));
 const screenScore = scoreSteps(page.tabs.testFill, held);
 // RESULT (one grade per model) and FIELD TEST (inside the simulation's range or not) look at the
@@ -1553,8 +1583,8 @@ section('9 シミュレーションのファイルが無い車（D8）');
     check('9.1', 'シミュレーションが無いとき、マップから 9 度のステップはセットできない（一度に 5 度まで）', o9.refusal === 'stepTooLarge', o9.message);
     o9 = await armOnScreen(w.page, { kind: 'drive', steps: [{ n: 1, intake: null, exhaust: mapE - 5, moveMaxRo: MOVE_MAX_RO }] });
     check('9.2', '試す回転数と RO の無い走行の計画はセットできない', o9.refusal === 'noPoint', o9.message);
-    check('9.3', 'シミュレーションが無い車には、画面が渡す計画が無い（「今回できる検証」はシミュレーションのある所から作る）', w.page.tabs.order.length === 0 && w.page.tabs.takePlan(0) === false, `一覧 ${w.page.tabs.order.length} 件`);
-    note('9', 'シミュレーションの無い車で、部分負荷を「アクセル一定で加速する方法」で小さく探る計画（D8）は、まだ作っていない。いまあるのは上の上限（一度に 5 度、場所の指定）だけ。前の形（一点を保つ）の試験は、RO を保てないので外した');
+    check('9.3', 'シミュレーションが無い車で、走行データもまだ無い間は、画面が渡す計画が無い（測定するセルは、シミュレーションか走行データから決める）', w.page.tabs.order.length === 0 && w.page.tabs.takePlan(0) === false, `一覧 ${w.page.tabs.order.length} 件`);
+    note('9', 'シミュレーションの無い車が、走行データのあるセルを 5° ずつ測定する流れ（D8）は、日常の走り方の模擬（npm run verify:vanos-daily）で通す。ここでは、手で作った計画の上限（一度に 5°、回転数と RO の指定）だけを確かめる');
     w.page.stopRecord();
     for (const h of w.page.loops) clearInterval(h);
 }

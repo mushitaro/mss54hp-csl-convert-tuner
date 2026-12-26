@@ -76,12 +76,14 @@ export const TRUTH = truthModel(CELLS.filter(c => c.truthK).map(c => ({ rpm: c.r
 /** Moves of the proposal (display units added to the car's map) — what the desk proposes to write. */
 export const MOVE_MAX_RO = 12;
 
-/** `ve`: the file carries the VE table's bytes too (`base.tables.kf_rf_soll`), as the PC writes from
+/** `cells`: the file's test cells, when not the campaign's own (`CELLS`; verify:vanos-daily gives a
+ *  file that reaches down into the ordinary drive).
+ *  `ve`: the file carries the VE table's bytes too (`base.tables.kf_rf_soll`), as the PC writes from
  *  version 6; without it, the version 5 the PC wrote until 2026-12-23. `axis`: the file moves the
  *  intake map's breakpoint as the real one does (`AXIS_MOVE`); false for a file that keeps the car's. */
 export const AXIS_MOVE = { removed: 7000, added: 3500 };
 
-export function buildEstimate(image, session, { ve = false, axis = true } = {}) {
+export function buildEstimate(image, session, { ve = false, axis = true, cells: CELLS_ = CELLS } = {}) {
     const carSha = sha(image);
     const maps = {};
     for (const cam of ['intake', 'exhaust']) {
@@ -101,7 +103,7 @@ export function buildEstimate(image, session, { ve = false, axis = true } = {}) 
         maps[cam] = { car, car_on_proposal_axis: car, proposal, axis_removed: [], axis_added: [] };
     }
     const m = { intake: readVanosMap(image, 'intake'), exhaust: readVanosMap(image, 'exhaust') };
-    const cells = CELLS.map(c => {
+    const cells = CELLS_.map(c => {
         const kw = Math.round(vanosMapTarget(m[c.cam], c.rpm, c.ro));
         const other = c.cam === 'intake' ? 'exhaust' : 'intake';
         const car_angles = { [c.cam]: degKwToDisplay(c.cam, kw), [other]: degKwToDisplay(other, Math.round(vanosMapTarget(m[other], c.rpm, c.ro))) };
@@ -123,9 +125,9 @@ export function buildEstimate(image, session, { ve = false, axis = true } = {}) 
         };
     });
     // results: the proposal's gain at the proposal's angles of each cell, per RO row, for the check list.
-    const rpm = [...new Set(CELLS.map(c => c.rpm))].sort((x, y) => x - y);
-    const ros = [...new Set(CELLS.map(c => (c.ro >= 85 ? 85.01 : c.ro)))].sort((x, y) => x - y);
-    const at = (r, ro, cam) => CELLS.find(x => x.rpm === r && Math.abs((x.ro >= 85 ? 85.01 : x.ro) - ro) < 0.1 && (!cam || x.cam === cam));
+    const rpm = [...new Set(CELLS_.map(c => c.rpm))].sort((x, y) => x - y);
+    const ros = [...new Set(CELLS_.map(c => (c.ro >= 85 ? 85.01 : c.ro)))].sort((x, y) => x - y);
+    const at = (r, ro, cam) => CELLS_.find(x => x.rpm === r && Math.abs((x.ro >= 85 ? 85.01 : x.ro) - ro) < 0.1 && (!cam || x.cam === cam));
     const rows = [];
     for (const setting of ['C2', 'D2']) {
         for (const ro of ros) {

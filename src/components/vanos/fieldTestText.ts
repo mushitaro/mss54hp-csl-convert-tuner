@@ -24,7 +24,8 @@ const ja = {
     cells: 'セル',
 
     bin: { over: '準備', title: '車のデータを読み込みます', sub: 'READ で DME のデータを読み込むか、保存した BIN を開きます。' },
-    simulation: { over: '準備', title: 'シミュレーションがありません', sub: '家の PC で、この車のシミュレーションを行います。その間に、走行データを記録できます。' },
+    noSimulation: 'シミュレーションがありません',
+    patch: (missing: readonly string[]) => ({ over: '準備', title: `${missing.join('、')} を車に書き込みます`, sub: 'VANOS のテストに必要な項目が、車に入っていません。STARTUP の PATCH で項目をオンにして、WRITE を押します。AI に頼むと、WRITE の画面まで用意します。' }),
     record: { over: '走行データの記録', title: 'はじめに、走行データを記録します', sub: 'いつもの道を走ったデータから、測定するセルを決めます。' },
     recording: { over: '走行データの記録', title: 'いつもの道を、いつもどおりに走る', sub: 'カム角は変更しません。走行したセルに、回数が入ります。', legend: 'アクセル一定で走った回数' },
 
@@ -170,7 +171,8 @@ const en: typeof ja = {
     cells: 'cells',
 
     bin: { over: 'Setup', title: 'Load the car\'s data', sub: 'READ the DME, or open a BIN you saved.' },
-    simulation: { over: 'Setup', title: 'No simulation yet', sub: 'The PC at home simulates this car. You can record driving data in the meantime.' },
+    noSimulation: 'No simulation yet',
+    patch: (missing: readonly string[]) => ({ over: 'Setup', title: `Write ${missing.join(', ')} to the car`, sub: 'The car does not carry what the VANOS test needs. Turn the items on under PATCH in STARTUP and press WRITE. The assistant can get the WRITE screen ready for you.' }),
     record: { over: 'Driving data', title: 'First, record a drive', sub: 'Your usual road decides which cells are measured.' },
     recording: { over: 'Driving data', title: 'Drive your usual road as usual', sub: 'The cam angles are not changed. Each cell you drive through gets a count.', legend: 'Passes with a steady throttle' },
 

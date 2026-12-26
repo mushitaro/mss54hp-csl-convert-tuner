@@ -857,7 +857,10 @@ export class CamTestController {
         }
         const offset = offsetAt(spec, stage, r.rpm, r.rawLoad);
         const copy = map + offset;
-        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: inBox(spec, r.rpm, r.rawLoad, fo) };
+        // A standing car is not in the range, wherever its idle lies: the test is of driving, and
+        // at idle the DME learns the cams' stops (checks.ts `standingAt` counts a drive the same way).
+        const standing = has(r.vehicleSpeed) && r.vehicleSpeed <= this.o.parkedMaxKmh;
+        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: !standing && inBox(spec, r.rpm, r.rawLoad, fo) };
         const cell = cellAt(spec, r.rpm, r.rawLoad);
         const sentBefore = this.s.sent[cam];
         const istNow = cam === 'intake' ? r.evan1Ist : r.avan1Ist;

@@ -16,7 +16,7 @@ import { camsToWrite } from '@/lib/vanos/writePick';
  * One state for the three panes that show DIFFERENCE: MAIN's result, GRAPH's figure and the ring's
  * WRITE. Held by the page, like FIELD TEST's (useVanosFieldTest), so they cannot disagree.
  */
-export type DifferenceScreen = 'bin' | 'simulation' | 'nothing' | 'written' | 'fewData' | 'cells' | 'plan' | 'after' | 'versions';
+export type DifferenceScreen = 'bin' | 'nothing' | 'written' | 'fewData' | 'cells' | 'plan' | 'after' | 'versions';
 
 interface Args {
     tabs: VanosTabs;
@@ -64,7 +64,9 @@ export interface DifferenceView {
 }
 
 export function useVanosDifference({ tabs, change, estimates, binary, corrected, accepted, driven, wide }: Args): DifferenceView {
-    const est = tabs.sim?.estimate ?? null;
+    // What the cells are read on: the simulation's cells and the driven ones (useVanosTabs `test`).
+    const est = tabs.test;
+    const simEst = tabs.sim?.estimate ?? null;
     const { held, stepsVsSim, testFill } = tabs;
     const { gateOf, writeCells, takeWriteCells, setArmed, plan, history } = change;
     const [picked, setChoice] = useState<CamChoice | null>(null);
@@ -83,7 +85,7 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     const writable = list.filter(c => c.ok && c.cam === choice).length;
 
     const previous = useMemo(() => versionBefore(estimates, tabs.sim), [estimates, tabs.sim]);
-    const versions = useMemo(() => (est && previous ? compareVersions(est, previous, vsSim) : null), [est, previous, vsSim]);
+    const versions = useMemo(() => (simEst && previous ? compareVersions(simEst, previous, vsSim) : null), [simEst, previous, vsSim]);
 
     // Only while the car holds what the last write put there: once ALPHA-N is corrected, it is done.
     const written = useMemo(() => {
@@ -117,7 +119,7 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     const screen: DifferenceScreen = !binary ? 'bin'
         : planOn && plan ? 'plan'
             : after && (past || !cells.length) ? 'after'
-                : !est ? 'simulation'
+                : !est ? 'nothing'
                     : versions && wide && !cellsOn ? 'versions'
                         : cells.length && !past ? 'cells' : written ? (driven ? 'fewData' : 'written') : 'nothing';
     const open = openAt ? cells.find(c => onMapOf(choice, c) && c.cam === openAt.cam && c.rpm === openAt.rpm && c.ro === openAt.ro) ?? null : null;

@@ -20,7 +20,7 @@ import { checkBuild } from '../../src/lib/vanos/change.ts';
 import { checkSamples, withBefore } from '../../src/lib/vanos/checkAt.ts';
 import { readExcluded } from '../../src/lib/vanos/excluded.ts';
 import { buildBaseline, tierRun } from '../../src/lib/vanos/baseline.ts';
-import { todaysChecks } from '../../src/lib/vanos/checks.ts';
+import { NO_FILL, todaysChecks } from '../../src/lib/vanos/checks.ts';
 import { APP_CONFIG } from '../../src/config/constants.ts';
 import { writeClaimsTune } from '../../src/hooks/useBinaryFile.ts';
 import { processLogData } from '../../src/lib/log-engine/filter.ts';
@@ -57,8 +57,9 @@ export class SimPage {
         // `linkUp` is the cable; `cableAllowed` is whether this page was ever allowed on it (WebUSB).
         this.connected = true;
         this.cableAllowed = true;
-        /** What START TUNE would ask for first (page.tsx missingPatches); the mock BASE has them. */
-        this.missingPatches = [];
+        /** The manifest's PATCH switch (page.tsx applyPatch, which arms TANK VENT and K HOLD with
+         *  it); null = as the session's BASE has it. */
+        this.wantPatch = null;
         /** The manifest's WOT TH switch (page.tsx applyWotDisable); null = as the car image has it. */
         this.wantWotDisable = null;
         this.shown = [];
@@ -70,7 +71,7 @@ export class SimPage {
         // page.tsx: useVanosChange(carImage ?? binaryBuffer, vanosCarKey)
         this.changeHost = new HookHost((src, key) => useVanosChange(src, key));
         this.tabsHost = new HookHost((args) => useVanosTabs(args));
-        // page.tsx: useVanosFlow({ camTest, tabs, hasBin, connected, record })
+        // page.tsx: useVanosFlow({ camTest, tabs, hasBin, connected, record, patches })
         this.flowHost = new HookHost((args) => useVanosFlow(args));
         // One page: a state change in any hook renders them all again (React renders the component).
         for (const h of [this.camHost, this.changeHost, this.tabsHost, this.flowHost]) h.schedule = () => this.schedule();
@@ -104,6 +105,13 @@ export class SimPage {
         const carVin = this.connected ? this.car.vin : null, session = chainVin(this.sessions, this.session.id);
         if (!this._vin || this._vin.car !== carVin || this._vin.session !== session) this._vin = { car: carVin, session };
         return this._vin;
+    }
+    /** What START TUNE would ask for first (page.tsx `missingPatches(LOG_PROFILES.VANOS, …)`): read
+     *  from the car's bytes. Until 2026-12-26 this page said "the mock BASE has them", which it does
+     *  not, and the missing patch step went unseen. */
+    get missingPatches() {
+        const p = this.patchesInCar();
+        return p ? [...(p.patch ? [] : ['PATCH']), ...(p.tankVent ? [] : ['TANK_VENT'])] : [];
     }
     /** page.tsx startRefusal, the lines a VANOS record can meet. */
     startRefusal() {
@@ -166,10 +174,18 @@ export class SimPage {
             sessionBase: this.binaryBuffer, vin: this.vin,
         });
     }
+    /** page.tsx: what the car's bytes carry of the patches the VANOS test needs (`patchStatus`). */
+    patchesInCar() {
+        const image = this.carImage ?? this.binaryBuffer;
+        if (!image) return null;
+        const p = readLogicPatches(image);
+        return { patch: p.applyPatch, tankVent: p.applyTankVentDisable, wotTh: p.applyWotDisable };
+    }
     renderFlow() {
         this.flowHost.render({
             camTest: this.cam, tabs: this.tabs, hasBin: !!(this.carImage ?? this.binaryBuffer), connected: this.connected,
             record: { running: !!this.recording, refusal: () => this.startRefusal(), start: () => { this.startRecord(); } },
+            patches: this.patchesInCar(),
         });
     }
     /** One render of the page: every hook, in the page's order, with what the page holds now. */
@@ -246,7 +262,8 @@ export class SimPage {
             ...(marks[r.run] !== undefined ? { excluded: marks[r.run] } : {}),
         }));
         const baseline = buildBaseline(runs, axes);
-        const today = this.tabs.fill ? todaysChecks(this.tabs.fill, baseline, axes, { maps: this.cam.maps }) : null;   // VanosBaseline.tsx, as written there
+        // useVanosDriving.ts, as written there: a car with no simulation has its driving read too.
+        const today = runs.length ? todaysChecks(this.tabs.fill ?? NO_FILL, baseline, axes, { maps: this.cam.maps }) : null;
         this.tabs.setToday(today);
         await this.rerender();
         return { baseline, today };
@@ -272,17 +289,22 @@ export class SimPage {
             status: () => ({ connected: page.connected, recording: !!page.recording, session: page.session.seq }),
             connectRefusal: () => page.connectRefusal(),
             connect: () => page.connect(),
+            // page.tsx 4885-4888: START TUNE and STOP by voice, behind the screen's own refusal.
+            startRefusal: () => page.startRefusal(),
+            startLog: () => { page.startRecord(); },
+            running: () => !!page.recording,
+            stopLog: () => { page.stopRecord(); },
             // page.tsx writePrep, as written there (the ALPHA-N correction is not derived here: this
             // page builds with newMap null, so there is never one to switch on).
             writePrep: () => ({
                 patches: () => {
                     const p = readLogicPatches(page.carImage ?? page.binaryBuffer);
                     return [
-                        { id: 'patch', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch, inCar: p.applyPatch, needed: page.missingPatches.length > 0 },
+                        { id: 'patch', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch, inCar: p.applyPatch && p.applyTankVentDisable, needed: page.missingPatches.length > 0 },
                         { id: 'wot_th', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyWotDisable, inCar: p.applyWotDisable, needed: !p.applyWotDisable },
                     ];
                 },
-                setPatchOn: (id) => { if (id === 'wot_th') page.wantWotDisable = true; },
+                setPatchOn: (id) => { if (id === 'wot_th') page.wantWotDisable = true; else page.wantPatch = true; },
                 alphaN: () => null,
                 setAlphaNOn: () => {},
                 showWrite: () => { page.shown.push('dash'); },
@@ -327,8 +349,8 @@ export class SimPage {
     toggles(image) {
         const p = readLogicPatches(ab(image));
         return {
-            applyPatch: p.applyPatch, applyWotDisable: this.wantWotDisable ?? p.applyWotDisable, applyTankVentDisable: p.applyTankVentDisable,
-            applyRfKorrHold: !!p.applyRfKorrHold, writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
+            applyPatch: this.wantPatch ?? p.applyPatch, applyWotDisable: this.wantWotDisable ?? p.applyWotDisable, applyTankVentDisable: this.wantPatch ?? p.applyTankVentDisable,
+            applyRfKorrHold: this.wantPatch ?? !!p.applyRfKorrHold, writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
         };
     }
     writeExtras({ vanosArmed, ownEdits = [], conflictSpans = [] }) {
