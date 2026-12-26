@@ -450,12 +450,13 @@ console.log('\n[the desk: npm run notebook]');
     }
 
     // What wrangler 4.120 prints for `d1 execute --remote --json --file` with no terminal: its
-    // spinner's lines, then the JSON (the shape is read from wrangler's own code; the first real
-    // send, 2026-12-26, was written and reported as failed because of these lines).
+    // spinner's lines, then the JSON (the lines as the first real send printed them, 2026-12-26,
+    // which was written and reported as failed because of them).
     const answer = [{ results: [{ 'Total queries executed': 1, 'Rows read': 3, 'Rows written': 2, 'Database size (MB)': '5.12' }], success: true, finalBookmark: '0000-x', meta: { duration: 1.2 } }];
-    const printed = `├ Checking if file needs uploading\n\n├ 🌀 Uploading 0123abcd.sql\n│ 🌀 Uploading complete.\n\n${JSON.stringify(answer, null, 2)}\n`;
+    const printed = `├ Checking if file needs uploading\n│\n├ 🌀 Uploading 0123abcd.sql\n│ 🌀 Uploading complete.\n│\n${JSON.stringify(answer, null, 2)}\n`;
     check('wrangler\'s answer is read past the upload\'s progress lines', JSON.stringify(wranglerAnswer(printed)) === JSON.stringify(answer));
     check('...and as before when it is the JSON alone', JSON.stringify(wranglerAnswer(`${JSON.stringify(answer, null, 2)}\n`)) === JSON.stringify(answer));
+    check('...and when a line follows the JSON', JSON.stringify(wranglerAnswer(`${printed}│ done\n`)) === JSON.stringify(answer));
     check('...a progress line that starts with a bracket does not stop it', JSON.stringify(wranglerAnswer(`├ a\n[1/2] uploading\n${JSON.stringify(answer)}`)) === JSON.stringify(answer));
     check('...an error wrangler printed as a JSON object is still handed on', wranglerAnswer('{"error":{"text":"no such table"}}')?.error?.text === 'no such table');
     check('...and no JSON at all is no answer', wranglerAnswer('├ Checking if file needs uploading\n✘ [ERROR] fetch failed') === null);

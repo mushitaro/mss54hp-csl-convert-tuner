@@ -119,7 +119,7 @@ export function drivenTestCells(driven: readonly DrivenCell[], held: readonly St
             rpm: c.rpm, ro: c.ro, cam: c.cam, hold_ro_min: 0, hold: '',
             car_angles: { [c.cam]: car, [other]: degKwToDisplay(other, c.otherCar) } as TestCell['car_angles'],
             steps: [ref, ...steps.map((kw): TestStep => ({ angle_display: degKwToDisplay(c.cam, kw), role: 'test', expected: null })), ref],
-            source: 'driving', ...(searched ? { searched: true } : {}), ...(c.notSteady ? { notSteady: true } : {}),
+            source: 'driving', ...(searched ? { searched: true } : {}), ...(c.notSteady ? { notSteady: true } : {}), ...(c.noChange ? { noChange: true } : {}),
             ...(tried.length ? { tried: tried.map((kw): TestStep => ({ angle_display: degKwToDisplay(c.cam, kw), role: 'test', expected: null })) } : {}),
         };
     });
@@ -130,6 +130,7 @@ export function orderDriven(cells: readonly TestCell[], from: number): OrderedTe
     return cells.map((cell, k): OrderedTestCell => ({
         index: from + k, cell,
         today: cell.searched ? { offered: false, why: 'searched', proposedGear: null }
+            : cell.noChange ? { offered: false, why: 'noChange', proposedGear: null }
             : cell.notSteady ? { offered: false, why: 'notSteady', proposedGear: null }
                 : { offered: true, form: 'pass', gear: null },
     }));

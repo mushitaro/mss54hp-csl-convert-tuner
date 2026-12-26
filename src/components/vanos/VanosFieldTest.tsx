@@ -8,7 +8,7 @@ import type { FieldTestView } from '@/hooks/useVanosFieldTest';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { Cam } from '@/lib/vanos/camCommand';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
-import { CHECK_DEFAULTS, type NotPossibleReason } from '@/lib/vanos/checks';
+import { CHECK_DEFAULTS } from '@/lib/vanos/checks';
 import { degKwToDisplay } from '@/lib/vanos/estimate';
 import type { TestSource } from '@/lib/vanos/estimateV2';
 import type { MismatchCell } from '@/lib/vanos/match';
@@ -21,7 +21,7 @@ import {
 import { AngleGraph, angleKeys, Awaiting, BandGraph, Figure, IdleGraph, measuredKey, simKey, VanosLiveStrip } from './fieldTestGraphs';
 import { CheckList, Choices, DrivingHeading, Heading, MapBox, Pane, StepBar, Sub, TextAction, Title, type RowState } from './fieldTestParts';
 import { endedByPerson, hasResult, isDriving, isFollowCheck, type FieldTestScreen } from './fieldTestScreen';
-import { FIELD_TEST_TEXT, type FieldTestText } from './fieldTestText';
+import { FIELD_TEST_TEXT, type FieldTestText, type NotMeasuredReason } from './fieldTestText';
 import { BadEstimates, LABEL } from './shared';
 import { Legend, VanosGrid, type CellLook } from './VanosGrid';
 import { VanosStartDialog } from './VanosStartDialog';
@@ -44,7 +44,7 @@ interface Props {
     estimates: readonly SessionEstimate[];
 }
 
-const REASONS: readonly NotPossibleReason[] = ['notSteady', 'pullsTooFast', 'noUsable', 'notDriven'];
+const REASONS: readonly NotMeasuredReason[] = ['notSteady', 'pullsTooFast', 'noUsable', 'notDriven', 'noChange'];
 const rpmS = (v: number) => v.toLocaleString('en-US');
 const range = ([lo, hi]: readonly [number, number]) => (Math.round(lo) === Math.round(hi) ? rpmS(Math.round(lo)) : `${rpmS(Math.round(lo))}〜${rpmS(Math.round(hi))}`);
 const WITHIN_S = CAM_CONTROLLER_DEFAULTS.followReleaseMaxMs / 1000;
@@ -203,13 +203,13 @@ function FollowingScreen({ view, camTest, t }: ScreenProps) {
 }
 
 function CellsScreen({ view, tabs, est, t }: ScreenProps) {
-    const [asked, setAsked] = useState<NotPossibleReason | 'closed'>('closed');
+    const [asked, setAsked] = useState<NotMeasuredReason | 'closed'>('closed');
     if (!est) return null;
     const { choice, setChoice, fullOpen } = view;
     const count = (c: CamChoice) => cellsOf(tabs.order, c).filter(o => o.today.offered).length;
     const mine = cellsOf(tabs.order, choice);
     const go = mine.filter(o => o.today.offered).map(o => o.cell);
-    const not = mine.flatMap(o => (o.today.offered || !REASONS.includes(o.today.why as NotPossibleReason) ? [] : [{ cell: o.cell, why: o.today.why as NotPossibleReason }]));
+    const not = mine.flatMap(o => (o.today.offered || !REASONS.includes(o.today.why as NotMeasuredReason) ? [] : [{ cell: o.cell, why: o.today.why as NotMeasuredReason }]));
     const reasons = REASONS.map(id => ({ id, n: not.filter(x => x.why === id).length })).filter(r => r.n > 0);
     const full = choice === 'full';
     const none = view.screen === 'nothingToday';

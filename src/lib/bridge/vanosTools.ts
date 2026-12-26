@@ -34,7 +34,7 @@
 import { APP_CONFIG } from '@/config/constants';
 import type { MapAxes } from '@/lib/vanos/drivenRegion';
 import { buildBaseline, tierRun, MODEL_GATE_UNCHECKED, type BaselineRun, type VanosRunInput } from '@/lib/vanos/baseline';
-import { NO_FILL, todaysChecks } from '@/lib/vanos/checks';
+import { NO_FILL, todaysChecks, type ChecksSource } from '@/lib/vanos/checks';
 import type { VanosEstimate } from '@/lib/vanos/estimate';
 import { markExcluded, readExcluded } from '@/lib/vanos/excluded';
 import { BETWEEN_WORDS, scoreSteps, summaryLine, VERDICT_WORDS } from '@/lib/vanos/score';
@@ -71,7 +71,7 @@ export interface VanosBridge {
     /** Which simulation the tabs read; null when none is loaded on this car image. */
     simulation(): { version: number; made: string } | null;
     /** The cells BASELINE's check list reads (useVanosTabs `fill`). */
-    checkCells(): Pick<VanosEstimate, 'fill'> | null;
+    checkCells(): ChecksSource | null;
     /** The cells RESULT grades the held steps against (useVanosTabs `testFill`). */
     gradeCells(): Pick<VanosEstimate, 'fill'> | null;
     sessionId(): string | null;
@@ -259,8 +259,9 @@ function airAfterWriteOf(v: VanosBridge): Record<string, unknown> {
 const CHECK_WHY = 'Points half-way from each VANOS cell the last write changed to its neighbouring breakpoints: the cam moves part of the way there and the fuel is a straight line between breakpoints, which the air need not follow. The cell was measured; these were not. They are read from ordinary driving that passes through them (nobody can hold an opening on the road, and nobody is asked to); tuner_vanos_coverage then gives the lambda integrator there, against its value before the write when that session drove it. Say what it read and by how much it moved; do not say it is fixed.';
 
 /** The coverage in one sentence to say: what can be measured, and where the cells come from. */
-function coverageWords(hasSim: boolean, possible: number, notPossible: number, drivenIn: number, drivenEx: number): string {
-    const driven = drivenIn || drivenEx ? `シミュレーションの無い所で、走行データのあるセルは、吸気 ${drivenIn}・排気 ${drivenEx} です。カム角を 5° ずつ変えて測定します。` : '';
+function coverageWords(hasSim: boolean, possible: number, notPossible: number, drivenIn: number, drivenEx: number, calmIn = 0, calmEx = 0): string {
+    const calm = calmIn || calmEx ? `走行データのあるセルのうち、吸気 ${calmIn}・排気 ${calmEx} は、シミュレーションでカムを動かしても空気量が変わらないセルなので、測定しません。` : '';
+    const driven = (drivenIn || drivenEx ? `シミュレーションの無い所で、走行データのあるセルは、吸気 ${drivenIn}・排気 ${drivenEx} です。カム角を 5° ずつ変えて測定します。` : '') + calm;
     if (!hasSim) return driven || 'この車のシミュレーションはまだありません。走行データのあるセルも、まだありません。いつもの道を走って記録します。';
     const sim = possible ? `シミュレーションのあるセルのうち、今回の走行データで測定できるのは ${possible} セルです。`
         : notPossible ? `今回の走行データは、シミュレーションを計算した範囲の外です（シミュレーションのある ${notPossible} セルは、どれも測定できません）。` : '';
@@ -275,8 +276,11 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
     const today = baseline.included.length ? todaysChecks(est ?? NO_FILL, baseline, AXES, { maps: v.maps?.() ?? null }) : null;
     // The driven cells today's driving can measure; the ones a simulation's cell beside them blocks
     // today are counted apart (they stay on the screen).
-    const driven = (today?.driven ?? []).filter(d => !d.notSteady);
+    const driven = (today?.driven ?? []).filter(d => !d.notSteady && !d.noChange);
     const blocked = (today?.driven ?? []).filter(d => d.notSteady);
+    // Driven, and computed by the simulation as a place where this cam changes no air: on the
+    // screen, never measured (the owner, 2026-12-26).
+    const calm = (today?.driven ?? []).filter(d => d.noChange);
     // The same list the FIELD TEST screen hands up: a test can then be prepared by voice.
     v.setToday?.(today);
     const egt = egtNotice(baseline.exhaustTemp, STOP_LIMITS.egtMaxC);
@@ -311,7 +315,9 @@ export async function vanosCoverage(v: VanosBridge, opts: { maxRows?: number } =
             // Driven steadily, and not measurable today: a simulation's cell beside it stays at the
             // car's angle in the plan, and the cam cannot follow from one to the other.
             ...(blocked.length ? { drivenNotMeasurableTodayCount: { intake: blocked.filter(d => d.cam === 'intake').length, exhaust: blocked.filter(d => d.cam === 'exhaust').length } } : {}),
-            words: coverageWords(!!est, today.possible.length, today.notPossible.length, driven.filter(d => d.cam === 'intake').length, driven.filter(d => d.cam === 'exhaust').length),
+            ...(calm.length ? { drivenNoAirChangeCount: { intake: calm.filter(d => d.cam === 'intake').length, exhaust: calm.filter(d => d.cam === 'exhaust').length } } : {}),
+            words: coverageWords(!!est, today.possible.length, today.notPossible.length, driven.filter(d => d.cam === 'intake').length, driven.filter(d => d.cam === 'exhaust').length,
+                calm.filter(d => d.cam === 'intake').length, calm.filter(d => d.cam === 'exhaust').length),
         } : { checks: 'No driving is recorded in this session yet.' }),
         ...(w && readings ? {
             checkAfterWrite: {

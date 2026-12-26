@@ -83,7 +83,7 @@ export const MOVE_MAX_RO = 12;
  *  intake map's breakpoint as the real one does (`AXIS_MOVE`); false for a file that keeps the car's. */
 export const AXIS_MOVE = { removed: 7000, added: 3500 };
 
-export function buildEstimate(image, session, { ve = false, axis = true, cells: CELLS_ = CELLS, stock = null } = {}) {
+export function buildEstimate(image, session, { ve = false, axis = true, cells: CELLS_ = CELLS, stock = null, camAlone = null } = {}) {
     const carSha = sha(image);
     const maps = {};
     for (const cam of ['intake', 'exhaust']) {
@@ -131,6 +131,9 @@ export function buildEstimate(image, session, { ve = false, axis = true, cells: 
     const ros = [...new Set([...CELLS_.map(c => (c.ro >= 85 ? 85.01 : c.ro)), ...(stock?.ro ?? [])])].sort((x, y) => x - y);
     const atStock = (r, ro) => !!stock && stock.rpm.includes(r) && stock.ro.includes(ro);
     const at = (r, ro, cam) => CELLS_.find(x => x.rpm === r && Math.abs((x.ro >= 85 ? 85.01 : x.ro) - ro) < 0.1 && (!cam || x.cam === cam));
+    // `camAlone(setting, ro, rpm)`: what the file says one cam moved alone gains there, % per cam
+    // ({ intake, exhaust }), or nothing where it computed none (the rows' `cam_alone_gain_pct`).
+    const alone = (setting, ro, cam) => rpm.map(r => camAlone(setting, ro, r)?.[cam] ?? null);
     const rows = [];
     for (const setting of ['C2', 'D2']) {
         for (const ro of ros) {
@@ -140,7 +143,10 @@ export function buildEstimate(image, session, { ve = false, axis = true, cells: 
                 const e = Math.round(vanosMapTarget(m.exhaust, r, ro)) + (at(r, ro, 'exhaust')?.move ?? 0);
                 return [degKwToDisplay('intake', i), degKwToDisplay('exhaust', e)];
             });
-            rows.push({ setting, reverse_flow: 1, ro, base_pct: rpm.map(() => 90), compare_gain_pct: null, proposal_gain_pct: gain, proposal_angles: angles });
+            rows.push({
+                setting, reverse_flow: 1, ro, base_pct: rpm.map(() => 90), compare_gain_pct: null, proposal_gain_pct: gain, proposal_angles: angles,
+                ...(camAlone ? { cam_alone_gain_pct: { intake: alone(setting, ro, 'intake'), exhaust: alone(setting, ro, 'exhaust') } } : {}),
+            });
         }
     }
     return {

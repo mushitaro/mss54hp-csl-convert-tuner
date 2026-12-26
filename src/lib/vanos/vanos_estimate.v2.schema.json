@@ -493,6 +493,35 @@
                     "type": "number"
                   }
                 }
+              },
+              "cam_alone_gain_pct": {
+                "description": "Per cam, one value per rpm of results.rpm: the largest increase in air (per cent of the air at the car's own angles; 0 or less when no angle gives more) found with only that cam moved from the car's map, the other cam left at the car's map, over the angles within 15 degrees of the car's map on both sides (inside the storable range) in steps of 5 degrees or finer. null where that was not all computed. A row without this property has computed none of it. TUNER does not measure a driven cell of a cam where every row says less than its write rule's 0.5 per cent.",
+                "type": "object",
+                "required": [
+                  "intake",
+                  "exhaust"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "intake": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "exhaust": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  }
+                }
               }
             }
           }

@@ -3,6 +3,10 @@ import { STOP_LIMITS } from '@/lib/vanos/camCommand';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 import type { NotPossibleReason } from '@/lib/vanos/checks';
 
+/** Why a cell on the map is not measured this time: today's driving cannot (`NotPossibleReason`),
+ *  or the simulation found no air to gain there (`noChange`, a driven cell that is shown and left alone). */
+export type NotMeasuredReason = NotPossibleReason | 'noChange';
+
 /**
  * FIELD TEST's words, as the owner approved them on 2026-12-23. Ordinary words for a car and its
  * tuning, one fact a line: what the app does, what the driver does, what happens next. The design's
@@ -68,14 +72,15 @@ const ja = {
     fresh: { title: (n: number, cells: number) => `第 ${n} 版で、${cells} セルが変わりました`, legend: (n: number) => `第 ${n} 版で値が変わったセル`, legendTest: '測定するセル' },
     measureFull: { title: (n: number) => `全開で ${n} セルを測定` },
     fullLocked: '全開は、同じカムのほかのセルを測定したあとに測定できます。',
-    notToday: { button: (n: number) => `今回は測定できない ${n} セル`, close: '閉じる', legend: '今回は測定できないセル', legendTest: '測定するセル' },
+    notToday: { button: (n: number) => `今回は測定しない ${n} セル`, close: '閉じる', legend: '今回は測定しないセル', legendTest: '測定するセル' },
     nothingToday: { title: '今回測定できるセルはありません', sub: 'いつもの道をもう一度走り、走行データを増やします。' },
     reason: {
         notSteady: { label: 'アクセルが一定でない', short: '開度が変化', how: 'アクセルを一定にして通ると、測定できます。' },
         noUsable: { label: '使えるデータなし', short: '使えない', how: 'エンジンが暖まってから、アクセルを一定にして通ると、測定できます。' },
         pullsTooFast: { label: '回転の上昇が速い', short: '回転の上昇が速い', how: '一段高いギアでゆっくり加速すると、測定できます。' },
         notDriven: { label: '走行データなし', short: 'データなし', how: 'この回転数と RO を通ると、測定できます。' },
-    } satisfies Record<NotPossibleReason, { label: string; short: string; how: string }>,
+        noChange: { label: '空気量が変わらない', short: '変化なし', how: 'シミュレーションでは、このカムを動かしても空気量が変わらないセルです。測定しません。' },
+    } satisfies Record<NotMeasuredReason, { label: string; short: string; how: string }>,
 
     step: (cam: string, change: string, n: number, of: number) => `${cam} ${change}　ステップ ${n} / ${of}`,
     measuring: '測定中',
@@ -215,13 +220,14 @@ const en: typeof ja = {
     fresh: { title: (n: number, cells: number) => `Version ${n} changed ${cells} cells`, legend: (n: number) => `Changed in version ${n}`, legendTest: 'Cells to measure' },
     measureFull: { title: (n: number) => `Measure ${n} full-load cells` },
     fullLocked: 'Full load comes after the other cells of the same cam have been measured.',
-    notToday: { button: (n: number) => `${n} cells not possible this time`, close: 'Close', legend: 'Not possible this time', legendTest: 'Cells to measure' },
+    notToday: { button: (n: number) => `${n} cells not measured this time`, close: 'Close', legend: 'Not measured this time', legendTest: 'Cells to measure' },
     nothingToday: { title: 'No cell can be measured yet', sub: 'Drive your usual road again to add driving data.' },
     reason: {
         notSteady: { label: 'Throttle not steady', short: 'Not steady', how: 'Pass through with a steady throttle to measure it.' },
         noUsable: { label: 'No usable data', short: 'Not usable', how: 'Pass through warm and with a steady throttle to measure it.' },
         pullsTooFast: { label: 'Revs rise too fast', short: 'Too fast', how: 'Accelerate gently one gear higher to measure it.' },
         notDriven: { label: 'No driving data', short: 'No data', how: 'Drive through this speed and RO to measure it.' },
+        noChange: { label: 'Air does not change', short: 'No change', how: 'In the simulation, moving this cam does not change the air here. It is not measured.' },
     },
 
     step: (cam: string, change: string, n: number, of: number) => `${cam} ${change}　Step ${n} / ${of}`,
