@@ -37,7 +37,7 @@ import type { FillCell, VanosEstimate } from './estimate';
 import type { Baseline, BaselinePoint } from './baseline';
 import { type Gearing, type MapAxes, type Pull, E46_M3_SMG2 } from './drivenRegion';
 import { PULL_RANGE_DEFAULTS } from './pullRange';
-import { FOLLOW_DEFAULTS, inBox, inCellPlace, offsetAt, replayFollow, type FollowOptions, type FollowSpec } from './follow';
+import { FOLLOW_DEFAULTS, inBox, inCellPlace, offsetAt, replayFollow, type FollowGrid, type FollowOptions } from './follow';
 import type { Cam } from './camCommand';
 import { vanosMapTarget, type VanosMap } from './vanosMaps';
 import { degKwToDisplay, displayToDegKw } from './estimate';
@@ -222,7 +222,15 @@ export interface DrivenCell {
  * within the test's reach, the other cam at the car's map. null: not computed, which is not "no
  * change" — the proposal's angles are the car's in both cases, and only this tells them apart.
  */
-export interface CamAlonePoint { rpm: number; ro: number; intake: number | null; exhaust: number | null }
+export interface CamAlonePoint {
+    rpm: number;
+    /** The table's RO, as the file names the point. */
+    ro: number;
+    /** The point's RO on the VANOS maps (opening.ts). */
+    mapRo: number;
+    intake: number | null;
+    exhaust: number | null;
+}
 
 /** What today's checks read of a simulation: its computed cells and, where the file has it, what a cam alone gains. */
 export type ChecksSource = Pick<VanosEstimate, 'fill'> & { camAlone?: readonly CamAlonePoint[] };
@@ -276,13 +284,18 @@ interface PassCount { driven: number; steady: number; usable: number; visits: nu
  * the app could have been following — steady pedal, the copy within reach (`replayFollow`, once per
  * cam; a cell asks it of the cams the simulation moves there).
  */
-function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[], o: CheckOptions): Map<string, PassCount> {
+function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[], o: CheckOptions, named: 'table' | 'map'): Map<string, PassCount> {
+    // `named`: which RO the cells are named by. A simulation's are on the table's RO, a point of a
+    // cam's own map on the map's (opening.ts): a sample is put on the cells' grid by the same one.
+    // The car's map is always read with the map's RO.
+    const y = (p: { ro: number }) => (named === 'map' ? (p as BaselinePoint).rawRo : p.ro);
+    const raw = (p: { ro: number }) => (p as BaselinePoint).rawRo;
     const part = cells.filter(c => c.ro < o.fullLoadRo);
     const uniq = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
     const rpmAxis = uniq(part.map(c => c.rpm)), roAxis = uniq(part.map(c => c.ro));
     const where = (p: { rpm: number; ro: number }) => {
-        if (p.ro >= o.fullLoadRo) return null;
-        const col = gridIndex(rpmAxis, p.rpm, o.nearRpm), row = gridIndex(roAxis, p.ro, o.nearRo);
+        if (y(p) >= o.fullLoadRo) return null;
+        const col = gridIndex(rpmAxis, p.rpm, o.nearRpm), row = gridIndex(roAxis, y(p), o.nearRo);
         return row < 0 || col < 0 ? null : `${rpmAxis[col]}:${roAxis[row]}`;
     };
     const at = points.map(where);
@@ -298,7 +311,7 @@ function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[]
         return { car, to: all.reduce((far, a) => (Math.abs(a - car) > Math.abs(far - car) ? a : far), car) };
     };
     const moves = (c: FillCell, cam: Cam) => { const f = farthest(c, cam); return Math.abs(f.to - f.car) >= 0.75; };
-    const specOf = (cam: Cam): FollowSpec | null => {
+    const specOf = (cam: Cam): FollowGrid | null => {
         const map = o.maps?.[cam];
         const moved = part.filter(c => moves(c, cam));
         if (!map || !moved.length) return null;
@@ -309,7 +322,7 @@ function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[]
         const rpm = around(rpmAxis, map.rpm, 200), ro = around(roAxis, map.load, 10, o.fullLoadRo);
         const cells = moved.map(c => {
             const f = farthest(c, cam);
-            return { rpm: c.rpm, ro: c.ro, row: ro.indexOf(c.ro), col: rpm.indexOf(c.rpm), car: f.car, angles: [f.car, f.to], expected: [] };
+            return { rpm: c.rpm, ro: c.ro, mapRo: c.mapRo ?? c.ro, row: ro.indexOf(c.ro), col: rpm.indexOf(c.rpm), car: f.car, angles: [f.car, f.to], expected: [] };
         });
         const offsets = [0, 1].map(k => { const g = ro.map(() => rpm.map(() => 0)); if (k) for (const c of cells) g[c.row][c.col] = c.angles[1] - c.car; return g; });
         // The range the app commands in: the changed cells and one grid point around them (as followPlanFor).
@@ -320,9 +333,9 @@ function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[]
     };
     const specs = { intake: specOf('intake'), exhaust: specOf('exhaust') };
     const replay = (cam: Cam) => replayFollow(points, cam, {
-        copyAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, p.ro) + (specs[cam] ? offsetAt(specs[cam]!, 1, p.rpm, p.ro) : 0) : 0),
-        mapAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, p.ro) : 0),
-        inside: p => !standingAt(p as BaselinePoint, o) && (specs[cam] ? inBox(specs[cam]!, p.rpm, p.ro) : where(p) !== null),
+        copyAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, raw(p)) + (specs[cam] ? offsetAt(specs[cam]!, 1, p.rpm, y(p)) : 0) : 0),
+        mapAt: p => (o.maps ? vanosMapTarget(o.maps[cam], p.rpm, raw(p)) : 0),
+        inside: p => !standingAt(p as BaselinePoint, o) && (specs[cam] ? inBox(specs[cam]!, p.rpm, y(p)) : where(p) !== null),
     }, o.follow).map(r => r.tracking);
     const ok = { intake: replay('intake'), exhaust: replay('exhaust') };
     const out = new Map<string, PassCount>();
@@ -330,7 +343,7 @@ function passCounts(points: readonly BaselinePoint[], cells: readonly FillCell[]
         const key = `${c.rpm}:${c.ro}`;
         const cams = (['intake', 'exhaust'] as const).filter(cam => moves(c, cam));
         const own = cams.map(cam => ({ spec: specs[cam], cell: specs[cam]?.cells.find(x => x.rpm === c.rpm && x.ro === c.ro) }));
-        const inPlace = (p: BaselinePoint) => own.every(x => !x.spec || !x.cell || inCellPlace(x.spec, x.cell, p.rpm, p.ro, o.follow));
+        const inPlace = (p: BaselinePoint) => own.every(x => !x.spec || !x.cell || inCellPlace(x.spec, x.cell, p.rpm, y(p), o.follow));
         const need = cams.length ? cams : (['intake', 'exhaust'] as const);
         const n: PassCount = { driven: 0, steady: 0, usable: 0, visits: 0 };
         let run = 0;
@@ -385,7 +398,8 @@ function drivenOutside(points: readonly BaselinePoint[], simCells: readonly Fill
         const simAt = new Set<string>();
         for (const c of sim) {
             if (farthestMove(c, cam) < 0.75) continue;
-            const col = gridIndex(map.rpm, c.rpm, o.nearRpm), r = gridIndex(roAxis, c.ro, o.nearRo);
+            // The file names the cell by the table's RO; the map point under it is by the map's.
+            const col = gridIndex(map.rpm, c.rpm, o.nearRpm), r = gridIndex(roAxis, c.mapRo ?? c.ro, o.nearRo);
             if (col >= 0 && r >= 0) simAt.add(`${map.rpm[col]}:${roAxis[r]}`);
         }
         const inSim = (rpm: number, ro: number) => simAt.has(`${rpm}:${ro}`);
@@ -394,7 +408,7 @@ function drivenOutside(points: readonly BaselinePoint[], simCells: readonly Fill
         const gains = new Map<string, (number | null)[]>();
         for (const p of camAlone) {
             if (p.ro >= o.fullLoadRo) continue;
-            const col = gridIndex(map.rpm, p.rpm, o.nearRpm), r = gridIndex(roAxis, p.ro, o.nearRo);
+            const col = gridIndex(map.rpm, p.rpm, o.nearRpm), r = gridIndex(roAxis, p.mapRo, o.nearRo);
             if (col < 0 || r < 0) continue;
             // The map's axis holds 0.79956 for 0.8: a row is named to two decimals, as on the screen.
             if (Math.round(roAxis[r] * 100) / 100 > o.noChangeMaxRo) continue;
@@ -403,9 +417,11 @@ function drivenOutside(points: readonly BaselinePoint[], simCells: readonly Fill
         }
         const calmAt = new Set([...gains].filter(([, v]) => v.every(x => x !== null && x < WRITE_PICK.minAirPct)).map(([k]) => k));
         const touched = new Map<string, { rpm: number; ro: number; row: number; col: number }>();
+        // A sample is at the map point its logged opening is nearest to: the DME reads this map
+        // with AQ_REL, not with the RO the VE table is binned on.
         for (const p of points) {
-            if (p.ro >= o.fullLoadRo) continue;
-            const col = gridIndex(map.rpm, p.rpm, o.nearRpm), row = gridIndex(roAxis, p.ro, o.nearRo);
+            if (p.rawRo >= o.fullLoadRo) continue;
+            const col = gridIndex(map.rpm, p.rpm, o.nearRpm), row = gridIndex(roAxis, p.rawRo, o.nearRo);
             if (col >= 0 && row >= 0) touched.set(`${map.rpm[col]}:${roAxis[row]}`, { rpm: map.rpm[col], ro: roAxis[row], row, col });
         }
         // Where the car stood idling for a visit's length: this car's idle cells. They are not
@@ -415,8 +431,8 @@ function drivenOutside(points: readonly BaselinePoint[], simCells: readonly Fill
         {
             let run = 0, key: string | null = null, prev: BaselinePoint | null = null;
             for (const p of points) {
-                const col = gridIndex(map.rpm, p.rpm, o.nearRpm), r = gridIndex(roAxis, p.ro, o.nearRo);
-                const k = standingAt(p, o) && p.ro < o.fullLoadRo && col >= 0 && r >= 0 ? `${map.rpm[col]}:${roAxis[r]}` : null;
+                const col = gridIndex(map.rpm, p.rpm, o.nearRpm), r = gridIndex(roAxis, p.rawRo, o.nearRo);
+                const k = standingAt(p, o) && p.rawRo < o.fullLoadRo && col >= 0 && r >= 0 ? `${map.rpm[col]}:${roAxis[r]}` : null;
                 run = k !== null && k === key && prev !== null && prev.run === p.run && p.t - prev.t <= o.maxGapS ? run + 1 : k !== null ? 1 : 0;
                 if (k !== null && run >= o.minVisitSamples) idle.add(k);
                 key = k; prev = p;
@@ -441,8 +457,8 @@ function drivenOutside(points: readonly BaselinePoint[], simCells: readonly Fill
             };
         });
         const cells = cellsFor(true);
-        const counts = passCounts(points, cells.map(c => c.cell), o);
-        const alone = simAt.size || calmAt.size ? passCounts(points, cellsFor(false).map(c => c.cell), o) : counts;
+        const counts = passCounts(points, cells.map(c => c.cell), o, 'map');
+        const alone = simAt.size || calmAt.size ? passCounts(points, cellsFor(false).map(c => c.cell), o, 'map') : counts;
         const seen = (n: PassCount | undefined) => !!n && n.visits > 0 && n.usable > 0;
         for (const c of cells) {
             if (!c.mine && !c.calm) continue;
@@ -471,7 +487,7 @@ export function todaysChecks(
     const o: CheckOptions = { ...CHECK_DEFAULTS, ...options };
     const period = baseline.samplePeriodS;
     const pulls = baseline.region?.pulls ?? [];
-    const counts = passCounts(baseline.points, estimate.fill.cells, o);
+    const counts = passCounts(baseline.points, estimate.fill.cells, o, 'table');
 
     const possible: PossibleCheck[] = [];
     const notPossible: NotPossibleCheck[] = [];

@@ -59,7 +59,7 @@ import { camProblem,
 } from './camCommand';
 import {
     type FollowCell, type FollowOptions, type FollowPoint, type FollowSpec, type LetGoReason,
-    FOLLOW_DEFAULTS, LET_GO_WORDS, catchUpAllowance, cellAngle, cellAt, inBox, inCellPlace, letGoReason, nextCommand, offsetAt, steadyStep,
+    FOLLOW_DEFAULTS, LET_GO_WORDS, catchUpAllowance, cellAngle, cellAt, gridRo, inBox, inCellPlace, letGoReason, nextCommand, offsetAt, steadyStep,
 } from './follow';
 
 /** What the controller needs from the link. `endDiagnosticMode` is optional (rung 2). */
@@ -619,7 +619,7 @@ export class CamTestController {
         const stages = Math.max(...plan.steps.map(st => st.stage ?? 0));
         for (const c of spec.cells) {
             const where = `${c.rpm.toLocaleString('en-US')} rpm・RO ${c.ro} の${ja}`;
-            const map = this.d.mapTarget?.({ rpm: c.rpm, rawLoad: c.ro })?.[cam];
+            const map = this.d.mapTarget?.({ rpm: c.rpm, rawLoad: c.mapRo })?.[cam];
             if (!has(map)) {
                 return this.refuse('noMap', '車のマップの角度が読めないので、計画の角度がマップから 15 度以内かを確かめられません。BIN を読み、記録を始めてからセットしてください。');
             }
@@ -855,13 +855,16 @@ export class CamTestController {
             this.fPrev = null; this.fSteady = 0;
             return;
         }
-        const offset = offsetAt(spec, stage, r.rpm, r.rawLoad);
+        // The plan's grid is on its own RO (follow.ts `FollowSpec.named`): the logged opening is
+        // read onto it before the grid is asked anything. The car's map is read with the logged one.
+        const y = gridRo(spec, r.rpm, r.rawLoad);
+        const offset = offsetAt(spec, stage, r.rpm, y);
         const copy = map + offset;
         // A standing car is not in the range, wherever its idle lies: the test is of driving, and
         // at idle the DME learns the cams' stops (checks.ts `standingAt` counts a drive the same way).
         const standing = has(r.vehicleSpeed) && r.vehicleSpeed <= this.o.parkedMaxKmh;
-        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: !standing && inBox(spec, r.rpm, r.rawLoad, fo) };
-        const cell = cellAt(spec, r.rpm, r.rawLoad);
+        const cur: FollowPoint = { rpm: r.rpm, ro: r.rawLoad, copy, inside: !standing && inBox(spec, r.rpm, y, fo) };
+        const cell = cellAt(spec, r.rpm, y);
         const sentBefore = this.s.sent[cam];
         const istNow = cam === 'intake' ? r.evan1Ist : r.avan1Ist;
         /** The change the car measured: its cam minus what its own map asks for, same sample. */
@@ -908,7 +911,7 @@ export class CamTestController {
                     // Counted: the car says the cam is at the command, the command has reached the
                     // copy in this stretch, and the engine is in the cell's own place (follow.ts).
                     tracking = this.fTrack.caughtUp && !!this.s.command && camStateOf(r, this.s.command) === 'held';
-                    counted = tracking && !!cell && delta !== null && inCellPlace(spec, cell, r.rpm, r.rawLoad, fo);
+                    counted = tracking && !!cell && delta !== null && inCellPlace(spec, cell, r.rpm, y, fo);
                     const next = nextCommand(cam, sentBefore, this.copyAhead(r, map, stage, copy), fo);
                     if (next !== sentBefore) void this.sendFollow(cam, next);
                 }
@@ -951,7 +954,7 @@ export class CamTestController {
         const here = this.d.mapTarget?.({ rpm: r.rpm, rawLoad: r.rawLoad })?.[spec.cam];
         const there = this.d.mapTarget?.({ rpm, rawLoad: ro })?.[spec.cam];
         if (!has(here) || !has(there)) return copyNow;
-        return map + (there - here) + offsetAt(spec, stage, rpm, ro);
+        return map + (there - here) + offsetAt(spec, stage, rpm, gridRo(spec, rpm, ro));
     }
 
     /** One command of a following stretch. One at a time: a sample that comes while the last

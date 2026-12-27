@@ -27,6 +27,7 @@
 import { degKwToDisplay, type Cam } from './estimate';
 import type { Map16, VanosEstimateV2 } from './estimateV2';
 import { readVanosMap } from './vanosMaps';
+import { ONE_OPENING, mapRoAt, readRoFactor, type RoFactor } from './opening';
 import { readRfAxes, readRfGrid } from './change';
 import type { VEMap } from '../types';
 
@@ -133,8 +134,11 @@ export function buildLayers(image: Uint8Array | null, est: VanosEstimateV2 | nul
         };
     };
 
+    // The overlap is drawn on kf_rf_soll's cells (the table's RO); the cams' angles there are the
+    // maps' at that cell's RO on the map (opening.ts).
     const { rpm, ro } = readRfAxes(image);
-    const overlapOf = (i: Map16, e: Map16) => ro.map(y => rpm.map(x => round1(260 - lookup(i, x, y) - lookup(e, x, y))));
+    const f = readRoFactor(image) ?? ONE_OPENING;
+    const overlapOf = (i: Map16, e: Map16) => ro.map(y => rpm.map(x => round1(260 - lookup(i, x, mapRoAt(f, x, y)) - lookup(e, x, mapRoAt(f, x, y)))));
     const overlapBase = overlapOf(carIn, carEx);
     const overlapGrid: LayerGrid = { layer: 'overlap', x: rpm, y: ro, base: overlapBase, sim: null, added: [], removed: [] };
 
@@ -230,7 +234,9 @@ export type DiffPair = 'simBase' | 'actualBase' | 'actualSim';
  */
 export interface ActualPoint {
     rpm: number;
+    /** The test cell's RO as the file names it (the table's), and on the VANOS maps (opening.ts). */
     ro: number;
+    mapRo: number;
     cam: Cam;
     /** Display angle of the moved cam during the held step; the other cam stayed on the car's map. */
     angle: number;
@@ -239,14 +245,16 @@ export interface ActualPoint {
     runs: number;
 }
 
-export function actualPoints(est: VanosEstimateV2, compared: readonly { rpm: number; cam: Cam; angle_display: number; meanPct: number | null; runs: number[] }[]): ActualPoint[] {
+export function actualPoints(est: VanosEstimateV2, f: RoFactor, compared: readonly { rpm: number; ro: number; cam: Cam; angle_display: number; meanPct: number | null; runs: number[] }[]): ActualPoint[] {
     const out: ActualPoint[] = [];
     for (const cell of est.test.cells) {
-        const want = lookup(est.maps[cell.cam].proposal, cell.rpm, cell.ro);
-        const held = compared.filter(s => s.rpm === cell.rpm && s.cam === cell.cam && s.meanPct !== null);
+        const mapRo = mapRoAt(f, cell.rpm, cell.ro);
+        const want = lookup(est.maps[cell.cam].proposal, cell.rpm, mapRo);
+        // The cell's own steps: several cells share an rpm since the files for the daily range.
+        const held = compared.filter(s => s.rpm === cell.rpm && Math.abs(s.ro - cell.ro) <= 0.1 && s.cam === cell.cam && s.meanPct !== null);
         if (!held.length) continue;
         const best = held.reduce((a, b) => (Math.abs(b.angle_display - want) < Math.abs(a.angle_display - want) ? b : a));
-        out.push({ rpm: cell.rpm, ro: cell.ro, cam: cell.cam, angle: best.angle_display, airPct: best.meanPct!, runs: best.runs.length });
+        out.push({ rpm: cell.rpm, ro: cell.ro, mapRo, cam: cell.cam, angle: best.angle_display, airPct: best.meanPct!, runs: best.runs.length });
     }
     return out;
 }
@@ -255,14 +263,15 @@ export function actualPoints(est: VanosEstimateV2, compared: readonly { rpm: num
 export function actualGrid(g: LayerGrid, points: readonly ActualPoint[], carExhaust: Map16 | null, carIntake: Map16 | null): (number | null)[][] {
     const out: (number | null)[][] = g.y.map(() => g.x.map(() => null));
     for (const p of points) {
-        const c = g.x.indexOf(p.rpm), r = roIndex(g.y, p.ro);
+        // A cam's layer stands on the map's RO, VE and overlap on kf_rf_soll's.
+        const c = g.x.indexOf(p.rpm), r = roIndex(g.y, g.layer === 'intake' || g.layer === 'exhaust' ? p.mapRo : p.ro);
         if (c < 0 || r < 0) continue;
         if (g.layer === 've') out[r][c] = g.base[r][c] * (1 + p.airPct / 100);
         else if (g.layer === p.cam) out[r][c] = p.angle;
         else if (g.layer === 'intake' || g.layer === 'exhaust') out[r][c] = g.base[r][c];
         else if (carIntake && carExhaust) {
-            const i = p.cam === 'intake' ? p.angle : lookup(carIntake, p.rpm, p.ro);
-            const e = p.cam === 'exhaust' ? p.angle : lookup(carExhaust, p.rpm, p.ro);
+            const i = p.cam === 'intake' ? p.angle : lookup(carIntake, p.rpm, p.mapRo);
+            const e = p.cam === 'exhaust' ? p.angle : lookup(carExhaust, p.rpm, p.mapRo);
             out[r][c] = round1(260 - i - e);
         }
     }

@@ -19,6 +19,7 @@ import { earlierImage, pickSimulation, simMatch, type SimMatch } from '@/lib/van
 import { sha256Of } from '@/lib/vanos/notebookEstimate';
 import type { TablesSnapshot } from '@/lib/vanos/change';
 import { vanosMapTarget } from '@/lib/vanos/vanosMaps';
+import { ONE_OPENING, readRoFactor } from '@/lib/vanos/opening';
 
 /**
  * The state the three VANOS tabs share, held by the page so the grid (MAIN) and the surface (GRAPH)
@@ -102,9 +103,13 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     );
     const matches = match ? match.matches : null;
     // What BASELINE's check list reads: version 1's cells, else version 2's read as them.
-    const fill = useMemo(() => v1?.estimate ?? (est ? fillView(est) : null), [v1, est]);
+    // The car's own factor between the VE table's RO and the VANOS maps' (opening.ts). Without a
+    // readable image there is no map either, and nothing is tested or written: the simulation is
+    // then only shown, on its own rows.
+    const roFactor = useMemo(() => (image0 ? readRoFactor(image0) : null) ?? ONE_OPENING, [image0]);
+    const fill = useMemo(() => v1?.estimate ?? (est ? fillView(est, roFactor) : null), [v1, est, roFactor]);
     // What RESULT grades against: version 1's cells, else version 2's test steps.
-    const testFill = useMemo(() => v1?.estimate ?? (est ? testFillView(est) : null), [v1, est]);
+    const testFill = useMemo(() => v1?.estimate ?? (est ? testFillView(est, roFactor) : null), [v1, est, roFactor]);
     /** Always 0 since 2026-12-23: a simulation on another image is shown with what differs
      *  (`match`), not counted and hidden. Kept until the screens stop reading it. */
     const elsewhere = 0;
@@ -171,9 +176,9 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
     /** What the test's screens and plans read: the simulation's cells and the driven ones, on the
      *  simulation's grid — or, for a car with no simulation, the driven ones alone. */
     const test: TestSource | null = useMemo(() => {
-        if (est) return { test: { ...est.test, cells: [...est.test.cells, ...drivenCells] }, results: est.results, maps: est.maps };
-        return maps ? drivenSource(maps, drivenCells) : null;
-    }, [est, maps, drivenCells]);
+        if (est) return { roFactor, test: { ...est.test, cells: [...est.test.cells, ...drivenCells] }, results: est.results, maps: est.maps };
+        return maps ? drivenSource(maps, roFactor, drivenCells) : null;
+    }, [est, maps, drivenCells, roFactor]);
     const compared: StepComparison[] = useMemo(() => (test ? compareTest(test, vsSim(held)) : []), [test, held, vsSim]);
     const cells = test?.test.cells ?? [];
     const order: OrderedTestCell[] = useMemo(() => {
@@ -210,11 +215,13 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
      */
     const planOf = useCallback((cam: 'intake' | 'exhaust', referenceOnly: boolean): { plan: CamPlan; from: 'simulation' | 'driving' } | null => {
         const group = planGroup(order, cam, heldNow);
-        const source = group?.from === 'driving' ? (maps ? drivenSource(maps, group.cells) : null) : est;
+        // A driven plan stands on the car's own map, and knows the test's other cells: the points
+        // under them stay at the car's angle (followPlanFor).
+        const source = group?.from === 'driving' ? (maps ? drivenSource(maps, roFactor, cells) : null) : test;
         if (!group || !source) return null;
         const m = maps?.[cam];
         return { from: group.from, plan: followPlanFor(source, cam, group.cells, { referenceOnly, carMap: (rpm, ro) => (m ? vanosMapTarget(m, rpm, ro) : null) }) };
-    }, [order, heldNow, maps, est]);
+    }, [order, heldNow, maps, test, cells, roFactor]);
     const takePlan = (i: number): boolean => {
         const cell = cells[i];
         if (!cell || matches === false || !order.find(o => o.index === i)?.today.offered) return false;
@@ -226,7 +233,7 @@ export function useVanosTabs({ binary, estimates, carSha256, camTest, active, ea
 
     // ---- DIFFERENCE -------------------------------------------------------------------------
     const [diff, setDiff] = useState<DiffState>({ layer: 've', pair: 'simBase', sel: NO_SEL });
-    const actual: ActualPoint[] = useMemo(() => (est ? actualPoints(est, compared) : []), [est, compared]);
+    const actual: ActualPoint[] = useMemo(() => (est ? actualPoints(est, roFactor, compared) : []), [est, roFactor, compared]);
     const diffView: DiffView | null = useMemo(() => {
         if (!tables) return null;
         const t = tables[diff.layer];

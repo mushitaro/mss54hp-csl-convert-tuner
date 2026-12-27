@@ -23,7 +23,7 @@ import { buildBaseline, tierRun } from '../../src/lib/vanos/baseline.ts';
 import { NO_FILL, todaysChecks } from '../../src/lib/vanos/checks.ts';
 import { APP_CONFIG } from '../../src/config/constants.ts';
 import { writeClaimsTune } from '../../src/hooks/useBinaryFile.ts';
-import { processLogData } from '../../src/lib/log-engine/filter.ts';
+import { interpolateFactor, processLogData } from '../../src/lib/log-engine/filter.ts';
 import { DEFAULT_FILTER_CONFIG } from '../../src/lib/log-engine/filterDefaults.ts';
 import { BinaryParser } from '../../src/lib/binary-engine/parser.ts';
 import { readEgtTables } from '../../src/lib/ve-calculator/egtTables.ts';
@@ -278,7 +278,17 @@ export class SimPage {
         return this.runs.map((raw, i) => {
             const processed = processLogData(raw, `vanos-run-${i + 1}`, DEFAULT_FILTER_CONFIG, undefined, parser.readLambdaLimits());
             const usable = new VECalculator().annotateRfKorr(currentMap, processed.data, egt, { curves }, processed.rawData);
-            return { run: i + 1, raw, usable, loadOf: (p) => p.correctedLoad ?? p.rawLoad };
+            // page.tsx `vanosRunInput`, as written there: the session's interpolation table (the
+            // default one here) turns a raw sample's opening into kf_rf_soll's. Until 2026-12-27
+            // this page passed the raw opening on, which made the simulated car one whose two
+            // openings are the same number.
+            const table = APP_CONFIG.MSS54HP.INTERPOLATION_TABLE;
+            const loadOf = (p) => {
+                if (p.correctedLoad !== undefined) return p.correctedLoad;
+                const f = interpolateFactor(p.rpm, table);
+                return p.rawLoad / (f === 0 ? 1 : f);
+            };
+            return { run: i + 1, raw, usable, loadOf };
         });
     }
 

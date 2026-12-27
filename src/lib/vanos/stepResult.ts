@@ -105,7 +105,10 @@ export interface StepRatio {
      *  car's own map) it is measured against. `rpm` and `ro` are the cell's; `ratio` needs three
      *  visits on each side. */
     pass?: {
-        cam: 'intake' | 'exhaust'; cell: { rpm: number; ro: number }; visits: PassVisit[]; baseVisits: number;
+        /** `cell.ro` is the RO the test cell is named by (a simulation's: the table's RO; a driven
+         *  cell's: the map's); `cell.mapRo` its RO on the VANOS maps (opening.ts). A result kept
+         *  from before 2026-12-27 has no `mapRo`: read it with `mapRoOf`. */
+        cam: 'intake' | 'exhaust'; cell: { rpm: number; ro: number; mapRo?: number }; visits: PassVisit[]; baseVisits: number;
         /** The car's own angle at the cell when this was measured, °KW: what the ratio is against. */
         car?: number;
     };
@@ -315,3 +318,9 @@ export function stepRatios(samples: StepSample[], steps: StepWindow[], nowMs: nu
         return out;
     });
 }
+
+/**
+ * The opening a result stands at on the VANOS maps (AQ_REL): a part-load result's cell says its
+ * own; a held or pulled step carries the opening as logged. Null for a step with no point.
+ */
+export const mapRoOf = (s: Pick<StepRatio, 'ro' | 'pass'>): number | null => s.pass?.cell.mapRo ?? s.ro;

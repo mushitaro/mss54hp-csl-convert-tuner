@@ -64,7 +64,12 @@ export interface CamPair { intake: number; exhaust: number }
 
 export interface FillCell {
     rpm: number;
+    /** The table's RO: kf_rf_soll's row, as a simulation file names its points (opening.ts). */
     ro: number;
+    /** The same point's RO on the VANOS maps (AQ_REL). Absent where the cell is named by the map's
+     *  RO already (a point of the cam's map, checks.ts) or the file is version 1, whose points are
+     *  all from 3,000 rpm, where the two are one number. */
+    mapRo?: number;
     table_pct: number;
     angles: { stock: CamPair; proposal: CamPair; steps: CamPair[] };
     /** Per setting (C2, D2): the improvement in inlet air at the PROPOSAL's angles, per cent. The

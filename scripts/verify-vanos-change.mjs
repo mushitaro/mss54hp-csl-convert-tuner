@@ -22,7 +22,8 @@ import {
 } from '../src/lib/vanos/change.ts';
 import { stepRatios } from '../src/lib/vanos/stepResult.ts';
 import { checkLine, readCheckPoints, withBefore } from '../src/lib/vanos/checkAt.ts';
-import { readVanosMap, vanosMapTarget } from '../src/lib/vanos/vanosMaps.ts';
+import { VANOS_MAP_LAYOUT, readVanosMap, vanosMapTarget } from '../src/lib/vanos/vanosMaps.ts';
+import { factorAt, readRoFactor } from '../src/lib/vanos/opening.ts';
 import { afterWriteResult } from '../src/lib/vanos/afterWrite.ts';
 
 let failed = 0;
@@ -117,7 +118,8 @@ console.log('\n[the points to drive to after the write (D12)]');
     const rp = restorePlan(base, base, 'x');
     check('a restore names none', rp.checkAt.length === 0);
     const pts = [{ rpm: 3550, ro: 30, share: 0.5, before: 0.996 }];
-    const s = (rpm, ro, lambda, usable = true) => ({ rpm, ro, lambda, usable });
+    // A check point is on the VANOS map's opening, so a sample is read by the opening as logged (`rawRo`).
+    const s = (rpm, ro, lambda, usable = true) => ({ rpm, ro, rawRo: ro, lambda, usable });
     const samples = [...Array(6)].map(() => s(3560, 30.5, 0.95)).concat([s(3100, 30, 0.99), s(3550, 30, 0.80, false), s(3700, 30, 0.7)]);
     const [r] = readCheckPoints(pts, samples);
     check('λ at a point: usable samples inside ±75 rpm and ±5 % of the opening only', r.n === 6 && r.lambda === 0.95, JSON.stringify(r));
@@ -412,6 +414,39 @@ console.log('\n[which cells: nearest VANOS cell, and the kf_rf_soll cells it rea
     check('...and strictly between the neighbouring RO breakpoints (15, 25)', ros.join() === '20', ros.join());
     const edge = reachedRfCells(base, 'intake', 15, 15);
     check('the last breakpoint reaches to the end of the table (clamped lookup)', edge.some(c => ax.rpm[c.col] === 7900) && edge.some(c => ax.ro[c.row] > 99));
+
+    // The two openings (opening.ts, 2026-12-27). The DME reads the cam's map with AQ_REL and
+    // kf_rf_soll with AQ_REL ÷ factor(rpm), so the kf_rf_soll cells a changed cam cell reaches are
+    // the ones where the cam's target really moves: found here by moving the one byte in a copy of
+    // the image and reading the target at every kf_rf_soll cell's rpm and (row × factor), not by
+    // the rule under test.
+    const f = readRoFactor(base);
+    check('the image holds the factor between the two openings: 12 points, 0.70 at 900 rpm up to 1.00 from 2,400 rpm',
+        !!f && f.rpm.join() === '900,1100,1300,1400,1600,1800,2100,2400,3000,3900,7000,8000'
+        && f.values.map(v => v.toFixed(2)).join() === '0.70,0.70,0.75,0.80,0.85,0.90,0.95,1.00,1.00,1.00,1.00,1.00', JSON.stringify(f));
+    const vx = readVanosAxes(base, 'intake');
+    const moved = (row, col) => {
+        const img = base.slice();
+        const at = VANOS_MAP_LAYOUT.intake.data + row * 16 + col;
+        img[at] = (img[at] + 10) & 0xFF;
+        const was = readVanosMap(base, 'intake'), now = readVanosMap(img, 'intake');
+        return ax.ro.flatMap((ro, r) => ax.rpm.flatMap((rpm, c) => {
+            const d = vanosMapTarget(now, rpm, ro * factorAt(f, rpm)) - vanosMapTarget(was, rpm, ro * factorAt(f, rpm));
+            return Math.abs(d) > 1e-9 ? [{ row: r, col: c, weight: d / 10 }] : [];
+        }));
+    };
+    const key = (c) => `${c.row}:${c.col}`;
+    const same = (a, b) => a.length === b.length && a.every(x => { const y = b.find(z => key(z) === key(x)); return y && Math.abs(y.weight - x.weight) < 1e-6; });
+    const lowCol = vx.rpm.indexOf(1800), lowRow = vx.ro.findIndex(r => Math.abs(r - 1.2) < 0.01);
+    const low = reachedRfCells(base, 'intake', lowRow, lowCol), lowTruth = moved(lowRow, lowCol);
+    const lowRows = [...new Set(low.map(c => +ax.ro[c.row].toFixed(2)))].join(' ');
+    check('below 2,400 rpm the reach is the kf_rf_soll cells where the cam really moves (intake 1,800 rpm × RO 1.2: the cam is there at kf_rf_soll\'s row × 0.90)',
+        lowCol >= 0 && lowRow >= 0 && low.length > 0 && same(low, lowTruth), `kf_rf_soll rows ${lowRows}; ${low.length} cells, by moving the byte ${lowTruth.length}`);
+    const oneOpening = ax.ro.flatMap((ro, r) => ax.rpm.flatMap((rpm, c) => (ro > vx.ro[lowRow - 1] && ro < vx.ro[lowRow + 1] && rpm > vx.rpm[lowCol - 1] && rpm < vx.rpm[lowCol + 1] ? [key({ row: r, col: c })] : [])));
+    check('...which is not the cells with the same RO number (the reading until 2026-12-27)', oneOpening.join() !== low.map(key).join(),
+        `same-number rows ${[...new Set(oneOpening.map(k => +ax.ro[+k.split(':')[0]].toFixed(2)))].join(' ')}`);
+    const hiTruth = moved(near.row, near.col);
+    check('from 2,400 rpm up nothing changes: the reach at 3,100 rpm × RO 20 is still the cells where the cam moves', same(reach, hiTruth), `${reach.length} cells`);
 }
 
 console.log('\n[rows to a plan: the ratio reaches every cell, and disagreements refuse]');

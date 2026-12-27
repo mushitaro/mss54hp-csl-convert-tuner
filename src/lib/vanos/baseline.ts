@@ -63,7 +63,8 @@ export interface ModelGate {
 
 export const MODEL_GATE_DEFAULTS: ModelGate = { camTolDeg: 2, slowChannelMaxAgeS: 5 };
 
-/** One sample, with the three verdicts. `ro` is the opening the VE map is binned on. */
+/** One sample, with the three verdicts. `ro` is the opening the VE map is binned on (the table's
+ *  RO); `rawRo` the opening as logged, which the VANOS maps are read with (opening.ts). */
 export interface TieredSample extends RegionSample {
     /** VE-usable and every model condition met. */
     model: boolean;
@@ -113,7 +114,7 @@ export function tierRun(
 
         const lambda = p.stft1 !== undefined && p.stft2 !== undefined ? (p.stft1 + p.stft2) / 2 : undefined;
         const roadSpeed = typeof p.vehicleSpeed === 'number' && Number.isFinite(p.vehicleSpeed) ? p.vehicleSpeed : undefined;
-        const base: RegionSample & { roadSpeed?: number } = { t, rpm: p.rpm, ro: loadOf(p), speed: p.vehicleSpeed ?? 0, usable: kept.has(p.time), ...(roadSpeed !== undefined ? { roadSpeed } : {}) };
+        const base: RegionSample & { roadSpeed?: number } = { t, rpm: p.rpm, ro: loadOf(p), rawRo: p.rawLoad, speed: p.vehicleSpeed ?? 0, usable: kept.has(p.time), ...(roadSpeed !== undefined ? { roadSpeed } : {}) };
         const egt = typeof p.exhaustTemp === 'number' && Number.isFinite(p.exhaustTemp) ? p.exhaustTemp : undefined;
         if (!base.usable) return { ...base, model: false, reasons: [], lambda, egt };
 
@@ -206,7 +207,9 @@ export function egtNotice(seen: Baseline['exhaustTemp'], limitC: number): { maxC
 }
 
 export interface BaselinePoint {
-    run: number; t: number; rpm: number; ro: number; usable: boolean;
+    /** `ro`: the table's RO (kf_rf_soll's rows, a simulation file's). `rawRo`: the map's RO (the
+     *  VANOS maps' rows), as logged. See opening.ts. */
+    run: number; t: number; rpm: number; ro: number; rawRo: number; usable: boolean;
     /** Road speed, km/h; null or absent when the sample has none. */
     speed?: number | null;
 }
@@ -237,7 +240,7 @@ export function buildBaseline(runs: readonly BaselineRun[], axes: MapAxes, optio
     for (const r of inRuns) {
         for (let i = 0; i < r.samples.length; i++) {
             const s = r.samples[i];
-            if (Number.isFinite(s.rpm) && Number.isFinite(s.ro)) points.push({ run: r.run, t: s.t, rpm: s.rpm, ro: s.ro, usable: s.usable, speed: s.roadSpeed ?? null });
+            if (Number.isFinite(s.rpm) && Number.isFinite(s.ro) && Number.isFinite(s.rawRo)) points.push({ run: r.run, t: s.t, rpm: s.rpm, ro: s.ro, rawRo: s.rawRo, usable: s.usable, speed: s.roadSpeed ?? null });
             if (i > 0) { const d = s.t - r.samples[i - 1].t; if (d > 0) gaps.push(d); }
             if (s.egt !== undefined) { egtN++; if (egtMax === null || s.egt > egtMax) egtMax = s.egt; }
             const row = nearestIndex(axes.ro, s.ro);

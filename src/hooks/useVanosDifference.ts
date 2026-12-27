@@ -85,7 +85,7 @@ export function useVanosDifference({ tabs, change, estimates, binary, corrected,
     const writable = list.filter(c => c.ok && c.cam === choice).length;
 
     const previous = useMemo(() => versionBefore(estimates, tabs.sim), [estimates, tabs.sim]);
-    const versions = useMemo(() => (simEst && previous ? compareVersions(simEst, previous, vsSim) : null), [simEst, previous, vsSim]);
+    const versions = useMemo(() => (simEst && previous && est ? compareVersions(simEst, previous, vsSim, est.roFactor) : null), [simEst, previous, vsSim, est]);
 
     // Only while the car holds what the last write put there: once ALPHA-N is corrected, it is done.
     const written = useMemo(() => {

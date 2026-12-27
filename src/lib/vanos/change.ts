@@ -39,6 +39,7 @@ import type { CalEdit } from '@/lib/calibration/edits';
 import type { CalibrationApplyReport } from '@/lib/calibration/apply';
 import type { VanosRfSeed } from '@/lib/ve-calculator/composeVeGrid';
 import { VANOS_MAP_LAYOUT, readVanosMap, vanosMapTarget, type CamName } from './vanosMaps';
+import { ONE_OPENING, mapRoAt, readRoFactor } from './opening';
 import { isStorable } from './camCommand';
 
 export type ChangeTable = 'KF_EVAN1_SOLL' | 'KF_AVAN1_SOLL' | 'kf_rf_soll';
@@ -132,6 +133,7 @@ export interface ChangePlan {
  * A point to drive to after the write: rpm and opening, and the share of the cell's cam change the
  * DME gives there. `before`: the λ integrator there in the session that wrote, when it had driven it.
  */
+/** A place between points of a VANOS map: `ro` is the map's RO (AQ_REL). */
 export interface CheckPoint { rpm: number; ro: number; share: number; before?: number }
 
 const s8 = (v: number) => (v > 127 ? v - 256 : v);
@@ -462,8 +464,11 @@ export function nearestVanosCell(image: Uint8Array, cam: CamName, rpm: number, r
 /**
  * The kf_rf_soll cells whose fill a changed VANOS cell reaches: the DME interpolates the cam target
  * between breakpoints, so a cell's change is felt everywhere strictly between its neighbouring
- * breakpoints (and beyond an axis end, where the lookup clamps). Both tables are indexed by rpm and
- * RO, so the reach is a rectangle in kf_rf_soll's own breakpoints.
+ * breakpoints (and beyond an axis end, where the lookup clamps). The VANOS map is read with AQ_REL
+ * and kf_rf_soll with aq_rel_rf (opening.ts), so each kf_rf_soll cell is asked where it sits on the
+ * map's RO: its row times the car's factor at its rpm. From 2,400 rpm up that is the row itself;
+ * below, the reach is the rows above the ones with the same number (until 2026-12-27 the two were
+ * read as one, and a write below 2,400 rpm corrected the row under the one the cam change reaches).
  *
  * `weight` is how much of the cell's change the DME's interpolation gives the cam at that
  * kf_rf_soll cell's point: 1 on the VANOS breakpoint, falling straight to 0 at the neighbouring
@@ -478,11 +483,12 @@ export function reachedRfCells(image: Uint8Array, cam: CamName, row: number, col
     const [l0, l1] = [lo(v.ro, row), hi(v.ro, row)];
     const tent = (x: number, a: number, at: number, b: number) =>
         (x <= at ? (a === -Infinity ? 1 : (x - a) / (at - a)) : (b === Infinity ? 1 : (b - x) / (b - at)));
+    const f = readRoFactor(image) ?? ONE_OPENING;
     const out: { row: number; col: number; weight: number }[] = [];
     rf.ro.forEach((ro, r) => {
-        if (!(ro > l0 && ro < l1)) return;
         rf.rpm.forEach((rpm, c) => {
-            if (rpm > r0 && rpm < r1) out.push({ row: r, col: c, weight: tent(rpm, r0, v.rpm[col], r1) * tent(ro, l0, v.ro[row], l1) });
+            const at = mapRoAt(f, rpm, ro);
+            if (at > l0 && at < l1 && rpm > r0 && rpm < r1) out.push({ row: r, col: c, weight: tent(rpm, r0, v.rpm[col], r1) * tent(at, l0, v.ro[row], l1) });
         });
     });
     return out;

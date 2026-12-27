@@ -61,11 +61,17 @@
 
 import { VANOS_STORABLE } from '@/lib/dme-link/ds2';
 import type { Cam } from './camCommand';
+import { mapRoAt, tableRoAt, type RoFactor } from './opening';
 
 /** One changed cell of a follow plan: where it is, and its angle at every stage (°KW). */
 export interface FollowCell {
     rpm: number;
+    /** The RO the cell is named by: its test cell's own (a simulation's is the table's RO, a driven
+     *  cell's the map's — opening.ts). A result says which cell it is of by this. */
     ro: number;
+    /** The cell's RO on the VANOS maps (AQ_REL): where the car's map is read for it, and the point
+     *  of the map a measured angle is written to. */
+    mapRo: number;
     /** Its place in the spec's grid. */
     row: number;
     col: number;
@@ -79,9 +85,11 @@ export interface FollowCell {
     expected: ({ min: number; max: number } | null)[];
 }
 
-export interface FollowSpec {
+/** A grid of changes, and nothing about which RO it stands on: the caller hands `offsetAt`,
+ *  `inBox`, `cellAt` and `inCellPlace` the RO the grid is in. */
+export interface FollowGrid {
     cam: Cam;
-    /** The test's grid: the simulation's results grid at part load, with one zero edge around it. */
+    /** The test's grid: its cells' own lines, with one zero edge around it. */
     grid: { rpm: number[]; ro: number[] };
     /** offsets[stage][roIndex][rpmIndex], °KW. Stage 0 is all zero. */
     offsets: number[][][];
@@ -89,6 +97,26 @@ export interface FollowSpec {
     box: { rpmMin: number; rpmMax: number; roMin: number; roMax: number };
     cells: FollowCell[];
 }
+
+/**
+ * A follow plan's grid with the RO it stands on (opening.ts). A plan of a simulation's cells is on
+ * the table's RO, as the file's rows are: straight lines there, and a curve on the map's RO below
+ * 2,400 rpm. A plan of driven cells is on the map's RO, where the map's points are. The controller
+ * turns each sample's logged opening into the grid's with `gridRo` before it asks the grid anything.
+ */
+export interface FollowSpec extends FollowGrid {
+    named: 'table' | 'map';
+    /** The car's `kl_aq_rel_rf_fakt`. */
+    roFactor: RoFactor;
+}
+
+/** A logged opening (AQ_REL, `rawLoad`) as the spec's grid reads it. */
+export const gridRo = (spec: FollowSpec, rpm: number, rawLoad: number) =>
+    (spec.named === 'table' ? tableRoAt(spec.roFactor, rpm, rawLoad) : rawLoad);
+
+/** A grid RO of the spec as the opening the DME reads the VANOS maps with. */
+export const mapRoOfGrid = (spec: FollowSpec, rpm: number, ro: number) =>
+    (spec.named === 'table' ? mapRoAt(spec.roFactor, rpm, ro) : ro);
 
 export interface FollowOptions {
     /** The most one command differs from the last, °KW (design §11.1: 2 degrees a command). */
@@ -149,7 +177,7 @@ function nearest(axis: readonly number[], v: number): number {
 }
 
 /** The stage's offset at (rpm, RO), °KW: bilinear on the grid, 0 outside it (the edges are 0). */
-export function offsetAt(spec: FollowSpec, stage: number, rpm: number, ro: number): number {
+export function offsetAt(spec: FollowGrid, stage: number, rpm: number, ro: number): number {
     const g = spec.offsets[stage];
     if (!g) return 0;
     const [x0, x1, fx] = bracket(spec.grid.rpm, rpm);
@@ -159,14 +187,14 @@ export function offsetAt(spec: FollowSpec, stage: number, rpm: number, ro: numbe
     return a + (b - a) * fy;
 }
 
-export function inBox(spec: FollowSpec, rpm: number, ro: number, o: Pick<FollowOptions, 'fullLoadRo'> = FOLLOW_DEFAULTS): boolean {
+export function inBox(spec: FollowGrid, rpm: number, ro: number, o: Pick<FollowOptions, 'fullLoadRo'> = FOLLOW_DEFAULTS): boolean {
     const b = spec.box;
     return rpm >= b.rpmMin && rpm <= b.rpmMax && ro >= b.roMin && ro <= b.roMax && ro < o.fullLoadRo;
 }
 
 /** The changed cell the engine is nearest to on the test's grid, or null (an unchanged grid point,
  *  or outside the range). */
-export function cellAt(spec: FollowSpec, rpm: number, ro: number): FollowCell | null {
+export function cellAt(spec: FollowGrid, rpm: number, ro: number): FollowCell | null {
     if (!inBox(spec, rpm, ro)) return null;
     const col = nearest(spec.grid.rpm, rpm);
     const row = nearest(spec.grid.ro, ro);
@@ -174,7 +202,7 @@ export function cellAt(spec: FollowSpec, rpm: number, ro: number): FollowCell | 
 }
 
 /** Whether the engine is in the cell's own place (see "What counts"): the same place at every stage. */
-export function inCellPlace(spec: FollowSpec, cell: FollowCell, rpm: number, ro: number, o: Pick<FollowOptions, 'cellDeg' | 'cellShare'> = FOLLOW_DEFAULTS): boolean {
+export function inCellPlace(spec: FollowGrid, cell: FollowCell, rpm: number, ro: number, o: Pick<FollowOptions, 'cellDeg' | 'cellShare'> = FOLLOW_DEFAULTS): boolean {
     for (let k = 1; k < spec.offsets.length; k++) {
         const own = spec.offsets[k][cell.row][cell.col];
         if (Math.abs(offsetAt(spec, k, rpm, ro) - own) > Math.max(o.cellDeg, o.cellShare * Math.abs(own))) return false;

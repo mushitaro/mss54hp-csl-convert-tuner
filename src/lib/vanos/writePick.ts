@@ -93,11 +93,14 @@ export function writeList(
         const { cam, cell } = group[0].step.pass!;
         const ax = axes(cam);
         if (!ax) continue;
-        const row = nearest(ax.ro, cell.ro), col = nearest(ax.rpm, cell.rpm);
+        // The point of the map under the cell: by the cell's RO on the map, not by the RO it is
+        // named by (a simulation's cell is named by the table's — opening.ts).
+        const at = cell.mapRo ?? cell.ro;
+        const row = nearest(ax.ro, at), col = nearest(ax.rpm, cell.rpm);
         const base = { cam, rpm: cell.rpm, ro: cell.ro, map: { row, col, rpm: ax.rpm[col], ro: ax.ro[row] }, carAngle: carAt(cam, row, col) };
         const allowed = group.filter(o => o.gate.ok && o.gate.ratio !== null);
         const more = allowed.filter(o => pct(o.gate.ratio!) >= WRITE_PICK.minAirPct).sort((a, b) => b.gate.ratio! - a.gate.ratio!)[0];
-        if (!mapPointOf(ax, cell.rpm, cell.ro)) {
+        if (!mapPointOf(ax, cell.rpm, at)) {
             const seen = more ?? [...group].sort((a, b) => b.gate.runs - a.gate.runs)[0];
             out.push({
                 ...base, ok: false, why: NOT_ON_MAP(base.map.rpm, base.map.ro), airPct: seen.gate.ratio !== null ? pct(seen.gate.ratio) : seen.step.ratio === null ? null : pct(seen.step.ratio),
