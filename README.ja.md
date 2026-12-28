@@ -107,6 +107,8 @@ MOROMI を仕込んだ方は、サインインして：自分だけのセッシ�
 長い話：[実装の覚え書き](docs/implementation-notes.md)、[仕様と限界](docs/technical-specifications.md)、
 [ECU の論理](docs/ecu-logic/)、[環境](docs/release-environments.md)。
 
+関連する記事：[MSS54HP CSL CONVERT /// TUNER V2.2.0 をリリース](https://m3.tsunagi.app/mapping/mss54hp-csl-convert-tuner-v-2-2-0)
+
 ## 開発
 
 ```bash
