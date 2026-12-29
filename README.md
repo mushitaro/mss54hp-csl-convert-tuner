@@ -106,9 +106,9 @@ The tool automates and combines the following steps:
 Reading and writing the DME's data takes the CSL 0401 definition file, **XDF v3.6**, by karter16. The
 app does not include it and opens on a screen that asks for it:
 
-1. Open [karter16's repository](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/tree/master/XDF)
-   and save `CSL_0401_Karter16_v3_6_publish.xdf` with **Download raw file**.
-2. Choose that file with **SET FILE**.
+1. Open [the file on GitHub](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/blob/master/XDF/CSL_0401_Karter16_v3_6_publish.xdf)
+   and save it with **Download raw file** (the ↓ icon; on a phone, **⋯** and then **Download**).
+2. Choose the saved file with **SET FILE**.
 
 It is asked once per device and browser. The file is read on the device, kept there, and sent nowhere;
 after that the app works offline as before. Only v3.6 is accepted, because the addresses of any other
