@@ -30,6 +30,8 @@ jobs:
         run: npm run verify:fast-read-safety && npm run verify:service-recovery
       - name: A READ and a log sample take no longer than they did
         run: npm run verify:read-time
+      - name: A late answer is not taken for the next question's
+        run: npm run verify:late-answer
       - name: Ported code stays in its folder, with its credit
         run: npm run verify:ported
       - name: No calibration address is written in the source

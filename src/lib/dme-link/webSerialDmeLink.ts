@@ -49,6 +49,7 @@ import {
     loginToDme, readMemoryTelegram, assertWriteAccepted, sendProgrammingControlTelegram,
 } from '@/ported/ds2-tool/telegramSequences';
 import { classifyEchoMismatch } from './echoMismatch';
+import { LateAnswers } from './lateAnswer';
 import {
     parseSystemAddressTable, findPointer, parseAifEntries, latestPopulatedAifEntry,
     parseZifProgramNumber, detectVariantFromZif, AIF_TOTAL_LENGTH,
@@ -166,6 +167,11 @@ const BUSY_POLL_ATTEMPTS = 13;
 // (The keep-alive cadence lives in useDmeLink, which owns the timer. The link only decides whether a
 // given tick is safe to send — see keepAlive.)
 
+/** The questions whose answer is used as data, so that another question's answer must not be taken for it. */
+const BRINGS_DATA: ReadonlySet<number> = new Set([
+    Ds2Control.READ_MEMORY, Ds2Control.READ_IO_STATUS, Ds2Control.READ_SYSTEM_ADDRESSES, Ds2Control.QUERY_ENCODING_CHECKSUM,
+]);
+
 function delay(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -229,6 +235,12 @@ function assertWriteChunkingLegal(blocks: readonly { address: number; length: nu
  */
 export class WebSerialDmeLink implements DmeLink {
     private readonly transport: ByteTransport;
+    private readonly lateAnswers: LateAnswers;
+    /**
+     * From the first write telegram until the DME has closed the session. Nothing of our own is put in
+     * between there: what the DME makes of an extra read among its write telegrams has not been seen.
+     */
+    private programming = false;
     private connected = false;
     private aborted = false;
     /**
@@ -460,6 +472,7 @@ export class WebSerialDmeLink implements DmeLink {
         this.writeBaud = options?.writeBaud ?? 9600;
         this.readChunkSize = options?.readChunkSize ?? Mss54HpDataTuneLayout.readChunkSize;
         this.transport = options?.transport ?? createDmeTransport();
+        this.lateAnswers = new LateAnswers(this.transport);
     }
 
     abort(): void {
@@ -514,6 +527,7 @@ export class WebSerialDmeLink implements DmeLink {
                 throw e;
             }
             this.connected = true;
+            this.programming = false;
             this.liveSampleIndex = 0;
             this.lambdaDriftRun = 0;
             this.lastSlowLane = {};
@@ -555,6 +569,22 @@ export class WebSerialDmeLink implements DmeLink {
      * begin() and finish()) — an instrument must never be able to change what a write does.
      */
     private async exchange(controlByte: number, payload: Uint8Array, timeoutMs = RESPONSE_TIMEOUT_MS): Promise<Ds2Frame> {
+        if (controlByte === Ds2Control.WRITE_MEMORY) this.programming = true;
+        // Only after a failure, and only in front of a question that brings data back. A baud switch, a cam
+        // target or the end of the diagnostic mode must go out whether the DME answers or not.
+        if (this.lateAnswers.pending && !this.programming && BRINGS_DATA.has(controlByte)) {
+            const thrownAway = await this.lateAnswers.clear();
+            if (thrownAway > 0) this.events.push(`LATE answer to an earlier request thrown away (${thrownAway} bytes)`);
+        }
+        try {
+            return await this.exchangeOnce(controlByte, payload, timeoutMs);
+        } catch (e) {
+            this.lateAnswers.gaveUpOn(controlByte, payload);
+            throw e;
+        }
+    }
+
+    private async exchangeOnce(controlByte: number, payload: Uint8Array, timeoutMs: number): Promise<Ds2Frame> {
         this.timing.exchangeStart(performance.now());
         // Named from the bytes about to go out, so the label can never disagree with the wire. A
         // datalog's sample is three different shapes of exchange now and one median over all of
@@ -939,6 +969,7 @@ export class WebSerialDmeLink implements DmeLink {
             (control, payload, timeout) => this.exchange(control, payload, timeout),
             segment, address, timeoutMs, requireProgrammingOk,
         );
+        if (segment === Ds2ProgrammingControl.FinishSegment && address === 0) this.programming = false;
     }
 
 
@@ -975,10 +1006,21 @@ export class WebSerialDmeLink implements DmeLink {
         // --- Phase 1: reversible ---------------------------------------------------------------
         // Live, every time. The seed supplies addresses and never bytes, so a stale map can only
         // make us preserve too much — never write yesterday's identity over today's.
-        const live: Array<{ span: Span; data: Uint8Array }> = [];
+        //
+        // These bytes are written back, and the check afterwards compares with these same bytes: a wrong
+        // one here would be proven right. So they count only from a pass in which every question got its
+        // answer the first time. A retry gives one more pass; a second one leaves the sector alone.
+        let live: Array<{ span: Span; data: Uint8Array }> = [];
         try {
-            for (const span of plan.spans) {
-                live.push({ span, data: await this.readRange(toDs2Address(span.processor, span.start), span.length) });
+            for (let pass = 1; ; pass++) {
+                const failuresBefore = this.lateAnswers.failures;
+                live = [];
+                for (const span of plan.spans) {
+                    live.push({ span, data: await this.readRange(toDs2Address(span.processor, span.start), span.length) });
+                }
+                if (this.lateAnswers.failures === failuresBefore && !this.lateAnswers.pending) break;
+                if (pass === 2) throw new Error('the line did not stay clean');
+                this.events.push('FAST READ: a question had to be repeated, reading the spans again');
             }
         } catch (e) {
             this.events.push(`FAST READ skipped: could not read the spans to preserve (${(e as Error).message})`);
@@ -1029,6 +1071,8 @@ export class WebSerialDmeLink implements DmeLink {
             // --- Phase 2: destructive ----------------------------------------------------------
             // The last point a cancel can be honoured at no cost. See `uncancellable`.
             this.throwIfCancelled();
+            // An answer still on its way could pass for the erase's.
+            if (this.lateAnswers.pending) throw new Error('an earlier answer may still be on its way');
             this.uncancellable = true;
             await this.sendProgrammingControl(
                 Ds2ProgrammingControl.RecyclingSegment, Ds2ProgrammingControl.RecycleOnlyAddress,
@@ -1079,6 +1123,8 @@ export class WebSerialDmeLink implements DmeLink {
         } catch (e) {
             if (!eraseStarted) {
                 this.uncancellable = false;
+                // Only an erase opens a session, and none was sent.
+                this.programming = false;
                 this.fastReadGuard?.afterVerified();
                 this.events.push(`FAST READ skipped before erase: ${(e as Error).message}`);
                 return false;
@@ -1223,6 +1269,7 @@ export class WebSerialDmeLink implements DmeLink {
     async rebootDme(): Promise<boolean> {
         try {
             await this.exchange(Ds2Control.REBOOT, new Uint8Array(0), WRITE_RESPONSE_TIMEOUT_MS);
+            this.programming = false;
             this.events.push('DS2 reboot sent');
             return true;
         } catch (e) {
