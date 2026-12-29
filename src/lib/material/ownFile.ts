@@ -9,8 +9,7 @@ import { writeDefinition } from './store';
  * author allows, is between the two of them.
  */
 export const DEFINITION_SOURCE_URL =
-    'https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/tree/master/XDF';
-export const DEFINITION_FILE_NAME = 'CSL_0401_Karter16_v3_6_publish.xdf';
+    'https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/blob/master/XDF/CSL_0401_Karter16_v3_6_publish.xdf';
 
 /**
  * Editions whose every address has been compared with what this app writes by. Any other file is

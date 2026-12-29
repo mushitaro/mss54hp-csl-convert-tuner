@@ -384,7 +384,7 @@ const JA = {
     serviceInfoWriteRefused:
         'この DME の車両情報（VIN・書き込み履歴）が、一度消えたあと元に戻ったかを確認できていません。\n\n' +
         '確認か復旧が済むまで、書き込みはできません。',
-    serviceInfoNotice: '車両情報を確認できていません。イグニッションを切らず、書き込まず、FLASH から復旧してください。',
+    serviceInfoNotice: '車両情報が未確認です。キーを切らず、FLASH から復旧してください。',
     vinUnreadableNotice: 'VIN を読めません。車両情報が消えていないか、FLASH で確認できます。',
     btnOpenRecovery: '復旧の画面を開く',
 
@@ -685,7 +685,7 @@ Send over it?`,
     serviceInfoWriteRefused:
         'This DME\'s vehicle information (VIN and programming history) was erased, and it has not been confirmed that it is back.\n\n' +
         'Nothing can be written until it has been checked or recovered.',
-    serviceInfoNotice: 'Vehicle information not confirmed. Keep the ignition on, do not write, and recover it from FLASH.',
+    serviceInfoNotice: 'Vehicle info unconfirmed. Key stays ON; recover from FLASH.',
     vinUnreadableNotice: 'The VIN cannot be read. FLASH can check whether the vehicle information is missing.',
     btnOpenRecovery: 'Open recovery',
 
