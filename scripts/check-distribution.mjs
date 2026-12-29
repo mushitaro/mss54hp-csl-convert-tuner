@@ -1,5 +1,5 @@
 /**
- * Nothing of the calibration definition is in what `npm run build:external` hands out.
+ * Nothing of the calibration definition is in what `npm run build` hands out.
  *
  *   node scripts/check-distribution.mjs [out]     → exit 1, naming each place
  *

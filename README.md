@@ -26,12 +26,27 @@ the MAPPING category.
   yourself](dongle/README.md). It reads and logs; writing over BLE is locked. The dongle has not been
   proven on a car.
 - Needs: a K+DCAN cable, ignition on and engine stopped, for the DME — or only a partial BIN and a
-  Testo log.
+  Testo log. The production build also needs the definition file, once per device (below).
 - No car at hand: the **PRACTICE** switch in the DME panel simulates a DME, so the whole path (read,
   live tune, write, the flash-counter reset) runs without a cable.
 - Dialogs follow your browser's language, Japanese or English; control names stay as they are.
 - The ACW build carries the next version with the experimental tabs open to everyone. It asks you to
   agree to the disclaimer, and says what it would send, before it opens.
+
+### Set the definition file (production build)
+
+Reading and writing the DME's data takes the CSL 0401 definition file, **XDF v3.6**, by karter16. The
+production build does not include it and opens on a screen that asks for it:
+
+1. Open [the file on GitHub](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/blob/master/XDF/CSL_0401_Karter16_v3_6_publish.xdf)
+   and save it with **Download raw file** (the ↓ icon; on a phone, **⋯** and then **Download**).
+2. Choose the saved file with **CHOOSE .XDF**.
+
+It is asked once per device and browser. The file is read on the device, kept there, and sent nowhere;
+after that the app works offline. Only v3.6 is accepted, because the addresses of any other edition have
+not been checked against what this app writes. PRACTICE needs the file too. Your sessions, edits, logs
+and settings stay where they are. Clearing the browser's data for this site removes the file along with
+them, and the app asks for it again.
 
 ## With your AI
 
@@ -96,7 +111,8 @@ Before you flash: [docs/safety.md](docs/safety.md).
 - `src/lib/dme-link/`: DS2 over Web Serial, WebUSB (FTDI) and the BLE dongle, read, write, the flash
   counter, the live-value blocks. Ports of karter16's MSS54 DS2 Tool say so at the top of each file.
 - `dongle/`: the BLE dongle's schematic, parts, firmware and [build guide](dongle/README.md).
-- `src/lib/ecu-items/`, `src/config/constants.ts`: addresses and scalings, from the 0401 XDF.
+- `src/lib/ecu-items/`: the items this app names; `src/lib/material/`: where their addresses and
+  scalings come from, the 0401 XDF.
 - `src/lib/log-engine/`: the log, its runs, and the gates a sample must pass.
 - `src/lib/features.ts`: which tab is in which build. Production and ACW are one compiled bundle; the
   variant is a meta tag `scripts/brand-preview.mjs` writes.
@@ -179,7 +195,8 @@ most to. Three distinct bodies of work, all of them published freely:
   `src/ported/ds2-tool/liveValueBlocks.ts`. Where this app diverges, the reason is written in a comment
   next to the divergence rather than left silent.
 - **`CSL_0401_Karter16_v3_6_publish.xdf`** — the TunerPro definition. Every calibration address and
-  scaling in `src/lib/ecu-items/` and `src/config/constants.ts` traces back to it.
+  scaling this app uses comes from it. The production build does not include it: you
+  [set the file yourself](#set-the-definition-file-production-build), once per device.
 - **The 0401 disassembly** ([notes thread](https://nam3forum.com/forums/forum/special-interests/coding-tuning/287069-csl-0401-program-binary-disassembly-notes),
   [repo](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes)) — the Ghidra output and the
   named RAM symbols behind everything in `docs/ecu-logic/` — the exhaust-temperature correction

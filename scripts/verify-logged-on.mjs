@@ -150,7 +150,7 @@ console.log('\n[the page asks the log, not the switches]');
     check('reopening resolves it', /const handleOpenSession[\s\S]*?resolveLoggedOn\(\{\s*recorded: session\.tuneSettings\?\.loggedOn/.test(page));
     check('a run records it when it starts', /liveRun\.start\(\{[^}]*loggedOn: togglesNow/.test(page));
     check('recovery reads it back', page.includes('restoreRun(run.runId, run.sessionId, run.loggedOn)'));
-    const clears = page.match(/logFileState\.clear\(\);\n\s*setLoggedOn\(null\);/g) ?? [];
+    const clears = page.match(/logFileState\.clear\(\);\s*setLoggedOn\(null\);/g) ?? [];
     check('and every path that drops the log drops it', clears.length === (page.match(/logFileState\.clear\(\);/g) ?? []).length, `${clears.length}`);
 }
 

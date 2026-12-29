@@ -4,7 +4,7 @@
 [English](README.md) | 日本語
 <!-- END:readme-switch -->
 
-<!-- readme: reviewed 3.0.0, english cd7660e9b8f5 -->
+<!-- readme: reviewed 3.0.0, english 51cc102fbd06 -->
 
 CSL 化した BMW E46 M3 の MSS54HP DME（software 0401）を、自分の走行ログからブラウザで詰めます。
 partial BIN と TESTO LOG の CSV を開いて、チェックサムを直したチューン済み BIN を書き出すか、K+DCAN
@@ -25,12 +25,26 @@ partial BIN と TESTO LOG の CSV を開いて、チェックサムを直した�
   つなぎます。読み取りと記録ができ、BLE からの書き込みは閉じています。ドングルはまだ実車で確かめて
   いません。
 - 要るもの：DME と話すには K+DCAN ケーブル（イグニッション ON、エンジン停止）。ファイルだけなら
-  partial BIN と Testo のログ。
+  partial BIN と Testo のログ。本番ビルドでは、定義ファイルも端末ごとに一度だけ要ります（下）。
 - 車が無いとき：DME パネルの **PRACTICE** が DME を模すので、ケーブル無しで一通り（読む、ライブで
   詰める、書く、フラッシュカウンタのリセット）を試せます。
 - ダイアログはブラウザの言語（日本語か英語）に合わせます。操作の名前はそのままです。
 - ACW 版は次の版で、実験中のタブも誰でも開けます。開く前に免責への同意を求め、何を送ることが
   あるかを先に伝えます。
+
+### 定義ファイルをセットする（本番ビルド）
+
+DME のデータを読み書きするには、karter16 さんの CSL 0401 の定義ファイル **XDF v3.6** が要ります。本番
+ビルドには入っていないので、はじめに開く画面でセットします。
+
+1. [GitHub のファイルのページ](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/blob/master/XDF/CSL_0401_Karter16_v3_6_publish.xdf)
+   を開き、**Download raw file**（↓ のアイコン。電話では **⋯** の中の **Download**）で保存します。
+2. 保存したファイルを **CHOOSE .XDF** で選びます。
+
+セットは、端末とブラウザごとに一度だけです。ファイルは端末の中で読んで残し、どこにも送りません。その
+あとは電波が無くても動きます。使えるのは v3.6 だけです。ほかの版の番地は、このアプリが書く内容と
+照らし合わせていません。PRACTICE にも要ります。セッション、編集、ログ、設定はそのまま残ります。
+ブラウザでこのサイトのデータを消すと、このファイルも一緒に消え、もう一度セットを求めます。
 
 ## AI と一緒に
 
@@ -93,7 +107,8 @@ MOROMI を仕込んだ方は、サインインして：自分だけのセッシ�
 - `src/lib/dme-link/`：Web Serial と WebUSB（FTDI）と BLE ドングルの上の DS2。読む、書く、フラッシュ
   カウンタ、ライブ値のブロック。karter16 の MSS54 DS2 Tool から写したファイルは、頭にそう書いてあります。
 - `dongle/`：BLE ドングルの回路図、部品表、ファーム、[組み立ての手順](dongle/README.ja.md)。
-- `src/lib/ecu-items/`、`src/config/constants.ts`：番地と換算。0401 の XDF から。
+- `src/lib/ecu-items/`：このアプリが名前で呼ぶ項目。`src/lib/material/`：その番地と換算の出どころ
+  （0401 の XDF）。
 - `src/lib/log-engine/`：ログ、そのラン、サンプルが通るべき門。
 - `src/lib/features.ts`：どのタブがどの版に入るか。本番と ACW は一つのビルドで、版は
   `scripts/brand-preview.mjs` が書く meta タグで分かれます。

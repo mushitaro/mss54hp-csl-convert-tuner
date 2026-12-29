@@ -46,11 +46,14 @@ credited by name in `README.md` §Credits and in the app's own credits dialog:
 - **karter16 — `CSL_0401_Karter16_v3_6_publish.xdf`** (TunerPro definition): the calibration
   addresses and scalings in `src/lib/ecu-items/` and `src/config/constants.ts` trace back to it.
   **The XDF itself is not in this repository**, and no third-party XDF is — `.xdf` files are
-  refused by `scripts/check-public-tree.mjs`.
+  refused by `scripts/check-public-tree.mjs`. The production build carries none of its names,
+  addresses, scalings or descriptions; each person sets the file themselves, and `npm run build`
+  checks every exported file for them (`scripts/check-distribution.mjs`).
 - **karter16 — the 0401 disassembly notes** (<https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes>):
   `public/data/calibration-graph.json` is vendored from that project's graph by
   `scripts/sync-calibration-catalog.mjs`, which strips the calibration VALUES decoded from a
-  reference image and keeps the structure (names, addresses, formulas, links).
+  reference image and keeps the structure (names, addresses, formulas, links). It is read by
+  `next dev`, the checks and the ACW build; `npm run build` leaves it out of the site.
 
 ---
 

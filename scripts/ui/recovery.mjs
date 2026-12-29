@@ -1,7 +1,10 @@
 /**
  * Works the screens through a restore cut short and back to a whole DME.
  *
- *   npm run build && node scripts/ui/recovery.mjs [folder for screenshots]
+ *   npm run build && DEFINITION_FILE=<the definition .xdf> node scripts/ui/recovery.mjs [folder for screenshots]
+ *
+ * `npm run build` leaves the definition out, so the app asks for the file first, as it asks anyone.
+ * After `build:preview`, which carries it, DEFINITION_FILE is not needed.
  *
  * Not one of the verify:* scripts, because it needs a browser: Playwright is taken from wherever Node
  * finds it (NODE_PATH, or a global install) and is not a dependency of this repository.
@@ -54,9 +57,20 @@ await page.addInitScript(cable);
 
 const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
+const setDefinition = async () => {
+    const choose = page.getByText('CHOOSE .XDF', { exact: true });
+    const connectButton = button(/CONNECT/).first();
+    await choose.or(connectButton).first().waitFor({ timeout: 30_000 });
+    if (!await choose.isVisible()) return;
+    const file = process.env.DEFINITION_FILE;
+    if (!file) throw new Error('this build asks for the definition file: pass its path in DEFINITION_FILE');
+    await page.locator('input[type=file]').first().setInputFiles(file);
+    await connectButton.waitFor({ timeout: 60_000 });
+};
 const open = async () => {
     await page.goto(`http://localhost:${server.address().port}/?transport=webusb`);
     await button(/同意して続ける/).click();
+    await setDefinition();
     await page.waitForTimeout(500);
     await page.keyboard.press('Escape');
 };
