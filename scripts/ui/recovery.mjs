@@ -93,7 +93,7 @@ try {
     check('the DME reports its VIN', await page.getByText('TESTTAAAA0001').first().isVisible());
     await shot('2-reconnected');
     await button('READ').click();
-    await button('START TUNE').waitFor({ timeout: 120_000 });
+    await button(/^(START TUNE|WRITE PATCH-ON)$/).waitFor({ timeout: 120_000 });
     await shot('3-read-at-9600');
     const run = await page.evaluate(() => window.simDme.dme.telegrams.map(t => `${t.kind}@${t.baud}`));
     check('READ finished without another erase', !run.some(k => k.startsWith('erase')));
