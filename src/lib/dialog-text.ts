@@ -311,6 +311,19 @@ const JA = {
     vinUnreadableNotice: 'VIN を読めません。車両情報が消えていないか、FLASH で確認できます。',
     btnOpenRecovery: '復旧の画面を開く',
 
+    /** FAST READ. Said every time: the erase is the same erase on the tenth read as on the first. */
+    titleFastRead: '速く読む前に、車両情報を一度消します',
+    fastReadConfirm:
+        '約2分の読み取りが、1分ほどになります。その準備で、DME の車両情報（VIN・AIF・書き込み回数）を一度消して書き戻します。\n\n' +
+        '・消す前の内容は、この端末に保存します（初回は約30秒長くかかります）\n' +
+        '・書き戻した内容がすべて一致したことを確かめてから、読み取りを始めます\n\n' +
+        '途中で DME の電源が切れたりケーブルが抜けたりすると、車両情報が消えたままになります。保存した内容から復旧できる見込みですが、保証はできません。\n\n' +
+        '・エンジンを止め、イグニッションは ON のまま\n' +
+        '・バッテリーの電圧を安定させる\n' +
+        '・終わるまで、ケーブルに触らず、この画面を閉じない\n\n' +
+        '急がないときは READ を使ってください。READ は何も消しません。',
+    btnFastRead: '消して書き戻し、速く読む',
+
     flashDialogClosed:
         'フラッシュカウンターのリセット処理を終了しました。\n\n' +
         '次の手順で進めてください:\n' +
@@ -558,6 +571,18 @@ const EN: NativeDialogText = {
     serviceInfoNotice: 'Vehicle information not confirmed. Keep the ignition on, do not write, and recover it from FLASH.',
     vinUnreadableNotice: 'The VIN cannot be read. FLASH can check whether the vehicle information is missing.',
     btnOpenRecovery: 'Open recovery',
+
+    titleFastRead: 'Fast read erases the vehicle information first',
+    fastReadConfirm:
+        'The read takes about one minute instead of two. To get there, the DME\'s vehicle information (VIN, AIF, write count) is erased once and written back.\n\n' +
+        '- What is there now is saved on this device first (about 30 s longer the first time)\n' +
+        '- The read starts only after everything written back has been compared and matches\n\n' +
+        'If the DME loses power or the cable comes out part-way, the vehicle information stays erased. It should be recoverable from the saved copy, but that cannot be guaranteed.\n\n' +
+        '- Engine off, ignition left on\n' +
+        '- Battery voltage held steady\n' +
+        '- Leave the cable alone and this page open until it finishes\n\n' +
+        'If you are not in a hurry, use READ. It erases nothing.',
+    btnFastRead: 'Erase, write back, read fast',
 
     flashDialogClosed:
         'The flash counter reset has finished.\n\n' +

@@ -349,7 +349,8 @@ export class WebSerialDmeLink implements DmeLink {
      */
     private fastEntrySeed: SeedMap | null = null;
     /** Whether to attempt the erase-and-restore entry on the next bulk read. Only ever true when a
-     *  seed exists AND the transport can change rate on the open handle — see setFastRead. */
+     *  seed exists AND the transport can change rate on the open handle — see setFastRead. Good for
+     *  one read: the owner agrees to one erase at a time, so the read that uses it spends it. */
     private fastReadArmed = false;
 
     /** Whether this session has EVER left 9600, which is what makes adaptations unavailable — the
@@ -1065,8 +1066,6 @@ export class WebSerialDmeLink implements DmeLink {
             }
             const recovered = await this.recoverFastEntry(live, restored, recycleOffSent, finalizeSent, e);
             this.uncancellable = false;
-            // Not again on this connection, whichever way it went.
-            this.fastReadArmed = false;
             if (recovered) {
                 this.fastReadGuard?.afterVerified();
                 throw new DmeLinkError(
@@ -1248,6 +1247,8 @@ export class WebSerialDmeLink implements DmeLink {
         // reopen — the proven path), because a boost the hardware doesn't actually follow desyncs the
         // link for the rest of the session.
         this.lastSwitchOutcome = null;
+        const fastRequested = this.fastReadArmed;
+        this.fastReadArmed = false;
         // FAST READ first, because it is a different mechanism from the plain 0x91 below rather
         // than a faster version of it. The plain switch asks a DME in normal mode to change rate,
         // which is exactly what 38400 proved this ECU will accept and then not honour. This one
@@ -1256,7 +1257,7 @@ export class WebSerialDmeLink implements DmeLink {
         // there is no seed backup for this DME or the plan cannot be built.
         let boosted = false;
         let fastReadBaud = 0;
-        if (this.fastReadArmed && !this.serviceInfoSuspect) {
+        if (fastRequested && !this.serviceInfoSuspect) {
             boosted = await this.enterFastReadMode();
             // Recorded separately because the line further down derives lastReadBaud from
             // `this.readBaud`, which is the rate the SELECTOR asked for and is 9600 on this path —

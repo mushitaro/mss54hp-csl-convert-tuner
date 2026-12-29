@@ -851,7 +851,8 @@ export interface DmeLink {
     getWriteBaud?(): Ds2SupportedBaud;
 
     /**
-     * Arms FAST READ with the seed map it needs, or disarms with `null`.
+     * Arms FAST READ for the NEXT read only, with the seed map it needs, or disarms with `null`.
+     * A read that was not armed erases nothing.
      *
      * FAST READ erases and restores the DME's Free Identifiers sector to reach a programming
      * session, where 125000 baud is a rate this ECU actually implements — turning a 123-second read
