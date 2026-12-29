@@ -1530,6 +1530,14 @@ offers no Retry at all, since retrying is the one action that makes the loss per
 > is still the previous one at that moment. This was a real bug caught in testing: the dialog landed
 > in the generic failure phase and offered Retry — precisely the wrong button.
 
+**What guards FAST READ, and what the guard may cost (2026-12-29).** Erasing and restoring the sector in
+order to read fast is the design, not a defect: see §9's *REOPENED AND ANSWERED*. The three paragraphs below
+are what stands behind it when a run is cut short. They may not slow it down (the operator's decision), and
+they do not: a fast READ is the same 591 telegrams, byte for byte, as before them, a 9600 READ the same 539,
+and an uninterrupted READ shows no new question. The one cost is keeping the bytes in this browser before the
+erase, measured at 10-24 ms with up to ten backups stored and 0.1 s with fifty (Chromium, CPU slowed 6x).
+`verify:fast-read-safety` pins both counts.
+
 **When the VIN itself is gone (2026-12-29).** The list used to be filtered by the VIN the DME reported
 at connect. A DME that lost its sector reports none, so the one car that needed its backup was offered
 an empty list. `serviceRecovery.ts` now decides, from the 16 KB still in the DME and each stored image:

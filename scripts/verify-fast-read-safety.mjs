@@ -72,6 +72,19 @@ console.log('\n[a run nobody interrupts]');
     check('recycle before the first erase', kinds.indexOf('recycle') < kinds.indexOf('erase'), kinds.slice(0, 8).join());
 }
 
+console.log('\n[READ is as fast as it was before any of this]');
+{
+    // Erasing and restoring in order to read fast is the design, and the safety around it may not
+    // cost a telegram (the operator's decision, 2026-12-29). Counted on 2.2.2, before the safety.
+    const pair = healthyPair(VIN, { records: 12 });
+    const fast = await run({ pair });
+    check('a fast READ is 591 telegrams', fast.sent.length === 591, String(fast.sent.length));
+    const plain = await run({ pair, seed: null });
+    check('a 9600 READ is 539', plain.sent.length === 539, String(plain.sent.length));
+    const odd = await run({ pair: healthyPair('My E46 M3') });
+    check('a DME with an unusual VIN is fast too', odd.link.getLastReadBaud() === 125000 && odd.intact);
+}
+
 console.log('\n[Cancel Read, at every telegram between the login and the bulk read]');
 {
     // The bulk read is the first read outside the sector; everything before it is preparation.
