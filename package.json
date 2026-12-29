@@ -98,6 +98,8 @@
     "verify:guide": "node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-guide.mjs",
     "//verify:file-workflow": "Runs the file workflow (UPLOAD BIN, TESTO CSV, DOWNLOAD TUNED) headlessly under a first load's defaults, on PRACTICE's community partial and a PRACTICE drive log, and checks the tuned BIN against a SHA-256 measured from the app's own DOWNLOAD TUNED. Also: the checksums validate, and nothing outside the VE table and the checksum slots moved.",
     "verify:file-workflow": "node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-file-workflow.mjs",
+    "//verify:logged-on": "A PATCH switch moved over a finished log must not change the tune when the session is reopened. Pins the app's own DOWNLOAD TUNED hashes for WOT TH moved both ways, the defect beside them, that a session saved before the drive's patches were recorded is settled by its own stored map and only on an exact match, and the page's wiring.",
+    "verify:logged-on": "node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-logged-on.mjs",
     "//check:public-tree": "Nothing tracked that a public repository must not hold: BMW-derived binaries, third-party XDFs, databases, secrets, a real VIN. Deliberate exceptions are listed, with reasons, in .public-tree-allow. Run by .githooks/pre-commit, by CI, by release-to-main and by publish-preview.",
     "check:public-tree": "node scripts/check-public-tree.mjs",
     "//hooks:install": "Points git at .githooks (pre-commit: check:public-tree on what is staged; pre-push: only main and preview may leave). An absolute path, so every worktree of this repository keeps the push guard. See scripts/hooks-install.mjs.",

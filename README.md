@@ -107,6 +107,10 @@ The tool automates and combines the following steps:
 Upload your **Partial BIN** and **TESTO LOG CSV**, then download the tuned BIN.
 Checksums are corrected automatically. Works in any Chromium browser.
 
+If the car already had **WOT TH** on (or off) when the log was recorded, set the switch that way
+*before* you load the CSV: the log is read by the switches as they stand at that moment, because WOT
+TH decides which samples count as full load. Moving the switch afterwards changes only the next BIN.
+
 ### B. Direct DME workflow — K+DCAN cable
 
 Talks to the DME directly, so no separate reader/logger/flasher is needed:

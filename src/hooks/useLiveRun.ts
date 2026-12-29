@@ -6,6 +6,7 @@ import {
 } from '@/lib/log-engine/highLoadClock';
 import { timeScaleSeconds } from '@/lib/log-engine/filter';
 import type { LogDataPoint } from '@/lib/types';
+import type { LogicPatches } from '@/lib/binary-engine/patcher';
 import type { LogExchange } from '@/lib/log-engine/logProfile';
 import { sampleRateHzFromTimes } from '@/lib/log-engine/rate';
 import { appendLiveChunk, beginLiveRun, endLiveRun } from '@/lib/db/liveRunRepository';
@@ -249,7 +250,9 @@ export function useLiveRun(input: {
      * first samples must not wait on IndexedDB. They queue up regardless — `persist` no-ops until the
      * id lands, and the queue is what it reads from, so nothing is dropped.
      */
-    const start = useCallback((run: { sessionId: string | null; mock: boolean; exchanges: LogExchange[] }) => {
+    const start = useCallback((run: {
+        sessionId: string | null; mock: boolean; exchanges: LogExchange[]; loggedOn: LogicPatches;
+    }) => {
         samplesRef.current = [];
         exchangesRef.current = run.exchanges;
         lastFlushRef.current = 0;
@@ -265,7 +268,7 @@ export function useLiveRun(input: {
         highLoadRef.current = EMPTY_HIGH_LOAD_CLOCK;
         publishReadout(EMPTY_READOUT);
         if (run.sessionId) {
-            void beginLiveRun({ sessionId: run.sessionId, mock: run.mock })
+            void beginLiveRun({ sessionId: run.sessionId, mock: run.mock, loggedOn: run.loggedOn })
                 .then(id => { runIdRef.current = id; })
                 .catch(() => { /* no recovery record; the run itself is unaffected */ });
         }

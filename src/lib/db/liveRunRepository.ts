@@ -1,4 +1,5 @@
 import { LogDataPoint } from '@/lib/types';
+import type { LogicPatches } from '@/lib/binary-engine/patcher';
 
 /**
  * Crash recovery for a data log in progress.
@@ -49,6 +50,9 @@ export interface LiveRunRecord {
     /** Set when the run stopped through the app. Unset means the page went away mid-run — the case
      *  this store exists for. Both are offered for recovery; only the wording differs. */
     endedAt?: number;
+    /** The logic patches the run started under, so a recovered drive is filtered by the car it was
+     *  recorded on. Absent on a run begun before the field existed. */
+    loggedOn?: LogicPatches;
 }
 
 interface ChunkRecord {
@@ -133,7 +137,9 @@ function chunkRange(runId: string): IDBKeyRange {
  * so by the time a new run begins the user has already answered it. Keeping both would mean a second
  * reload offered the older, less interesting run.
  */
-export async function beginLiveRun(meta: { sessionId: string; mock: boolean }): Promise<string> {
+export async function beginLiveRun(
+    meta: { sessionId: string; mock: boolean; loggedOn?: LogicPatches },
+): Promise<string> {
     const runId = crypto.randomUUID();
     const now = Date.now();
     const db = await openLiveDb();
@@ -143,7 +149,7 @@ export async function beginLiveRun(meta: { sessionId: string; mock: boolean }): 
             tx.objectStore(CHUNKS_STORE).clear();
             tx.objectStore(RUNS_STORE).put({
                 runId, sessionId: meta.sessionId, startedAt: now, updatedAt: now,
-                pointCount: 0, mock: meta.mock,
+                pointCount: 0, mock: meta.mock, loggedOn: meta.loggedOn,
             } satisfies LiveRunRecord);
         });
         return runId;

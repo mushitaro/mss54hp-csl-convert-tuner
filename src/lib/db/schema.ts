@@ -6,6 +6,7 @@ import type { LogDataPoint, VEMap, LogFilterConfig, InterpolationPoint } from '@
 import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
 import type { EgasMeasurement, InertiaSample, IdleSample } from '@/lib/dme-link/types';
 import type { LlsSample } from '@/lib/lls/fromLog';
+import type { LogicPatches } from '@/lib/binary-engine/patcher';
 import type { CalEdit } from '@/lib/calibration/edits';
 
 export const DB_NAME = 'mss54hp-tuner-db';
@@ -37,6 +38,17 @@ export type BaseOrigin =
 export interface TuneSettings {
     filterConfig: LogFilterConfig;
     interpolationTable: InterpolationPoint[];
+    /**
+     * The logic patches the DME was running while this session's log was recorded.
+     *
+     * The four `apply…` fields below say what the BIN carries, and they were read as this too. They
+     * part company when a switch is moved over a finished log, and WOT TH decides which samples are
+     * full load, so the reopened session built a different BIN from the one it had stored.
+     *
+     * Absent when there is no log, and on every session saved before the field existed: those are
+     * settled by `resolveLoggedOn`. Optional, so no DB_VERSION bump.
+     */
+    loggedOn?: LogicPatches;
     applyPatch: boolean;
     applyWotDisable: boolean;
     /**
