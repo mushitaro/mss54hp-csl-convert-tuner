@@ -2,19 +2,28 @@
   "//": "Written by scripts/verify-mate-sync.mjs --update. Change the other repository, not the copy.",
   "mate": {
     "repository": "https://github.com/mushitaro/mate-tsunagi",
-    "commit": "3b12196d5d560b25a48efb10b4be56fc2a154fa1",
+    "commit": "f1e0853a34a762f2435efaf6511186701807f404",
     "files": {
       "LICENSE": "5581ed4fbc7fefd4a7e1e2f302405c217a6d6d5c445592daa9e797561272baa4",
-      "PROVENANCE.md": "0b77649077ce938e6c3aa01b873ccdfb13d8f39572c879fb35320425f721b468",
       "browserSerial.ts": "41268bba45ee9b1aee44771739581515fe34f2f69d5dc69256524cedd64166bb",
       "browserUsb.ts": "98ca0a42e3b0147b68f329706c5a9c60337f31a17aa9ac4f46e1e80fbbff5ab8",
       "chooseCable.ts": "64f8bf2a4fe485318a9443b85f2f8b38dcee7a45bccacd0559a14d8171934b33",
       "ftdiChip.ts": "40a4ed1743fa6fcece4854105b7d161b87a56051c4176127692fdbb3727b7024",
-      "inbox.ts": "77500033ec429dab5808a27733e1913befe6aa36ba3e42a102a630d3ce3f9279",
-      "index.ts": "ca2eb9d5b64484d3c4ae2a6e9bb17f0f6fa1d458eabf2aac95db2722e2b9713f",
-      "port.ts": "736201d93f53a9fc3460c1ef68c090d28fdc63292b25f18436aa0eac47480ecb",
-      "webSerialCable.ts": "018056725f325af8f8507cd1f5d05db2c133f23d1a7694cd412e44a09a928143",
-      "webUsbFtdiCable.ts": "b1bafcfbc3c41ef0493bfe9b6fda7f478c268dd76a5a5bb453619f5d485de199"
+      "gate.ts": "129dce0313ad012a9faf2ed8735b8122a07d51aaa83f5dec88e7bfcc6236c218",
+      "inbox.ts": "f4ca450e1b62b64bb982586768aa8d2e15e49d1c8c2f6aa8ed774a4831e48669",
+      "index.ts": "36bc09c0fc09ba626df9f3bea5ace92d6c1cd17a980dca5fc64e892328f2ea30",
+      "link.ts": "28ed5988eafd3ba0346e20897f76564921aa4e93ede1406c098b237a8f8a9e24",
+      "linkError.ts": "737c550ba8de09783850f0bcf1aed427d0bf8dbc7f9ea23703c3d4a07404a8f2",
+      "meter.ts": "5378302fa7d7522d030b05e302a377f7cafe9df56ed2e845facf7aafffc2fcea",
+      "pace.ts": "b89a80619b51a0636bb81d9b144137adf16d109a901e3abeb4abc73dc554fdf9",
+      "peer.ts": "b42ebd5dcaef6bfeab855aef134c94064185889daf37f1cc1b30c732da1a709f",
+      "port.ts": "8d983aea35a1325289443af0bc60de91702a83f7db2ce3b800aa235ab7f3a534",
+      "rota.ts": "273d5d9b9d041923d47fcd5fb1af71d7ee270365d4db665cc936fc672673ecac",
+      "survey.ts": "77a71a316c6f66a5f53ec3fae686233da329e01004410d17c8194827391d0057",
+      "webSerialCable.ts": "c0544590be0c7b76b2d61a8f4f1f95155b844a62d866ee9f8781b532997dd35d",
+      "webUsbFtdiCable.ts": "96c1748c3f6d6fde24fd438366e273fcb41d623dc501cbe6b60e5162ecb49222",
+      "wire.ts": "d1a59900f96bae5de341c77cec4a46f77f7867d847e3f31151ecc1805453904c",
+      "writeRun.ts": "b76064d938ea114f2ab6e39b59683bc0c176767a3514b4f6711d6de78c50b422"
     }
   }
 }

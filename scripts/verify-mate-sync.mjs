@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url';
 const lib = fileURLToPath(new URL('../src/lib/', import.meta.url));
 const copy = join(lib, 'mate');
 const manifestPath = join(lib, 'mate.vendor.json');
-/** What an app needs, and the record of where it comes from. The tests stay there: this repository has no vitest. */
-const TAKEN = { LICENSE: 'LICENSE', 'PROVENANCE.md': 'PROVENANCE.md', src: '.' };
+/** What an app needs. The record of sources names files of a private repository and stays there; so do the tests. */
+const TAKEN = { LICENSE: 'LICENSE', src: '.' };
 
 function hashes() {
     const files = readdirSync(copy, { recursive: true, withFileTypes: true })
