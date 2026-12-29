@@ -94,6 +94,7 @@ src/lib/dme-link/
   verifyPolicy.ts       Which write-verify mode this ECU has earned
   transferTiming.ts     Per-exchange instrument: medians, per-exchange-kind breakdown, samples
   linkEventLog.ts       Phase-level narrative of the operation in flight
+  lateAnswer.ts         After a question without an answer: nothing late is taken for the next one (§3)
   byteTransport.ts      ByteTransport contract + platform detection + transport factory
   bufferedByteTransport.ts  Shared receive buffer, parked waiter, readExact (both backends)
   webSerialTransport.ts navigator.serial wrapper — desktop backend
@@ -186,6 +187,31 @@ Re-login before read and before write — the session can lapse (implemented in 
 | Normal response (read/login/identity) | 2 s |
 | Write chunk response | **15 s** (flash programming is slow to reply at 9600) |
 | Erase | 65 s |
+
+### An answer that comes late
+
+A DS2 answer does not say what was asked. Until 2026-12-29 an answer that came after the link had given up
+(2 s) could be taken for the next question's, and with a DME that answers in turn every one after it was off by
+one. On the simulated DME, with one answer 50 ms to 8 s late:
+
+| Operation | Runs | Wrong and not said, before | Now |
+|---|---|---|---|
+| READ, a complete file with blocks in the wrong place | 160 | 68 | 0 |
+| A log of 40 samples | 160 | 122 | 0 |
+| Adaptations, read twice | 160 | 60 | 0 |
+| FAST READ, the bytes read before the erase and written back | 2,560 | 178 | 0 |
+
+`lateAnswer.ts` runs only after a question went without a usable answer. In front of the next question that brings
+data back it reads the flash counter's first bytes, with a length nobody else waits for; when that length arrives,
+nothing older is on its way. FAST READ also reads its spans again after any retry, and leaves the sector alone (and
+reads at 9600) if the second pass is not clean either. Without a failure no telegram and no time changes.
+
+From the first write telegram to the end of the session nothing is added, because what the DME makes of an extra
+read there has not been seen. A write's answer names its address, and the read-backs are compared, so a mix-up there
+ends in an error. No false "verified" came out of the simulated writes, before or after.
+
+Whether a real DME is ever this late, and whether it answers in turn or drops what it hears while busy, is not
+known; both kinds are simulated. `npm run verify:late-answer`.
 
 ---
 

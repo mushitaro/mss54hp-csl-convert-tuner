@@ -171,3 +171,30 @@ export function fastTimers() {
     const real = globalThis.setTimeout;
     globalThis.setTimeout = (fn, ms, ...rest) => real(fn, (ms ?? 0) / 200, ...rest);
 }
+
+/**
+ * Time that passes only while everybody waits. The link measures silences and rests with the clock, so
+ * timers alone cannot be hurried: here a wait of two seconds ends at once, and the clock says two seconds.
+ */
+export function virtualTime() {
+    const real = globalThis.setImmediate;
+    const waiting = new Map();
+    let now = 1_000_000, ids = 0, pumping = false;
+    const pump = () => {
+        const next = [...waiting].reduce((a, b) => (a && a[1].at <= b[1].at ? a : b), null);
+        if (!next) { pumping = false; return; }
+        waiting.delete(next[0]);
+        now = Math.max(now, next[1].at);
+        next[1].fn();
+        // One turn of the event loop, so that all that follows from this timer happens before the next.
+        real(pump);
+    };
+    globalThis.setTimeout = (fn, ms = 0, ...rest) => {
+        waiting.set(++ids, { at: now + Math.max(0, ms), fn: () => fn(...rest) });
+        if (!pumping) { pumping = true; real(pump); }
+        return ids;
+    };
+    globalThis.clearTimeout = (id) => { waiting.delete(id); };
+    performance.now = () => now;
+    Date.now = () => now;
+}
