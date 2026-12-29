@@ -1,5 +1,5 @@
 /**
- * How long a whole READ takes over a simulated cable, and that it takes no longer than it used to.
+ * How long a whole READ and a log's samples take over a simulated cable, and that neither takes longer than it did.
  *
  *     npm run verify:read-time                  this tree, against the times below
  *     npm run verify:read-time -- <tree>        another source tree: its times only
@@ -19,9 +19,14 @@ import { computeNonErasedSpans } from '../../src/lib/dme-link/fastEntry.ts';
 
 /**
  * What this very model gave for commit 21e99c1, the last one before the cable parts were replaced: seconds
- * from READ to the tune in hand and the DME ready for a log. READ may not get slower than this.
+ * from READ to the tune in hand and the DME ready for a log, and forty samples of that log. Neither may get
+ * slower than this.
  */
-const BEFORE = { 'Android, backup stored': 36.03, 'Android, first READ': 66.24, computer: 120.46 };
+const BEFORE = {
+    'Android, backup stored': { TOTAL: 36.03, 'forty samples': 11.20 },
+    'Android, first READ': { TOTAL: 66.24, 'forty samples': 11.20 },
+    computer: { TOTAL: 120.46, 'forty samples': 11.52 },
+};
 
 const tree = resolve(process.argv[2] ?? '.');
 const { outputFiles } = await build({
@@ -207,9 +212,11 @@ for (const [name, options] of Object.entries({
 }
 console.table(rows);
 let slower = 0;
-if (!process.argv[2]) for (const [name, limit] of Object.entries(BEFORE)) {
-    const ok = parseFloat(rows[name].TOTAL) <= limit + 0.05 && rows[name].baud === (name === 'computer' ? 9600 : 125000);
-    if (!ok) slower++;
-    console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}: ${rows[name].TOTAL}, before ${limit} s`);
+if (!process.argv[2]) for (const [name, limits] of Object.entries(BEFORE)) {
+    for (const [what, limit] of Object.entries(limits)) {
+        const ok = parseFloat(rows[name][what]) <= limit + 0.05 && rows[name].baud === (name === 'computer' ? 9600 : 125000);
+        if (!ok) slower++;
+        console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}, ${what}: ${rows[name][what]}, before ${limit} s`);
+    }
 }
 process.exit(slower ? 1 : 0);

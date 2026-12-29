@@ -2927,7 +2927,7 @@ export class WebSerialDmeLink implements DmeLink {
             }
 
             try {
-                const payload = await (await this.reads()).block(exchange.selection, `Block ${exchange.selection} read`, TRIES.sample);
+                const payload = await this.pollBlock(exchange.selection, `Block ${exchange.selection} read`);
                 if (exchange.selection !== OPERATING_MEASUREMENTS_BLOCK.selection) continue;
                 const op = decodeOperatingMeasurementsBlock(payload);
                 const block19Trim = op.stft1 ?? undefined;
@@ -3018,7 +3018,35 @@ export class WebSerialDmeLink implements DmeLink {
 
     /** Block 3, repeated once: the sample depends on it. */
     private async pollStandardBlock(): Promise<Uint8Array> {
-        return (await this.reads()).block(STANDARD_MEASUREMENT_BLOCK.selection, 'Standard measurement block read', TRIES.sample);
+        return this.asSample(() => this.pollBlock(STANDARD_MEASUREMENT_BLOCK.selection, 'Standard measurement block read'));
+    }
+
+    private async pollBlock(selection: number, what: string): Promise<Uint8Array> {
+        const frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([selection]));
+        if (!isPositiveResponse(frame)) throw new DmeLinkError(`${what} rejected by DME`);
+        return frame.payload;
+    }
+
+    /**
+     * A read of the poll loop, sent twice at most and without a pause between.
+     *
+     * On the exchange above and not through the reader: the copy of Mate here listens for more bytes after
+     * every answer, and that made each sample 14 % longer on the simulated cable (scripts/sim/read-time.mjs).
+     * How often a run samples may not go down for it.
+     */
+    private async asSample(read: () => Promise<Uint8Array>): Promise<Uint8Array> {
+        let error: unknown;
+        for (let attempt = 1; attempt <= TRIES.sample; attempt++) {
+            try {
+                if (attempt > 1 || this.transport.bufferedLength() > 0 || this.transport.hasReadError()) {
+                    await this.resyncTransport();
+                }
+                return await read();
+            } catch (e) {
+                error = e;
+            }
+        }
+        throw error instanceof Error ? error : new DmeLinkError(String(error));
     }
 
     /**
@@ -3032,7 +3060,7 @@ export class WebSerialDmeLink implements DmeLink {
         if (!isRamReadInRange(read.segment, read.address, read.count)) {
             throw new DmeLinkError(`RAM read 0x${read.address.toString(16)} +${read.count} is outside every declared window`);
         }
-        return (await this.reads()).memory(read.segment, read.address, read.count, TRIES.sample);
+        return this.asSample(() => this.readMemoryChunk(read.segment, read.address, read.count));
     }
 
     private assertAdaptationsAvailable() {
