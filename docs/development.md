@@ -63,7 +63,7 @@ carry them in `public/data/calibration-*.json`. `npm run build:external` makes t
 those two files, and then `src/lib/material/load.ts` looks on the device, in this order:
 
 1. **The account's own copy.** `/api/definitions` answers only the accounts named in the Pages secret
-   `DEFINITION_OWNERS` (ids separated by commas); every other account gets a 404. An ordinary build
+   `OWN_DEVICE_ACCOUNTS` (ids separated by commas); every other account gets a 404. An ordinary build
    signed in to a named account stores what it carries, and each of that account's devices keeps the
    result in IndexedDB, so it opens with no signal and nobody presses anything.
 2. **The file the person set.** The CALIBRATION tab links to the author's repository and takes the
@@ -76,3 +76,17 @@ functions, RAM variables and links between them, so those stay empty for a set f
 `npm run verify:material` covers all of this with a made-up XDF; `MATERIAL_XDF=<the file>` adds the
 comparison of the real one with the shipped catalog. The published ACW build is still the ordinary
 one, because addresses are also written in the code.
+
+### What one person's devices keep alike
+
+For the accounts in `OWN_DEVICE_ACCOUNTS`, `src/lib/own-devices` also carries what the app keeps in a
+browser: the VANOS tables to go back to, the results of the parked test, the first road run and the
+part-load measurements, runs left out, and the DMEs on which QUICK verification has been proven. It
+runs when signed in, when the page comes to the front, and within 30 seconds of a change; never while
+the DME is being logged, read or written. Items are merged against what both sides last agreed on; if
+both changed the same one, a rule per kind picks one and the other stays under `tuner.kept.aside.v1`.
+The store is one row per account (`migrations/0011_kept.sql`), and a device that merged from an older
+version is refused and merges again. `npm run verify:kept` covers it.
+
+Nobody else's browser sends any of this. Opening it to every account means changing the privacy
+policy and the first-run notice first.

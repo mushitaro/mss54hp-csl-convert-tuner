@@ -59,6 +59,7 @@ export const NOT_FOR_MAIN = [
     // The notebook's check, for the same reason: it loads functions/api/sessions/[id]/notebook.
     'scripts/verify-notebook.mjs',
     'scripts/verify-material.mjs',
+    'scripts/verify-kept.mjs',
     'scripts/build-external.mjs',
     // The desk's notebook tool reads and writes the store through the operator's Cloudflare login.
     'scripts/notebook.mjs',
@@ -82,7 +83,7 @@ export const NOT_FOR_MAIN = [
  */
 export const NOT_FOR_MAIN_SCRIPTS = [
     'preview', 'deploy:preview', 'deploy:staging', 'build:preview', 'build:external', 'publish:preview', 'release', 'ship',
-    'gate:verify', 'verify:release-scope', 'verify:store-stale', 'verify:notebook', 'verify:material', 'wrangler',
+    'gate:verify', 'verify:release-scope', 'verify:store-stale', 'verify:notebook', 'verify:material', 'verify:kept', 'wrangler',
     'db:migrate:local', 'db:migrate:remote', 'db:sessions', 'db:diagnostics', 'notebook',
 ];
 

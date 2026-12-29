@@ -11,8 +11,10 @@ const DEFINITIONS = 'definitions';
 /**
  * `xdf` is what this person read from their own file. `own:*` came from their account's private
  * store. Kept under separate keys, so neither ever replaces the other.
+ * `kept:base` is not a definition: the list this browser last agreed on with the account's other
+ * devices (lib/own-devices), here so that a cleared localStorage does not take it along.
  */
-export type DefinitionKey = 'xdf' | 'own:graph' | 'own:decomp';
+export type DefinitionKey = 'xdf' | 'own:graph' | 'own:decomp' | 'kept:base';
 
 export interface StoredDefinition {
     key: DefinitionKey;

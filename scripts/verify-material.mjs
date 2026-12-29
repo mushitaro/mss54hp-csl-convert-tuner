@@ -92,7 +92,7 @@ const RUNS_DB = {
     }),
 };
 const ME = 'account-0001', OTHER = 'account-0002';
-const env = { RUNS_DB, DEFINITION_OWNERS: `account-9999, ${ME}` };
+const env = { RUNS_DB, OWN_DEVICE_ACCOUNTS: `account-9999, ${ME}` };
 const serve = (owner, url, init = {}, e = env) => (init.method === 'POST' ? onRequestPost : onRequestGet)({
     request: new Request(`https://x${url}`, init), env: e, data: owner ? { owner: { id: owner, label: '#TEST' } } : {},
 });

@@ -1,32 +1,17 @@
 import {
     MAX_GZ_BYTES, bad, blobToBase64, decodeBase64, isGzip, ok, ownerOf, unauthorized,
 } from '../../_shared';
+import { named } from '../../_ownDevices';
 // Type-only, on its own line: verify:material loads this file through Node's type stripping.
-import type { Env } from '../../_shared';
+import type { OwnDevicesEnv } from '../../_ownDevices';
 
-/**
- * The definitions an account keeps for its own devices (migrations/0010).
- *
- * Holding `owner_preview` is not enough here, unlike everywhere else in this API. That right belongs
- * to everyone who bought MOROMI, and what is stored is other people's work that this app does not
- * hand out. So the accounts are named one by one in DEFINITION_OWNERS, and with the setting absent
- * nobody is. An account that is not named gets a plain 404.
- */
-interface DefinitionsEnv extends Env {
-    /** Account ids, separated by commas. A Pages secret, so no account id sits in a public file. */
-    DEFINITION_OWNERS?: string;
-}
-
+/** The definitions an account keeps for its own devices (migrations/0010). Who may: _ownDevices.ts. */
 const PARTS = ['graph', 'decomp'];
-
-function named(env: DefinitionsEnv, ownerId: string): boolean {
-    return (env.DEFINITION_OWNERS ?? '').split(',').map(s => s.trim()).filter(Boolean).includes(ownerId);
-}
 
 const absent = () => bad('Not found.', 404);
 
 /** GET /api/definitions — what is stored. With `?part=`, that part itself, still gzipped. */
-export const onRequestGet: PagesFunction<DefinitionsEnv> = async ({ request, env, data }) => {
+export const onRequestGet: PagesFunction<OwnDevicesEnv> = async ({ request, env, data }) => {
     const owner = ownerOf(data);
     if (!owner) return unauthorized();
     if (!named(env, owner.id)) return absent();
@@ -50,7 +35,7 @@ export const onRequestGet: PagesFunction<DefinitionsEnv> = async ({ request, env
 interface StoreBody { part: string; revision: number; sha256: string; jsonGz: string }
 
 /** POST /api/definitions — store one part. An older revision never replaces a newer one. */
-export const onRequestPost: PagesFunction<DefinitionsEnv> = async ({ request, env, data }) => {
+export const onRequestPost: PagesFunction<OwnDevicesEnv> = async ({ request, env, data }) => {
     const owner = ownerOf(data);
     if (!owner) return unauthorized();
     if (!named(env, owner.id)) return absent();

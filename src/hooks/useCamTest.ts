@@ -30,6 +30,7 @@ import { tablesFingerprint } from '@/lib/vanos/change';
 import { mapRoOf, stepRatios, STEP_RESULT_DEFAULTS, type StepRatio, type StepSample, type StepWindow } from '@/lib/vanos/stepResult';
 import { passResults, referenceVisits, stepVisits, PASS_RESULT_DEFAULTS, type PassSample } from '@/lib/vanos/passResult';
 import { cellAngle } from '@/lib/vanos/follow';
+import { onKeptArrived } from '@/lib/own-devices/kept';
 import { CAM_CONTROLLER_DEFAULTS } from '@/lib/vanos/camController';
 
 const IGNITION_KEYS = ['ignitionAngle1', 'ignitionAngle2', 'ignitionAngle3', 'ignitionAngle4', 'ignitionAngle5', 'ignitionAngle6'] as const;
@@ -323,6 +324,12 @@ class CamTestHost {
         const was = carKey ? readKept(carKey) : { results: [], followed: [] };
         this.kept = was.results;
         for (const f of was.followed) if (!this.followed.has(followedKey(f))) this.followed.set(followedKey(f), f);
+    }
+    /** Another device's results for this car have arrived in the browser. */
+    rereadKept() {
+        const carKey = this.carKey;
+        this.carKey = null;
+        this.setCarKey(carKey);
     }
     /** This page's part-load results that have a value, over the kept ones they replace. */
     private withKept(passes: readonly StepRatio[]): StepRatio[] {
@@ -645,6 +652,11 @@ export function useCamTest(camLink: CamLink, image: ArrayBuffer | null, onMark?:
     useEffect(() => {
         try { for (const k of IDLE_TEST_OLD_KEYS) localStorage.removeItem(k); } catch { /* private mode */ }
     }, []);
+    useEffect(() => onKeptArrived(() => {
+        setIdleTests(loadIdleTests());
+        setFollowChecks(loadFollowChecks());
+        host.rereadKept();
+    }), [host]);
     /** Changes what is kept about this car's parked test. */
     const keepIdle = useCallback((change: (rec: IdleRecord) => IdleRecord) => {
         if (!carKey) return;

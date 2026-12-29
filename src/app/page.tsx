@@ -104,6 +104,7 @@ import { signedInBefore } from '@/lib/session-sync/ownerApi';
 import { lapseAction, repassGuardOpen, spendRepass } from '@/lib/session-sync/sign-in-lapse';
 import { useGateStatus } from '@/hooks/useGateStatus';
 import { useOwnDefinitions } from '@/hooks/useOwnDefinitions';
+import { useKeptAcrossDevices } from '@/hooks/useKeptAcrossDevices';
 import { useOpenLink } from '@/hooks/useOpenLink';
 import { useOpenSessions, type PublishOutcome } from '@/hooks/useOpenSessions';
 import { ChooseDialog, CodeDialog, ConsentDialog, PublishedDialog } from '@/components/open/OpenDialogs';
@@ -508,6 +509,7 @@ export default function Home() {
    *  gate and ask nothing. Names the SYNC destination, and is one of the two ways the sign-in's
    *  lapse is heard (`lapsed`). */
   const gate = useGateStatus(isPreviewBuild);
+  useKeptAcrossDevices(gate.state, online, dmeLink.state !== 'disconnected' && dmeLink.state !== 'connected');
   // Sending sessions to the store, and what the three controls that do it say. See useSessionSync.
   const sync = useSessionSync({
     sessions: sessionDb.sessions,
