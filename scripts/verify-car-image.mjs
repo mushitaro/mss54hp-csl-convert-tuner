@@ -42,7 +42,7 @@ import {
     resolveCarImage, settingsAreCurrent, seedToggles, sessionToggles, nextStart, storedWriteRfKorr,
 } from '../src/lib/db/carImage.ts';
 import { APP_CONFIG, EXPERIMENTAL_CONFIG, RF_KORR_GATE_FLOOR, TANK_VENT_GAIN, TANK_VENT_TMOT } from '../src/config/constants.ts';
-import { analyzeDataChecksum, correctDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { analyzeDataChecksum, correctDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { DEFAULT_FILTER_CONFIG } from '../src/lib/log-engine/filterDefaults.ts';
 
 let fails = 0;

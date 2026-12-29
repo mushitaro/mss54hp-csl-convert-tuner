@@ -1,4 +1,4 @@
-import { crc16Arc } from './crc16';
+import { crc16Arc } from '@/lib/checksum/crc16';
 
 /**
  * MSS54HP "0401 partial BIN" data/tune-pair checksum (65536 bytes: slave half + master half).

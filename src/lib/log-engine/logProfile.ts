@@ -53,7 +53,7 @@ import {
     KNOCK_AGE_RAM_READ, KNOCK_SUM_RAM_READ, MANIFOLD_AIR_RAM_READ, LAMBDA_SENSOR_RAM_READ,
 } from '@/lib/dme-link/ramMap';
 import { type FieldKey, LOG_FIELD_REGISTRY } from '@/lib/field-registry/registry';
-import { IGNITION_ANGLE_KEYS } from '@/lib/dme-link/liveValueBlocks';
+import { IGNITION_ANGLE_KEYS } from '@/ported/ds2-tool/liveValueBlocks';
 import { featureEnabled, MODE_FEATURES, type ModeId } from '@/lib/features';
 
 /** Milliseconds of wire time for one byte, at 9600 8E1.

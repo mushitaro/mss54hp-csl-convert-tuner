@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Eraser, Loader2, AlertTriangle } from 'lucide-react';
-import { AdaptationSnapshot, AdaptationReading, isClearedByTuneReset } from '@/lib/dme-link/adaptationBlocks';
+import { AdaptationSnapshot, AdaptationReading, isClearedByTuneReset } from '@/ported/ds2-tool/adaptationBlocks';
 import { DmeErrorKind } from '@/lib/dme-link/types';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import { DialogFrame, PhaseStack, PhaseLayer, DialogActions } from './DialogFrame';

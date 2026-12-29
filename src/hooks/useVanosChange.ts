@@ -13,7 +13,7 @@
  *
  * The restore targets live here too: "before the test" (the three tables as the car held them
  * before the first VANOS write) and "one before" (as it held them before the latest), kept in
- * localStorage per browser AND per car (`carKey`: the first session of the open session's chain).
+ * localStorage per car, and alike on one person's devices (lib/own-devices) (`carKey`: the first session of the open session's chain).
  * They are whole tables, so on another car's BIN they would write that car's tables over this one's;
  * until 2026-12-21 they were one pair for the browser (independent review). "CSL 0401 reference" is
  * TUNER's own RESTORE VE, which does not hold the VANOS maps; the panel says so.
@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { mapRoOf, type StepRatio } from '@/lib/vanos/stepResult';
 import { onTable } from '@/lib/vanos/earlier';
+import { onKeptArrived } from '@/lib/own-devices/kept';
 import {
     axesFor, nearestVanosCell, planChange, restorePlan, rowsToInput, snapshotTables, tablesFingerprint, withTables,
     type AxisInput, type ChangePlan, type CheckPoint, type TablesSnapshot, type VanosAxes, type VanosRow,
@@ -95,6 +96,8 @@ export function useVanosChange(source: ArrayBuffer | null, carKey: string | null
     useEffect(() => {
         try { for (const k of LEGACY_KEYS) localStorage.removeItem(k); } catch { /* private mode */ }
     }, []);
+    // Another device's writes to this car become the tables to go back to here too.
+    useEffect(() => onKeptArrived(() => setStore(load(RESTORE_KEY, {}))), []);
     const mine = (carKey ? store[carKey] : null) ?? NO_RESTORE;
     const beforeTest = mine.beforeTest;
     const history = mine.history;

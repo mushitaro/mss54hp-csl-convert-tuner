@@ -34,7 +34,7 @@
  * rises, arrival times out with that as the reason, which is the first idle test's job to find.
  */
 
-import { VANOS_STORABLE } from '@/lib/dme-link/ds2';
+import { VANOS_STORABLE } from '@/ported/ds2-tool/ds2';
 
 export type Cam = 'intake' | 'exhaust';
 

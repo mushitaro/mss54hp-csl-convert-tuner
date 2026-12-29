@@ -55,3 +55,54 @@ who has not signed in: SYNC asks for a sign-in and nothing is sent. `npm run gat
 checks that the gate is the canonical copy from tsunagi-m3, and `npm run check:public-tree` that
 nothing tracked is something a public repository must not hold; `npm run hooks:install` runs the
 latter before every commit.
+
+### The calibration definitions, and a build without them
+
+CALIBRATION reads 2,529 parameters: names, addresses, scalings and descriptions. The ordinary builds
+carry them in `public/data/calibration-*.json`. `npm run build:external` makes the ACW build without
+those two files, and then `src/lib/material/load.ts` looks on the device, in this order:
+
+1. **The account's own copy.** `/api/definitions` answers only the accounts named in the Pages secret
+   `OWN_DEVICE_ACCOUNTS` (ids separated by commas); every other account gets a 404. An ordinary build
+   signed in to a named account stores what it carries, and each of that account's devices keeps the
+   result in IndexedDB, so it opens with no signal and nobody presses anything.
+2. **The file the person set.** The CALIBRATION tab links to the author's repository and takes the
+   downloaded XDF. The app does not fetch it, and does not send it anywhere. Only v3.6 opens: a
+   different edition may put a different meaning at the same address.
+
+The table comes from `migrations/0010_definitions.sql`. An XDF has the parameters but not the
+functions, RAM variables and links between them, so those stay empty for a set file.
+
+The code names an item and asks `src/lib/material/addresses.ts` where it is and how its numbers read;
+it writes no address and no scaling. The item list (`src/lib/ecu-items/catalog/`) holds our own words,
+and `reads:` where we read an item differently from the definitions, with the reason beside it. An
+ordinary build answers from `includedAddresses.ts`, generated from the catalog (`npm run
+gen:addresses` after naming a new item). `build:external` leaves that file out, and `DefinitionsGate`
+holds the app until the device has the definitions, because reading, writing and PRACTICE all need
+them. `npm run verify:addresses` fails on an address written in the source; `build:external` runs the
+same check on what it exports.
+`scripts/check-distribution.mjs` then looks through every file of that export for any name, address,
+equation or description of the whole definition. CI runs both on every pull request
+(`.github/workflows/verify.yml`).
+
+`npm run verify:material` covers the file, the account's copy and the devices with a made-up XDF;
+`MATERIAL_XDF=<the file>` adds the comparison of the real one with the shipped catalog. The published
+ACW build is still the ordinary one.
+
+`/api/definitions/handoff` gives the same account's copy to `matrix-tsunagi` on the owner's computer.
+The person signs in and presses one link; the code goes to 127.0.0.1 and is worth nothing without
+the verifier the program kept. `npm run verify:handoff` covers who is refused.
+
+### What one person's devices keep alike
+
+For the accounts in `OWN_DEVICE_ACCOUNTS`, `src/lib/own-devices` also carries what the app keeps in a
+browser: the VANOS tables to go back to, the results of the parked test, the first road run and the
+part-load measurements, runs left out, and the DMEs on which QUICK verification has been proven. It
+runs when signed in, when the page comes to the front, and within 30 seconds of a change; never while
+the DME is being logged, read or written. Items are merged against what both sides last agreed on; if
+both changed the same one, a rule per kind picks one and the other stays under `tuner.kept.aside.v1`.
+The store is one row per account (`migrations/0011_kept.sql`), and a device that merged from an older
+version is refused and merges again. `npm run verify:kept` covers it.
+
+Nobody else's browser sends any of this. Opening it to every account means changing the privacy
+policy and the first-run notice first.

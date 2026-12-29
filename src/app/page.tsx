@@ -103,6 +103,11 @@ import { reauthHref } from '@/lib/session-sync/owner-sync';
 import { signedInBefore } from '@/lib/session-sync/ownerApi';
 import { lapseAction, repassGuardOpen, spendRepass } from '@/lib/session-sync/sign-in-lapse';
 import { useGateStatus } from '@/hooks/useGateStatus';
+import { DEFINITIONS_INCLUDED } from '@/lib/material/load';
+import { DefinitionsGate } from '@/components/calibration/DefinitionsGate';
+import { addressText } from '@/lib/material/addresses';
+import { useOwnDefinitions } from '@/hooks/useOwnDefinitions';
+import { useKeptAcrossDevices } from '@/hooks/useKeptAcrossDevices';
 import { useOpenLink } from '@/hooks/useOpenLink';
 import { useOpenSessions, type PublishOutcome } from '@/hooks/useOpenSessions';
 import { ChooseDialog, CodeDialog, ConsentDialog, PublishedDialog } from '@/components/open/OpenDialogs';
@@ -117,7 +122,7 @@ import { initialVerifyMode, recordQuickVerifyProven } from '@/lib/dme-link/verif
 import { checkLineage } from '@/lib/lineage/preflight';
 import { FieldVisibilityPanel } from '@/components/FieldVisibilityPanel';
 import { AdaptationResetDialog } from '@/components/AdaptationResetDialog';
-import { FlashCounterResetDialog } from '@/components/FlashCounterResetDialog';
+import { FlashCounterResetDialog, type RecoveryPlan } from '@/components/FlashCounterResetDialog';
 import { DisclaimerDialog } from '@/components/DisclaimerDialog';
 import { GuideCarousel } from '@/components/GuideCarousel';
 import { CreditsDialog } from '@/components/CreditsDialog';
@@ -143,14 +148,15 @@ import { usePrivacyPolicyUrl } from '@/hooks/usePrivacyPolicyUrl';
 import { isFieldPresent } from '@/lib/field-registry/registry';
 import { LogFilterConfig, InterpolationPoint, LogDataPoint, ProcessedLog } from '@/lib/types';
 import type { VeCalcOptions } from '@/lib/ve-calculator/calculator';
-import { readEgtTables, type EgtTables } from '@/lib/ve-calculator/egtTables';
+import { type EgtTables } from '@/lib/ve-calculator/egtTables';
 import type { HighDeltaGuard } from '@/lib/ve-calculator/highDeltaGuard';
 import { withLambdaRamp } from '@/lib/log-engine/lambdaGates';
 import { readRfPtKorrCurves, type RfPtKorrCurves } from '@/lib/ve-calculator/chargeTemp';
 import { BinaryParser } from '@/lib/binary-engine/parser';
-import { bytesAsRecorded, bytesAsRun, patchOnImage, readLogicPatches, type LogicPatches } from '@/lib/binary-engine/patcher';
+import { patchOnImage, readLogicPatches, type LogicPatches } from '@/lib/binary-engine/patcher';
 import { buildImage, sameBytes } from '@/lib/binary-engine/buildImage';
 import { armedPatchesFromHistory, patchOnFlash } from '@/lib/db/flashState';
+import { calibrationOn, recordedPatches, replayVe, resolveLoggedOn } from '@/lib/ve-calculator/loggedOn';
 import { resolveCarImage, seedToggles, sessionToggles, nextStart, storedWriteRfKorr } from '@/lib/db/carImage';
 import { tuneAwaitsArm, veRingAction } from '@/lib/hub/ringAction';
 import {
@@ -159,9 +165,11 @@ import {
 import { useBuildLabel, useIsPreviewBuild, usePreviewSurfaces } from '@/lib/build-variant';
 import { TuningSession, TuneSettings } from '@/lib/db/schema';
 import { AdaptationSnapshot, FlashCounterInfo } from '@/lib/dme-link/types';
-import { ServiceBlockLayout, classifyFlashCounter } from '@/lib/dme-link/flashCounter';
-import { TUNE_ADAPTATION_CLEAR, Ds2SupportedBaud } from '@/lib/dme-link/ds2';
-import { saveServiceBackup, listRestorableBackups, loadServiceBackup } from '@/lib/db/serviceBackupRepository';
+import { ServiceBlockLayout, classifyFlashCounter } from '@/ported/ds2-tool/flashCounter';
+import { TUNE_ADAPTATION_CLEAR, Ds2SupportedBaud } from '@/ported/ds2-tool/ds2';
+import { readServiceInfoMarkers } from '@/lib/dme-link/serviceInfoMarker';
+import { saveServiceBackup, loadAllServiceBackups, loadServiceBackup } from '@/lib/db/serviceBackupRepository';
+import { offerBackups, refuseRestore, vinReadable, type RestoreTarget } from '@/lib/dme-link/serviceRecovery';
 import { discardLiveRun, findRecoverableRun, loadLiveRunPoints } from '@/lib/db/liveRunRepository';
 import { downloadBlob, fileSafe, MIME_BIN, MIME_CSV, MIME_JSON } from '@/lib/download';
 import { DIALOG_TEXT, detectDialogLang, dialogText } from '@/lib/dialog-text';
@@ -245,7 +253,13 @@ const SPLIT_ONLY_GROW = '[@media(max-width:899px)_and_(max-height:560px)]:flex-1
 
 const NO_SESSION_ESTIMATES: SessionEstimate[] = [];
 
-export default function Home() {
+/** The build that carries the definitions goes straight in; the other opens once it has them. */
+export default function Page() {
+  if (DEFINITIONS_INCLUDED) return <Home />;
+  return <DefinitionsGate>{(guideDue) => <Home guideDue={guideDue} />}</DefinitionsGate>;
+}
+
+function Home({ guideDue = false }: { guideDue?: boolean }) {
   /** The manifest's explanations follow the reader; its control names never do. See manifest-text. */
   const manifestText = MANIFEST_TEXT[useDialogLang()];
   const binaryFileState = useBinaryFile();
@@ -507,6 +521,7 @@ export default function Home() {
    *  gate and ask nothing. Names the SYNC destination, and is one of the two ways the sign-in's
    *  lapse is heard (`lapsed`). */
   const gate = useGateStatus(isPreviewBuild);
+  useKeptAcrossDevices(gate.state, online, dmeLink.state !== 'disconnected' && dmeLink.state !== 'connected');
   // Sending sessions to the store, and what the three controls that do it say. See useSessionSync.
   const sync = useSessionSync({
     sessions: sessionDb.sessions,
@@ -565,7 +580,7 @@ export default function Home() {
   // アクセス時の免責事項ダイアログ。表示可否と「今後表示しない」の永続化はフックが持つ。
   const disclaimer = useDisclaimer();
   // 同意の直後に一度だけ出す「使い方」。免責は門のままにして、使い方はその外に置く。
-  const guide = useGuide();
+  const guide = useGuide(guideDue);
   // ポリシーの URL はブラウザ言語で日英を出し分ける。ヘッダーのリンクは静的 HTML に焼き込まれる
   // ため、判定はマウント後 — 理由は hooks/usePrivacyPolicyUrl.ts に書いてある。
   const privacyUrl = usePrivacyPolicyUrl();
@@ -885,15 +900,26 @@ export default function Home() {
    * here until a write takes it out — no toggle describes it any more, but it is what this car runs
    * until then.
    */
-  const asRunBuffer = useMemo(
-    () => (binaryBuffer
-      ? bytesAsRun(binaryBuffer, {
-        applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
-        applyRfKorrGateDrop: !!patchStatus?.rfKorrGateDropped,
-      })
-      : null),
-    [binaryBuffer, applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
-      patchStatus?.rfKorrGateDropped]);
+  const togglesNow = useMemo<LogicPatches>(
+    () => ({
+      applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
+      applyRfKorrGateDrop: !!patchStatus?.rfKorrGateDropped,
+    }),
+    [applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, patchStatus?.rfKorrGateDropped]);
+  /**
+   * The patches the loaded log was recorded on. Null when there is no log.
+   *
+   * The toggles describe the car only until there is a log. Moving a switch over a finished one
+   * changes the next BIN, not the drive: read off the toggles, WOT TH or K HOLD moved afterwards
+   * re-read the log on the next filter drag and on every reopen. See loggedOn.ts.
+   */
+  const [loggedOn, setLoggedOn] = useState<LogicPatches | null>(null);
+  /** The same for a run that has started and not delivered its first flush yet: until it does, the
+   *  log on screen is still the previous one, and so are its patches. */
+  const runLoggedOnRef = useRef<LogicPatches | null>(null);
+  const asRun = useMemo(
+    () => (binaryBuffer ? calibrationOn(binaryBuffer, loggedOn ?? togglesNow) : null),
+    [binaryBuffer, loggedOn, togglesNow]);
 
   /** The DME's EGT tables, read out of the bytes it was running.
    *
@@ -905,9 +931,7 @@ export default function Home() {
    *
    *  `null` when there is no binary, or when the bytes do not match what the catalog describes.
    *  Every consumer treats that as "behave as if these tables were never read". */
-  const egtTables = useMemo(
-    () => (asRunBuffer ? readEgtTables(asRunBuffer) : null),
-    [asRunBuffer]);
+  const egtTables = asRun?.egt ?? null;
 
   /**
    * `KL_RF_TAN_KORR` and `KL_RF_P_UMG_KORR` out of the same BASE, for the same reason.
@@ -933,11 +957,8 @@ export default function Home() {
      which samples were taken at full load. During a live run the workspace already held the patched
      bytes (the post-flash reload puts them there), so the gate was inert as intended; a session
      reopened later held the unpatched BASE and the same drive was suddenly filtered through
-     thresholds the DME never ran. The toggles are in `asRunBuffer`'s dependency list for that
-     reason: arming WOT DISABLE changes what the log MEANS, not just what a later write will contain. */
-  const lambdaLimits = useMemo(
-    () => (asRunBuffer ? new BinaryParser(asRunBuffer).readLambdaLimits() : null),
-    [asRunBuffer]);
+     thresholds the DME never ran. */
+  const lambdaLimits = asRun?.limits ?? null;
 
   // Push it into the log hook so every later re-process (a filter drag, a table edit) uses the same
   // gates that produced the tune. Call sites that load a log in the same tick as a new binary pass
@@ -1006,6 +1027,7 @@ export default function Home() {
     binaryFileState.clear();
     veCalc.reset();
     logFileState.clear();
+    setLoggedOn(null);
     liveRun.reset();
     workspaceRunIdRef.current = undefined;
     setWorkspaceRun(null);
@@ -1084,13 +1106,19 @@ export default function Home() {
   };
 
   const handleLogUpload = async (file: File) => {
-    const processed = await logFileState.parseAndSetLog(file);
+    // The switches as they stand when the file is chosen are the app's only word on the car it was
+    // recorded on, so they are fixed to the log here, and the log is read by them rather than by
+    // whatever the previous one was recorded on.
+    const on = togglesNow;
+    const ran = binaryBuffer ? calibrationOn(binaryBuffer, on) : null;
+    const processed = await logFileState.parseAndSetLog(file, ran?.limits ?? null);
     if (processed) {
+      setLoggedOn(on);
       workspaceRunIdRef.current = crypto.randomUUID();
       setWorkspaceRun((currentSession?.logRuns ?? (currentSession?.hasLog ? 1 : 0)) + 1);
     }
     if (processed && currentMap) {
-      runCalculation(currentMap, processed);
+      runCalculation(currentMap, processed, { ...veCalcOptions, egt: ran?.egt ?? null });
       goToTab('diff'); // jump to the result only on the initial CSV load
     }
   };
@@ -1224,6 +1252,7 @@ export default function Home() {
     e.stopPropagation(); // Prevent triggering file select
     if (confirm(dialogText().clearLog)) {
       logFileState.clear();
+      setLoggedOn(null);
       veCalc.reset();
       workspaceRunIdRef.current = undefined;
       setWorkspaceRun(null);
@@ -1677,14 +1706,19 @@ export default function Home() {
    */
   const [calCatalog, setCalCatalog] = useState<IndexedCatalog | null>(null);
   const [calCatalogLoading, setCalCatalogLoading] = useState(false);
+  /** The count of definition changes a load last failed under; null once the mode is left. A device without
+   *  definitions fails at once, and without this the effect would ask again for ever. */
+  const [calCatalogFailedAt, setCalCatalogFailedAt] = useState<number | null>(null);
+  const [definitionsVersion, setDefinitionsVersion] = useState(0);
   useEffect(() => {
-    if (logProcess !== 'LLS' || calCatalog || calCatalogLoading) return;
+    if (logProcess !== 'LLS') { setCalCatalogFailedAt(null); return; }
+    if (calCatalog || calCatalogLoading || calCatalogFailedAt === definitionsVersion) return;
     setCalCatalogLoading(true);
     loadCalCatalog()
       .then(setCalCatalog)
-      .catch(() => setCalCatalog(null))
+      .catch(() => setCalCatalogFailedAt(definitionsVersion))
       .finally(() => setCalCatalogLoading(false));
-  }, [logProcess, calCatalog, calCatalogLoading]);
+  }, [logProcess, calCatalog, calCatalogLoading, calCatalogFailedAt, definitionsVersion]);
 
   const llsTables = useMemo(() => {
     if (!binaryFileState.binaryBuffer || !calCatalog) return null;
@@ -2213,6 +2247,7 @@ export default function Home() {
     binaryBuffer, calWantedVariants, sessionDb.loadBinaries);
   const calData = useCalibrationData(
     activeTab === 'calibration', calVariants.bufferOf, calEdits.edits);
+  useOwnDefinitions(gate.state, () => { calData.definitionsChanged(); setDefinitionsVersion(n => n + 1); });
   const calWs = useCalibrationWorkspace(calData.catalog?.graph ?? null);
   /** Everything the compare bar's two selectors disagree about. */
   const calDiffEntries = useCalibrationDiff(
@@ -2654,6 +2689,8 @@ export default function Home() {
     // The ARMED calibration edits — the exact records the build applied. Recording the raw
     // toggle-side set instead would describe bytes the flash never carried.
     calibrationEdits: calEdits.armedEdits.length ? calEdits.armedEdits : undefined,
+    // What the log was recorded on, which the switches above no longer say once one has been moved.
+    loggedOn: logFileState.rawLogData?.length ? loggedOn ?? undefined : undefined,
     // The VANOS row as it reached the bytes: the planned cells, and the BASE they were planned on.
     vanosChange: vanosArmed && vanosChange.plan
       ? { cells: vanosChange.plan.cells, axes: vanosChange.plan.axes, baseTables: vanosChange.plan.baseTables, restore: vanosChange.restore }
@@ -2726,7 +2763,7 @@ export default function Home() {
      * with. But it has two writers, `saveTune` and NEXT's inheritance, and neither runs for a BASE
      * armed with WRITE PATCH-ON before the first log run or for a research run stored by
      * `saveResearchRun` — and for those the flash history says what the car was given. A patch on
-     * neither record is read off the BASE (`bytesAsRecorded`), never coerced to false.
+     * neither record is read off the BASE (`recordedPatches`), never coerced to false.
      *
      * The TOGGLES are a different question — what the next write leaves in the car — and they are
      * seeded separately below (`seedToggles`): a draft's saved settings when they are newer than its
@@ -2776,8 +2813,28 @@ export default function Home() {
         // (replayed through the raw BASE, it rejected the very pulls the patch exists to keep), and
         // the rf_korr gate reads the floor K HOLD rewrites (replayed through the BASE, a held drive
         // was walked through the stock gate and the trim divided by enrichment never applied).
-        // A patch the record is silent on is read off the BASE — see bytesAsRecorded.
-        const asRun = bytesAsRecorded(bins.baseBinaryBuffer, armed);
+        // A patch the record is silent on is read off the BASE — see recordedPatches.
+        //
+        // And not `armed` either when a switch was moved between the drive and the save: the session
+        // says what its drive was recorded on, and one from before that is settled by its own map.
+        const optionsFor = (egt: EgtTables | null) => veCalcOptionsFor(
+          session.tuneSettings?.filterConfig ?? filterConfig,
+          egt,
+          readRfPtKorrCurves(bins.baseBinaryBuffer),
+          session.tuneSettings?.interpolationTable ?? interpolationTable,
+          ancestorHighDeltaGuard(session.id, sessionDb.sessions));
+        const on = resolveLoggedOn({
+          recorded: session.tuneSettings?.loggedOn,
+          saved: recordedPatches(bins.baseBinaryBuffer, armed),
+          storedMap: session.tuneSettings ? session.veMapSnapshot : undefined,
+          replay: (candidate) => replayVe({
+            base: bins.baseBinaryBuffer, map, log: rawLog, on: candidate, optionsFor,
+            config: session.tuneSettings?.filterConfig ?? filterConfig,
+            table: session.tuneSettings?.interpolationTable ?? interpolationTable,
+          }),
+        });
+        setLoggedOn(on);
+        const ran = calibrationOn(bins.baseBinaryBuffer, on);
         const processed = logFileState.loadRawLog(
           rawLog,
           (session.binaryFileName ?? 'session').replace(/\.bin$/i, '.csv'),
@@ -2786,19 +2843,14 @@ export default function Home() {
           // Explicit, for the reason the comment below gives about config and table: the effect
           // that pushes `lambdaLimits` into the hook has not run yet in this scope, so the hook
           // still holds the OUTGOING session's binary. Read them from the bytes just loaded.
-          new BinaryParser(asRun).readLambdaLimits(),
+          ran.limits,
         );
         if (processed) {
           // The STORED config and THESE bytes, not the memos — see veCalcOptionsFor. Both
           // `loadRawLog` and `loadFromBuffer` above only scheduled their state changes; this
           // scope still sees the outgoing session's settings and the previous binary. The table
           // is the one `loadRawLog` just adopted: the stored one, else the one already loaded.
-          veCalc.runCalculation(map, processed, veCalcOptionsFor(
-            session.tuneSettings?.filterConfig ?? filterConfig,
-            readEgtTables(asRun),
-            readRfPtKorrCurves(bins.baseBinaryBuffer),
-            session.tuneSettings?.interpolationTable ?? interpolationTable,
-            ancestorHighDeltaGuard(session.id, sessionDb.sessions)));
+          veCalc.runCalculation(map, processed, optionsFor(ran.egt));
           comparison.applyDefaultsAfterCalculation();
           rebuilt = true;
         }
@@ -2988,7 +3040,7 @@ export default function Home() {
         });
         if (!accept) { await discardLiveRun(run.runId).catch(() => { }); return; }
       }
-      await restoreRun(run.runId, run.sessionId);
+      await restoreRun(run.runId, run.sessionId, run.loggedOn);
     })();
     // One-shot, guarded by the ref: re-running on every sessions refresh would re-offer a run the
     // user has already answered for.
@@ -3003,7 +3055,7 @@ export default function Home() {
    * store. The recovery record is deliberately NOT cleared on success: the samples are back in
    * memory, which is exactly the fragile place they were lost from, so the net stays up until SAVE.
    */
-  const restoreRun = async (runId: string, sessionId: string) => {
+  const restoreRun = async (runId: string, sessionId: string, recordedOn?: LogicPatches) => {
     const session = sessionDb.sessions.find(s => s.id === sessionId);
     const bins = session ? await sessionDb.loadBinaries(sessionId) : null;
     if (!session || !bins) { alert(dialogText().recoverFailed); return; }
@@ -3052,8 +3104,11 @@ export default function Home() {
        recovered drive would be filtered through the OUTGOING session's binary. Both gates — the
        full-load one and the rf_korr floor — from the bytes as the DME ran them, as there. A patch
        the record is silent on — every one, for a child with no settings that crashed before its
-       first SAVE — is read off the BASE, which is what that car runs (bytesAsRecorded). */
-    const asRun = bytesAsRecorded(bins.baseBinaryBuffer, armed);
+       first SAVE — is read off the BASE, which is what that car runs (recordedPatches). The run's
+       own record of the switches it started under comes before all of them. */
+    const on = recordedPatches(bins.baseBinaryBuffer, recordedOn ?? armed);
+    setLoggedOn(on);
+    const ran = calibrationOn(bins.baseBinaryBuffer, on);
     // The session's own filters when it has them — a NEXT child carries its parent's from creation,
     // and after the reload that preceded this the workspace holds only the defaults. Otherwise the
     // live ones, as before.
@@ -3061,13 +3116,13 @@ export default function Home() {
     const recoveredTable = session.tuneSettings?.interpolationTable;
     const processed = logFileState.loadRawLog(
       points, 'recovered-log.csv', recoveredConfig, recoveredTable,
-      new BinaryParser(asRun).readLambdaLimits());
+      ran.limits);
     if (processed) {
       // Same stale-scope reason as the archived rebuild: `loadFromBuffer` above only scheduled
       // the binary swap, so the egtTables memo still describes whatever was loaded before — and
       // `loadRawLog` only scheduled the config it adopted, so it is passed explicitly too.
       veCalc.runCalculation(map, processed,
-        veCalcOptionsFor(recoveredConfig ?? filterConfig, readEgtTables(asRun),
+        veCalcOptionsFor(recoveredConfig ?? filterConfig, ran.egt,
           readRfPtKorrCurves(bins.baseBinaryBuffer), recoveredTable ?? interpolationTable,
           ancestorHighDeltaGuard(sessionId, sessionDb.sessions)));
       comparison.applyDefaultsAfterCalculation();
@@ -3423,12 +3478,25 @@ export default function Home() {
     await dmeLink.connect(binaryFileState.carImage ?? binaryBuffer ?? undefined);
   };
 
+  const offerServiceInfoRecovery = async (why: 'lost' | 'writeRefused') => {
+    const t = dialogText();
+    const open = await ask({
+      title: t.titleServiceInfo, icon: <AlertCircle className="w-3 h-3" />,
+      body: why === 'lost' ? t.serviceInfoLost : t.serviceInfoWriteRefused,
+      confirmLabel: t.btnOpenRecovery, cancelLabel: t.btnClose, danger: true,
+    });
+    if (open) dialogs.open('flash');
+  };
+
   const handleDmeRead = async () => {
     const outcome = await dmeLink.read();
     // Before the early return, so a read that died part-way — the read worth measuring, and the one
     // a baud experiment produces — is uploaded rather than dropped along with the buffer it failed
     // to return.
     publishDiagnostics('read');
+    // Said out loud, not only on the notice line: the ignition is what the owner reaches for when a
+    // read fails, and here it is the one thing that must wait.
+    if (!outcome.ok && dmeLink.readLinkState().errorKind === 'serviceInfoUnverified') await offerServiceInfoRecovery('lost');
     if (!outcome.ok) return;
     const buffer = outcome.buffer;
     const target = await ensureDraft();
@@ -3476,12 +3544,22 @@ export default function Home() {
    */
   const flushLiveSamples = (force: boolean, authoritative = false) => {
     const samples = [...liveSamplesRef.current];
+    let options = veCalcOptions;
+    const on = runLoggedOnRef.current;
+    if (on && samples.length > 0) {
+      // The run's first flush: from here the log on screen is this run's.
+      runLoggedOnRef.current = null;
+      const ran = binaryBuffer ? calibrationOn(binaryBuffer, on) : null;
+      setLoggedOn(on);
+      logFileState.setLambdaLimits(ran?.limits ?? null);
+      options = { ...veCalcOptions, egt: ran?.egt ?? null };
+    }
     const processed = authoritative
       ? logFileState.loadRawLog(samples, 'live-session.csv')
       : logFileState.appendRawLog(samples, 'live-session.csv');
     if (processed && currentMap) {
-      if (authoritative) veCalc.runCalculation(currentMap, processed, veCalcOptions);
-      else veCalc.appendCalculation(currentMap, processed, veCalcOptions);
+      if (authoritative) veCalc.runCalculation(currentMap, processed, options);
+      else veCalc.appendCalculation(currentMap, processed, options);
       return processed;
     }
     return null;
@@ -3767,7 +3845,8 @@ export default function Home() {
       void sessionDb.setProcess(currentSession.id, logProcess).catch(() => { /* label only */ });
     }
     finishedRef.current = false;
-    liveRun.start({ sessionId: currentSession?.id ?? null, mock: dmeLink.mockMode, exchanges });
+    runLoggedOnRef.current = togglesNow;
+    liveRun.start({ sessionId: currentSession?.id ?? null, mock: dmeLink.mockMode, exchanges, loggedOn: togglesNow });
     // LAMBDA FEEDBACK is where a run is actually read — it is the trim the log is being captured to
     // measure. It is disabled at this instant (no correctionMap, no newMap), which is exactly what
     // arming is for; the first sample's unthrottled flush releases it.
@@ -4115,6 +4194,9 @@ export default function Home() {
   const handleDmeWrite = () => runDmeWrite(false);
   /** `correction`: the ALPHA-N correction after a VANOS write, asked for on DIFFERENCE. */
   const runDmeWrite = async (correction: boolean) => {
+    // The link refuses this too. Asked here first because its refusal would arrive as a failed write,
+    // and the failed-write dialog tells the owner the data area has been erased.
+    if (dmeLink.serviceInfoSuspect) { await offerServiceInfoRecovery('writeRefused'); return; }
     // Before any of the questions below: they end in an erase this link will refuse.
     if (dmeLink.eraseRefusal()) {
       const t = dialogText();
@@ -4495,9 +4577,37 @@ export default function Home() {
     downloadBlob(JSON.stringify(record, null, 2), name, MIME_JSON);
   };
 
-  /** Restore candidates for the DME actually on the other end of the cable — never anything else. */
-  const handleListFlashBackups = () =>
-    listRestorableBackups(dmeLink.identity?.vin, dmeLink.mockMode);
+  /** What a restore is judged against: the DME on the other end of the cable, as it answers now. */
+  const restoreTarget = async (): Promise<RestoreTarget> => {
+    const link = dmeLink.readLinkState();
+    const blocks = dmeLink.getServiceBlockBytes();
+    const erased = link.mockMode ? [] : await Promise.all(readServiceInfoMarkers().map(m => loadServiceBackup(m.at)));
+    return {
+      vin: link.identity?.vin, mock: link.mockMode, blocks: blocks && new Uint8Array(blocks),
+      erased: erased.filter(r => r !== null),
+    };
+  };
+
+  /**
+   * Settles what the recovery phase may offer.
+   *
+   * Reads the sector first whenever the VIN alone cannot answer — it is unreadable, or FAST READ
+   * left it unconfirmed. That read is what can end the matter without writing anything, and what a
+   * backup is compared with when there is no VIN to compare.
+   */
+  const handlePrepareRecovery = async (): Promise<RecoveryPlan | null> => {
+    if (!dmeLink.mockMode && (dmeLink.serviceInfoSuspect || !vinReadable(dmeLink.identity?.vin))) {
+      const checked = await dmeLink.checkServiceInfo();
+      if (checked === null) return null;
+      if (checked === 'intact') return { intact: true };
+    }
+    const target = await restoreTarget();
+    return {
+      intact: false,
+      ...offerBackups(target, await loadAllServiceBackups(target.mock)),
+      needsVinTail: !vinReadable(target.vin),
+    };
+  };
 
   /** Records the reset against the open session, if there is one. Best-effort and deliberately
    *  after the fact, exactly like handleAdaptationResetComplete: by the time this runs the DME has
@@ -4528,24 +4638,26 @@ export default function Home() {
    * the ignition: after a recovery the right next step is to check the result, not to power-cycle
    * an ECU that has just been rebuilt.
    */
-  const handleFlashCounterRestore = async (at: number): Promise<FlashCounterInfo | null> => {
+  const handleFlashCounterRestore = async (at: number, vinTail: string): Promise<FlashCounterInfo | 'vinTail' | null> => {
     const record = await loadServiceBackup(at);
     if (!record) return null;
     // Re-checked here even though the list was already filtered. The list is a UI convenience; this
     // is the last line before 16 KB of identity data goes into an ECU, and the two must not be able
     // to disagree — a stale list, a reconnect to a different car, or a future caller that forgets to
     // filter would otherwise all end the same way.
-    const vin = dmeLink.identity?.vin;
-    if (!vin || vin === 'UNKNOWN' || record.vin !== vin || Boolean(record.mock) !== dmeLink.mockMode) {
+    const target = await restoreTarget();
+    const refusal = refuseRestore(target, record, vinTail);
+    if (refusal === 'vinTail') return 'vinTail';
+    if (refusal !== null) {
       alert(dialogText().backupMismatch({
-        connectedVin: vin ?? null,
-        connectedMock: dmeLink.mockMode,
+        connectedVin: target.vin ?? null,
+        connectedMock: target.mock,
         backupVin: record.vin ?? null,
         backupMock: Boolean(record.mock),
       }));
       return null;
     }
-    const info = await dmeLink.restoreServiceBlock(record.buffer);
+    const info = await dmeLink.restoreServiceBlock(record.buffer, record.vin);
     if (info) flashBackupRef.current = null;
     return info;
   };
@@ -4573,6 +4685,7 @@ export default function Home() {
   const handleDiscardLog = () => {
     if (!confirm(dialogText().discardLog)) return;
     logFileState.clear();
+    setLoggedOn(null);
     veCalc.reset();
     liveRun.reset();
     // Only the run on screen goes. A run kept at START is already in the session and stays there.
@@ -5739,7 +5852,7 @@ export default function Home() {
              * the row that has to name it.
              */
             id: 'idle', label: 'IDLE', kind: 'toggle',
-            symbol: 'KF_LLS_TV · 0x9E10 · 13x10',
+            symbol: `KF_LLS_TV · ${addressText('KF_LLS_TV', 'z')} · 13x10`,
             checked: !!binaryFileState.tunedIdleTv,
             disabled: !idleProposal || !idleTunedCells,
             lockReason: !idleHasRows ? manifestText.idleNeedsRun
@@ -5756,7 +5869,7 @@ export default function Home() {
           },
           {
             id: 'lls', label: 'LLS', kind: 'toggle',
-            symbol: 'KF_LLS_TV · 0x9E10 · 13x10',
+            symbol: `KF_LLS_TV · ${addressText('KF_LLS_TV', 'z')} · 13x10`,
             checked: !!binaryFileState.tunedLlsTv,
             disabled: !llsEdits || !llsMovedCells,
             lockReason: !llsSummary?.rolling ? manifestText.llsNeedsRun
@@ -5813,7 +5926,7 @@ export default function Home() {
           // table cost the cold one too.
           {
             id: 'restoreve', label: 'VE', kind: 'toggle',
-            symbol: 'kf_rf_soll · 0xD356 · 24x20',
+            symbol: `kf_rf_soll · ${addressText('kf_rf_soll', 'z')} · 24x20`,
             checked: restoreVe, disabled: !binaryFileState.binaryBuffer || veTuneArmed,
             lockReason: !binaryFileState.binaryBuffer ? manifestText.restoreNeedsBinary
               : veTuneArmed ? manifestText.restoreVeLockedByTune
@@ -5827,7 +5940,7 @@ export default function Home() {
           },
           {
             id: 'restorewarmup', label: 'WARMUP', kind: 'toggle',
-            symbol: 'kf_rf_soll_kath · 0xD770 · 24x20',
+            symbol: `kf_rf_soll_kath · ${addressText('kf_rf_soll_kath', 'z')} · 24x20`,
             checked: restoreWarmup, disabled: !binaryFileState.binaryBuffer || writeWarmup,
             lockReason: !binaryFileState.binaryBuffer ? manifestText.restoreNeedsBinary
               : writeWarmup ? manifestText.restoreWarmupLockedByWrite
@@ -5841,7 +5954,7 @@ export default function Home() {
           },
           {
             id: 'wotfuel', label: 'WOT FUEL', kind: 'toggle',
-            symbol: 'KF_TI_N_RF_VL · 0x0B5A · 3x18',
+            symbol: `KF_TI_N_RF_VL · ${addressText('KF_TI_N_RF_VL', 'z')} · 3x18`,
             checked: restoreWotFuel, disabled: wotFuelDrift === null,
             // The full comparison, lambda figures and all — it is what makes 'drift!' mean
             // something. Rendered when locked, on hover otherwise.
@@ -6288,7 +6401,15 @@ export default function Home() {
         + `${llsRingDrift.staleCells} cell(s) out, worst ${llsRingDrift.worstPct.toFixed(2)} %. `
         + `Re-solve on the LLS tab.`
       : null;
-    const notice = dmeLink.error
+    // Above the error line: the next operation clears that, and this stays true until the sector has
+    // been seen whole.
+    const serviceInfo = dmeLink.serviceInfoSuspect ? dialogText().serviceInfoNotice : null;
+    const vinMissing = dmeLink.state === 'connected' && !dmeLink.mockMode
+      && !!dmeLink.identity && !vinReadable(dmeLink.identity.vin)
+      ? dialogText().vinUnreadableNotice : null;
+    const notice = serviceInfo
+      ?? dmeLink.error
+      ?? vinMissing
       ?? idleSaveError
       // Only where it is the operator's next problem. In a VE session a refused
       // idle calibration is a fact about a tab this mode does not stand up, and it
@@ -6299,7 +6420,7 @@ export default function Home() {
       ?? ringStale
       ?? carHoldsThis
       ?? tuneReady;
-    if (notice) return { text: notice, tone: dmeLink.error ? 'fault' : 'caution' };
+    if (notice) return { text: notice, tone: serviceInfo || dmeLink.error ? 'fault' : 'caution' };
     // While a log records on the free link: what stopping it does.
     if (openLink.linked && dmeLink.state === 'tuning') return { text: dmeLink.mockMode ? openWords.run.practice : openWords.run.publishes, tone: 'plain' };
     if (!vanosRingState) return null;
@@ -8628,7 +8749,9 @@ export default function Home() {
           onBackup={handleFlashCounterBackup}
           onInspect={dmeLink.readServiceBlocks}
           onSaveInspection={handleSaveServiceBlocks}
-          onListBackups={handleListFlashBackups}
+          needsRecovery={dmeLink.serviceInfoSuspect
+            || (!dmeLink.mockMode && !!dmeLink.identity && !vinReadable(dmeLink.identity.vin))}
+          onPrepareRecovery={handlePrepareRecovery}
           onRestore={handleFlashCounterRestore}
           onClose={() => void handleFlashDialogClose()}
           onResetComplete={handleFlashCounterResetComplete}

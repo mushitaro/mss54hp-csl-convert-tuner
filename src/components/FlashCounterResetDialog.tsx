@@ -1,12 +1,21 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Gauge, Loader2, AlertTriangle, LifeBuoy } from 'lucide-react';
-import { FlashCounterInfo, FlashCounterRegion, ServiceBlockLayout, LOW_SLOT_WARNING_THRESHOLD, FLASH_COUNTER_RESET_ENABLED } from '@/lib/dme-link/flashCounter';
+import { FlashCounterInfo, FlashCounterRegion, ServiceBlockLayout, LOW_SLOT_WARNING_THRESHOLD, FLASH_COUNTER_RESET_ENABLED } from '@/ported/ds2-tool/flashCounter';
 import { TransferPhase, DmeErrorKind } from '@/lib/dme-link/types';
 import { FlashCounterOutcome } from '@/hooks/useDmeLink';
 import { ServiceBlockReport, formatServiceBlockReport } from '@/lib/dme-link/serviceBlockReport';
-import { ServiceBackupSummary } from '@/lib/db/serviceBackupRepository';
+import { RestoreOffer, VIN_TAIL_LENGTH } from '@/lib/dme-link/serviceRecovery';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import { DialogFrame, PhaseStack, PhaseLayer, DialogActions } from './DialogFrame';
+
+/** What the recovery phase may offer. `intact` means the DME was read and nothing is missing. */
+export type RecoveryPlan =
+    | { intact: true }
+    | RestoreOffer & {
+        intact: false;
+        /** The DME reports no VIN, so the owner supplies the last characters from the car. */
+        needsVinTail: boolean;
+    };
 
 interface Props {
     /** dmeLink.readFlashCounter — resolves null on failure (the reason lands in `error`). */
@@ -27,10 +36,15 @@ interface Props {
     onInspect: () => Promise<ServiceBlockReport | null>;
     /** Offers the inspected 16 KB as a file — an explicit, separately-chosen export. */
     onSaveInspection: () => void;
-    /** Saved pre-erase backups, newest first — what the recovery phase can restore from. */
-    onListBackups: () => Promise<ServiceBackupSummary[]>;
-    /** Writes one saved backup back to the DME. Null on failure. */
-    onRestore: (at: number) => Promise<FlashCounterInfo | null>;
+    /** Open straight into recovery: the DME reports no VIN, or FAST READ left its vehicle
+     *  information unconfirmed. Waiting for a reset to be refused, as this used to, hid the way back
+     *  from an owner who never asked for a reset. */
+    needsRecovery: boolean;
+    /** Reads the DME where the VIN cannot answer, and says which backups fit. Null on failure. */
+    onPrepareRecovery: () => Promise<RecoveryPlan | null>;
+    /** Writes one saved backup back to the DME. Null on failure; 'vinTail' when nothing was sent
+     *  because the characters typed are not this backup's VIN. */
+    onRestore: (at: number, vinTail: string) => Promise<FlashCounterInfo | 'vinTail' | null>;
     onClose: () => void;
     /** Fired once, only after the reset and its verifying read-back have both succeeded. */
     onResetComplete: (before: FlashCounterInfo, after: FlashCounterInfo) => void;
@@ -57,7 +71,7 @@ type Phase = 'reading' | 'viewing' | 'blocked' | 'confirming' | 'resetting' | 'r
     // Reached only when the DME's block is found already erased, i.e. an earlier reset was
     // interrupted. Split from 'failed' because the correct action is the opposite one: 'failed'
     // offers Retry, and retrying here is exactly what makes the loss permanent.
-    | 'recover' | 'restoring' | 'restored'
+    | 'checking' | 'recover' | 'restoring' | 'restored'
     // Read-only inspection of both service blocks. Reachable from every non-busy phase, because the
     // question it answers ("what is actually in there?") is the one that has to come before deciding
     // anything else — including whether the reset's premise holds at all.
@@ -145,15 +159,23 @@ const TEXT = {
         </>),
         failRecovery: '⚠ 途中まで進んでいた場合はリセットを再実行しないでください。再実行すると復旧できなくなります。イグニッションキーをOFFにせず、ケーブルを抜かず、このブラウザを閉じないでください — 消去前のデータがブラウザ内に保存されており、これが唯一の復旧元です。',
         retry: '再試行',
-        recoverTitle: '前回のリセットが中断されています',
-        recoverLead: 'DMEの車両情報が消去されたまま書き戻されていません。リセットは実行できません（実行すると復旧できなくなります）。',
-        recoverAction: '下のバックアップをDMEに書き戻して復旧します。所要 約1〜1.5分。完了するまで電源とケーブルをそのままにしてください。',
-        recoverNone: '復旧に使えるバックアップがこのブラウザに見つかりません。イグニッションを切らず、ケーブルも抜かず、この画面のまま対応を検討してください。',
+        recoverTitle: 'DMEの車両情報が欠けています',
+        recoverLead: 'VIN・書き込み履歴を消したあと、元に戻っていません。イグニッションを切らず、ケーブルも抜かないでください。リセットは実行できません（実行すると復旧できなくなります）。',
+        recoverAction: '選んだバックアップをDMEに書き戻します。DMEの車両情報は、いったん全部消えてから、このバックアップの内容に置き換わります。所要 約1〜1.5分。完了するまで電源とケーブルをそのままにしてください。',
+        recoverNone: '復旧に使えるバックアップがこの端末のブラウザに見つかりません。バックアップは、読み取りやリセットをした端末にだけ残ります。別の端末を使ったことがあれば、その端末でこの画面を開いてください。',
+        recoverChecking: 'DMEの車両情報を読み取り中（書き込みはしません。約30秒）…',
+        recoverWithheld: (n: number) => `別の車のもの、または中身が欠けているため、${n} 件は出していません。`,
+        recoverUsed: (n: number) => `書き込み ${n} 回`,
+        recoverMatch: (n: number) => n > 0 ? `DMEに残っている ${n.toLocaleString()} バイトと一致` : 'DMEに比べられる内容が残っていません',
+        recoverOlder: 'このバックアップのあとに書き込まれた履歴は失われます',
+        recoverLacks: (n: number) => `ほかのバックアップにある ${n.toLocaleString()} バイトが欠けています`,
+        recoverTail: (n: number) => `車のVINの下${n}桁（車検証か車体の刻印を見て入力）`,
+        recoverTailWrong: 'このバックアップのVINと違います。別の車のデータを書き戻さないよう、止めています。',
         recoverPick: '書き戻すバックアップ:',
         restore: '復旧を実行',
         restoring: '書き戻し中… 中断できません。',
         restored: '✅ 復旧完了。車両情報を書き戻し、読み戻して確認しました。',
-        restoredNext: 'このあとフラッシュカウンターのリセットをやり直せます。',
+        restoredNext: 'キーOFF → 10秒待つ → キーON。CONNECTION で接続し直し、VINが表示されることを確かめてください。',
         inspect: 'サービス情報を読み出す',
         inspectHint: '読み出しのみ。消去も書き込みも行いません（約25秒）。',
         inspecting: 'サービス情報ブロックを読み出し中…',
@@ -248,15 +270,23 @@ const TEXT = {
         </>),
         failRecovery: '⚠ If it had already started, do not run the reset again — that makes it unrecoverable. Do not switch the ignition off, do not unplug the cable, and do not close this browser: the pre-erase data saved there is the only thing to recover from.',
         retry: 'Retry',
-        recoverTitle: 'A previous reset was interrupted',
-        recoverLead: 'The DME\'s vehicle information is still erased and was never written back. The reset cannot run (doing so would make this unrecoverable).',
-        recoverAction: 'Write the backup below back to the DME to recover. Takes about 1–1.5 minutes. Leave power and the cable alone until it finishes.',
-        recoverNone: 'No usable backup was found in this browser. Do not switch the ignition off or unplug the cable, and leave this screen open while you decide what to do.',
+        recoverTitle: 'The DME\'s vehicle information is incomplete',
+        recoverLead: 'The VIN and programming history were erased and are not back. Do not switch the ignition off or unplug the cable. The reset cannot run (doing so would make this unrecoverable).',
+        recoverAction: 'Writes the backup you choose to the DME. Its vehicle information is erased completely, then replaced with what this backup holds. Takes about 1–1.5 minutes. Leave power and the cable alone until it finishes.',
+        recoverNone: 'No usable backup was found in this browser. Backups stay on the device that did the read or the reset. If you have used another device, open this screen there.',
+        recoverChecking: 'Reading the DME\'s vehicle information (nothing is written, ~30 s)…',
+        recoverWithheld: (n: number) => `${n} not shown: from another car, or incomplete.`,
+        recoverUsed: (n: number) => `${n} writes`,
+        recoverMatch: (n: number) => n > 0 ? `matches the ${n.toLocaleString()} bytes still in the DME` : 'nothing left in the DME to compare with',
+        recoverOlder: 'programming history written after this backup is lost',
+        recoverLacks: (n: number) => `${n.toLocaleString()} bytes that another backup holds are missing`,
+        recoverTail: (n: number) => `Last ${n} characters of the car\'s VIN (read them from the papers or the body)`,
+        recoverTailWrong: 'This is not the VIN of the selected backup. Stopped, so that another car\'s data is not written.',
         recoverPick: 'Backup to write back:',
         restore: 'Recover',
         restoring: 'Writing back… this cannot be interrupted.',
         restored: '✅ Recovered. The vehicle information was written back and read back to confirm.',
-        restoredNext: 'You can retry the flash counter reset after this.',
+        restoredNext: 'Key OFF → wait 10 s → key ON. Reconnect with CONNECTION and check that the VIN is shown.',
         inspect: 'Read service info',
         inspectHint: 'Read-only. Nothing is erased or written (~25 s).',
         inspecting: 'Reading the service blocks…',
@@ -316,10 +346,10 @@ const Line: React.FC<{ label: string; value: React.ReactNode; title?: string }> 
 );
 
 export const FlashCounterResetDialog: React.FC<Props> = ({
-    onRead, onReadRpm, onReset, onBackup, onInspect, onSaveInspection, onListBackups, onRestore,
+    onRead, onReadRpm, onReset, onBackup, onInspect, onSaveInspection, needsRecovery, onPrepareRecovery, onRestore,
     onClose, onResetComplete, transferProgress, transferPhase, error, errorKind, boostAvailable,
 }) => {
-    const [phase, setPhase] = useState<Phase>('reading');
+    const [phase, setPhase] = useState<Phase>(needsRecovery ? 'checking' : 'reading');
     /** Per reset, and it starts off. The speed is worth having and the switch is still an experiment
      *  on a path that erases before it writes, so it is chosen each time rather than remembered. */
     const [boost, setBoost] = useState(false);
@@ -327,7 +357,12 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
     const [after, setAfter] = useState<FlashCounterInfo | null>(null);
     const [blockedReason, setBlockedReason] = useState<React.ReactNode>(null);
     const [checkingRpm, setCheckingRpm] = useState(false);
-    const [backups, setBackups] = useState<ServiceBackupSummary[]>([]);
+    const [plan, setPlan] = useState<Extract<RecoveryPlan, { intact: false }> | null>(null);
+    /** Never preselected when the VIN is unreadable: which backup is this car's is then the owner's
+     *  statement, and a statement cannot be a default. */
+    const [picked, setPicked] = useState<number | null>(null);
+    const [vinTail, setVinTail] = useState('');
+    const [tailWrong, setTailWrong] = useState(false);
     const [report, setReport] = useState<ServiceBlockReport | null>(null);
     const [copied, setCopied] = useState(false);
     /** Where to return when the inspection is closed, so it can be opened from any resting phase. */
@@ -377,13 +412,15 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [onRead, onReadRpm]);
 
-    useEffect(() => { void load(); }, [load]);
 
     /** Retry always re-reads and re-checks, never re-resets. */
     const retry = () => {
         setBefore(null);
         setAfter(null);
         setBlockedReason(null);
+        // A failed check is retried as a check. Falling through to the counter would put RESET on
+        // screen for a DME whose records are missing.
+        if (needsRecovery) { void enterRecovery(); return; }
         setPhase('reading');
         void load();
     };
@@ -407,19 +444,37 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
     };
 
     const enterRecovery = useCallback(async () => {
-        setPhase('recover');
+        setPhase('checking');
+        let next: RecoveryPlan | null;
         try {
-            setBackups(await onListBackups());
+            next = await onPrepareRecovery();
         } catch {
-            setBackups([]); // "none found" is the honest fallback; the phase says what to do either way
+            // The store would not open. "None found" is the honest fallback.
+            next = { intact: false, candidates: [], withheld: 0, preselected: null, needsVinTail: false };
         }
-    }, [onListBackups]);
+        if (!next) { setPhase('failed'); return; }
+        if (next.intact) { setPhase('reading'); void load(); return; }
+        setPlan(next);
+        setPicked(next.preselected);
+        setVinTail('');
+        setTailWrong(false);
+        setPhase('recover');
+    }, [onPrepareRecovery, load]);
+
+    // Once, on opening. `onPrepareRecovery` is rebuilt on every render of the page, and following it
+    // would start a second 16 KB read on top of the first.
+    const openedRef = useRef(false);
+    useEffect(() => {
+        if (openedRef.current) return;
+        openedRef.current = true;
+        if (needsRecovery) void enterRecovery(); else void load();
+    }, [needsRecovery, enterRecovery, load]);
 
     const handleRestore = async () => {
-        const target = backups[0];
-        if (!target) return;
+        if (picked === null) return;
         setPhase('restoring');
-        const info = await onRestore(target.at);
+        const info = await onRestore(picked, vinTail);
+        if (info === 'vinTail') { setTailWrong(true); setPhase('recover'); return; }
         if (!info) { setPhase('failed'); return; }
         setAfter(info);
         setBefore(info); // the restore replaced the reference point; a stale "before" would misreport
@@ -435,7 +490,7 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
         setPhase('inspected');
     };
 
-    const busy = phase === 'reading' || phase === 'resetting' || phase === 'restoring' || phase === 'inspecting';
+    const busy = phase === 'reading' || phase === 'checking' || phase === 'resetting' || phase === 'restoring' || phase === 'inspecting';
     /** Offered from every resting phase — it is read-only, and it is what answers "what is in there?" */
     const canInspect = phase === 'viewing' || phase === 'blocked' || phase === 'failed' || phase === 'recover';
     const dismissable = !busy;
@@ -449,10 +504,10 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
             onClose={dismissable ? onClose : undefined}
         >
             <>
-                {phase === 'inspecting' ? (
+                {phase === 'inspecting' || phase === 'checking' ? (
                     <div className="flex-1 flex flex-col justify-center space-y-2">
                         <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-                            <span className="flex items-center gap-2"><Loader2 className="w-3 h-3 animate-spin" />{t.inspecting}</span>
+                            <span className="flex items-center gap-2"><Loader2 className="w-3 h-3 animate-spin" />{phase === 'checking' ? t.recoverChecking : t.inspecting}</span>
                             {transferProgress !== null && <span className="tabular-nums font-bold">{transferProgress}%</span>}
                         </div>
                         <div className="h-0.5 bg-slate-800 rounded overflow-hidden">
@@ -541,49 +596,91 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
                        with the block erased, that table is reporting a healthy 0/30 on data that
                        is not there, and showing it next to a recovery prompt would be actively
                        misleading about what state the ECU is in. */
-                    <div className="flex-1 flex flex-col space-y-4">
+                    <div className="flex-1 min-h-0 flex flex-col">
+                        {/* The list grows with the backups, so it scrolls and the buttons do not. */}
+                        <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 space-y-4">
                         <p className="flex items-start gap-2 text-[12px] font-mono text-amber-400 leading-relaxed">
                             <LifeBuoy className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                             <span className="font-bold">{t.recoverTitle}</span>
                         </p>
                         <p className="text-[11px] font-mono text-slate-400 leading-relaxed">{t.recoverLead}</p>
 
-                        {backups.length === 0 ? (
+                        {!plan || plan.candidates.length === 0 ? (
                             <p className="text-[11px] font-mono text-red-400 leading-relaxed">{t.recoverNone}</p>
                         ) : (
                             <>
                                 <p className="text-[11px] font-mono text-slate-400 leading-relaxed">{t.recoverAction}</p>
-                                <div className="text-[10px] font-mono text-slate-500 border-t border-slate-800 pt-2">
-                                    <div className="text-slate-600 mb-1">{t.recoverPick}</div>
-                                    <div className="flex items-center justify-between text-slate-300">
-                                        <span>{new Date(backups[0].at).toLocaleString()}</span>
-                                        <span className="text-slate-600">
-                                            {backups[0].vin && backups[0].vin !== 'UNKNOWN' ? backups[0].vin : '—'} · {backups[0].size.toLocaleString()} B
-                                        </span>
-                                    </div>
-                                </div>
+                                <fieldset disabled={phase !== 'recover'} className="text-[10px] font-mono border-t border-slate-800 pt-2 space-y-1">
+                                    <legend className="sr-only">{t.recoverPick}</legend>
+                                    <div className="text-slate-600">{t.recoverPick}</div>
+                                    {plan.candidates.map(c => (
+                                        <label key={c.at} className="flex items-start gap-2 py-2 cursor-pointer">
+                                            <input
+                                                type="radio" name="service-backup" className="mt-0.5 accent-blue-500"
+                                                checked={picked === c.at} onChange={() => { setPicked(c.at); setTailWrong(false); }}
+                                            />
+                                            <span className="min-w-0 flex-1">
+                                                <span className="flex flex-wrap justify-between gap-x-4 text-slate-300">
+                                                    <span>{new Date(c.at).toLocaleString()}</span>
+                                                    <span className="text-slate-500">{c.vinLabel} · {t.recoverUsed(c.used)}</span>
+                                                </span>
+                                                {c.comparison && (
+                                                    <span className="block text-slate-500">{t.recoverMatch(c.comparison.matching)}</span>
+                                                )}
+                                                {c.comparison && c.comparison.newerOnDme > 0 && (
+                                                    <span className="block text-amber-400">{t.recoverOlder}</span>
+                                                )}
+                                                {c.lacks > 0 && (
+                                                    <span className="block text-amber-400">{t.recoverLacks(c.lacks)}</span>
+                                                )}
+                                            </span>
+                                        </label>
+                                    ))}
+                                </fieldset>
+                                {plan.needsVinTail && (
+                                    <label className="block space-y-1.5 text-[10px] font-mono text-slate-400">
+                                        <span className="block">{t.recoverTail(VIN_TAIL_LENGTH)}</span>
+                                        <input
+                                            value={vinTail} onChange={(e) => { setVinTail(e.target.value.toUpperCase()); setTailWrong(false); }}
+                                            disabled={phase !== 'recover'} maxLength={VIN_TAIL_LENGTH}
+                                            autoComplete="off" autoCapitalize="characters" spellCheck={false}
+                                            className="w-32 rounded bg-slate-800 px-2 py-2 text-[11px] text-slate-200 outline-none focus:ring-1 focus:ring-blue-500"
+                                        />
+                                        {tailWrong && <span role="alert" className="block text-red-400">{t.recoverTailWrong}</span>}
+                                    </label>
+                                )}
                             </>
                         )}
+                        {plan && plan.withheld > 0 && (
+                            <p className="text-[10px] font-mono text-slate-500 leading-relaxed">{t.recoverWithheld(plan.withheld)}</p>
+                        )}
+                        </div>
 
                         {/* mt-auto, like every other view's action band: this branch replaces the whole
                             dialog, and its content is short, so without it the recovery buttons would
-                            sit 200-odd px above where the buttons in every other phase are. */}
+                            sit 200-odd px above where the buttons in every other phase are.
+                            Only the current phase is mounted: reserving the tallest one took 60px from a
+                            list that has to be read before anything is pressed, on a 400px-high screen. */}
                         <PhaseStack className="mt-auto shrink-0 pt-3 border-t border-slate-800">
-                            <PhaseLayer show={phase === 'recover'}>
+                            {phase === 'recover' && <PhaseLayer show>
                                 <DialogActions>
                                     <button onClick={onClose} className="text-[11px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors">
                                         {t.close}
                                     </button>
                                     {/* No Retry anywhere in this phase — see the Phase comment. */}
-                                    {backups.length > 0 && (
-                                        <button onClick={() => void handleRestore()} className="text-[11px] font-bold uppercase tracking-widest text-amber-400 hover:text-amber-300 transition-colors">
+                                    {plan && plan.candidates.length > 0 && (
+                                        <button
+                                            onClick={() => void handleRestore()}
+                                            disabled={picked === null || (plan.needsVinTail && vinTail.trim().length !== VIN_TAIL_LENGTH)}
+                                            className="text-[11px] font-bold uppercase tracking-widest text-amber-400 enabled:hover:text-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                        >
                                             {t.restore}
                                         </button>
                                     )}
                                 </DialogActions>
-                            </PhaseLayer>
+                            </PhaseLayer>}
 
-                            <PhaseLayer show={phase === 'restoring'}>
+                            {phase === 'restoring' && <PhaseLayer show>
                                 <div className="mt-auto pt-2 space-y-1.5">
                                     <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-amber-400">
                                         <span className="flex items-center gap-2">
@@ -597,16 +694,16 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
                                     </div>
                                     <p className="text-[10px] font-mono text-slate-600">{t.restoring}</p>
                                 </div>
-                            </PhaseLayer>
+                            </PhaseLayer>}
 
-                            <PhaseLayer show={phase === 'restored'}>
+                            {phase === 'restored' && <PhaseLayer show>
                                 <p className="text-[11px] font-mono text-emerald-400">{t.restored}</p>
                                 <DialogActions lead={<span className="text-[10px] font-mono text-slate-500">{t.restoredNext}</span>}>
                                     <button onClick={onClose} className="text-[11px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors">
                                         {t.close}
                                     </button>
                                 </DialogActions>
-                            </PhaseLayer>
+                            </PhaseLayer>}
                         </PhaseStack>
                     </div>
                 ) : phase === 'failed' ? (

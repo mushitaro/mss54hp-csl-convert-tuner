@@ -3,10 +3,11 @@ import type { LogDataPoint, VEMap, LogFilterConfig, InterpolationPoint } from '@
 // `import type`, deliberately: Node's type stripping cannot tell a type-only named import from a
 // value one, and the verify scripts load this module through the import graph. Same reason as
 // rfKorrTuner.ts:3 and adaptationBlocks.ts:14.
-import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
+import type { AdaptationSnapshot } from '@/ported/ds2-tool/adaptationBlocks';
 import type { EgasMeasurement, InertiaSample, IdleSample } from '@/lib/dme-link/types';
 import type { LlsSample } from '@/lib/lls/fromLog';
 import type { PlannedAxis, PlannedCell } from '@/lib/vanos/change';
+import type { LogicPatches } from '@/lib/binary-engine/patcher';
 import type { CalEdit } from '@/lib/calibration/edits';
 import type { HighDeltaGuard } from '@/lib/ve-calculator/highDeltaGuard';
 
@@ -44,6 +45,17 @@ export type BaseOrigin =
 export interface TuneSettings {
     filterConfig: LogFilterConfig;
     interpolationTable: InterpolationPoint[];
+    /**
+     * The logic patches the DME was running while this session's log was recorded.
+     *
+     * The `apply…` fields below say what the BIN carries, and they were read as this too. They part
+     * company when a switch is moved over a finished log, and WOT TH and K HOLD decide how its
+     * samples are read, so the reopened session built a different BIN from the one it had stored.
+     *
+     * Absent when there is no log, and on every session saved before the field existed: those are
+     * settled by `resolveLoggedOn`. Optional, so no DB_VERSION bump.
+     */
+    loggedOn?: LogicPatches;
     applyPatch: boolean;
     applyWotDisable: boolean;
     /**

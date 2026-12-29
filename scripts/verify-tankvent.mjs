@@ -13,7 +13,7 @@
  * the knob had no position worth turning. Deleted 2026-08-22; the patch is the whole answer, and
  * the channel's remaining job is the proof above.
  */
-import { OPERATING_MEASUREMENTS_BLOCK, decodeOperatingMeasurementsBlock } from '../src/lib/dme-link/liveValueBlocks.ts';
+import { OPERATING_MEASUREMENTS_BLOCK, decodeOperatingMeasurementsBlock } from '../src/ported/ds2-tool/liveValueBlocks.ts';
 
 let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };

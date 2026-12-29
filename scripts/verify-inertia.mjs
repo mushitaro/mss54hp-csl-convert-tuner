@@ -38,7 +38,7 @@ import { findEcuItem } from '../src/lib/ecu-items/catalog/index.ts';
 import { validateCatalog } from '../src/lib/ecu-items/codec.ts';
 import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
 import { checkLineage } from '../src/lib/lineage/preflight.ts';
-import { readStoredChecksums, correctDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { readStoredChecksums, correctDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { centralDifferenceRpmPerS, rpmPerSecToRadPerSec2 } from '../src/lib/inertia/gradient.ts';
 import {
     Mss54HpRamWindows, Mss54HpRamSignals, INERTIA_RAM_READ, RAM_PROBE_READS, RAM_READ_MAX_COUNT,

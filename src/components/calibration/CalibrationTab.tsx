@@ -6,6 +6,7 @@ import type { CalibrationDataState } from '@/hooks/useCalibrationData';
 import type { CalibrationEditsState } from '@/hooks/useCalibrationEdits';
 import type { CalibrationWorkspace } from './useCalibrationWorkspace';
 import { CalibrationTree } from './CalibrationTree';
+import { DefinitionSetup } from './DefinitionSetup';
 import { LogicDiagram } from './LogicDiagram';
 import { t } from '@/lib/calibration-graph/calib-i18n';
 import { useDialogLang } from '@/hooks/useDialogLang';
@@ -46,6 +47,7 @@ export function CalibrationTab({
             </div>
         );
     }
+    if (!catalog && data.catalogMissing) return <DefinitionSetup onSet={data.definitionsChanged} />;
     if (!catalog) {
         return (
             <div className="h-full flex items-center justify-center">

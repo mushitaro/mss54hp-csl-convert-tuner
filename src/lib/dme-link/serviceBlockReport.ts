@@ -14,8 +14,8 @@
  * nothing in this file writes to anything.
  */
 
-import { ServiceBlockLayout, FlashCounterRegion, analyzeFlashCounter, extractCounterFromServiceBlock } from './flashCounter';
-import { parseAifEntries, AIF_TOTAL_LENGTH } from './identity';
+import { ServiceBlockLayout, FlashCounterRegion, analyzeFlashCounter, extractCounterFromServiceBlock } from '@/ported/ds2-tool/flashCounter';
+import { parseAifEntries, AIF_TOTAL_LENGTH } from '@/ported/ds2-tool/identity';
 
 /** The system-address-table pointers, so the report can say where the DME itself puts each record. */
 export interface ServiceBlockPointers {

@@ -23,6 +23,7 @@
  * (`anglesAgree`).
  */
 
+import { scalingOf } from '@/lib/material/addresses';
 import schema from './vanos_estimate.schema.json';
 import { validate, type JsonSchema } from './jsonSchema';
 
@@ -30,12 +31,13 @@ export const ESTIMATE_SCHEMA_ID = 'vanos-estimate/1';
 
 export type Cam = 'intake' | 'exhaust';
 
+/** The display convention is the definitions' own, and turns the exhaust angle around. */
 export function displayToDegKw(cam: Cam, display: number): number {
-    return cam === 'intake' ? display - 70 : 128 - display;
+    return cam === 'intake' ? display - degKwToDisplay(cam, 0) : degKwToDisplay(cam, 0) - display;
 }
 
 export function degKwToDisplay(cam: Cam, degKw: number): number {
-    return cam === 'intake' ? degKw + 70 : 128 - degKw;
+    return scalingOf(cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL', 'z').toPhysical(degKw);
 }
 
 /** True when an angle's two copies say the same thing, to the rounding the file is written with. */

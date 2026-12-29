@@ -18,7 +18,7 @@
 import { BinaryPatcher, patchOnImage, readLogicPatches } from '../src/lib/binary-engine/patcher.ts';
 import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
 import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, CSL_STOCK_WOT_THRESHOLD_MAP, RF_KORR_GATE_FLOOR } from '../src/config/constants.ts';
-import { analyzeDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { analyzeDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 
 let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };

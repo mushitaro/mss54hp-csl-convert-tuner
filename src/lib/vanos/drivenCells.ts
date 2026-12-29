@@ -25,7 +25,7 @@
  * its `windowDeg`, the gain the write list's `minAirPct`, and 5 % is the design's rule above.
  */
 
-import { VANOS_STORABLE } from '@/lib/dme-link/ds2';
+import { VANOS_STORABLE } from '@/ported/ds2-tool/ds2';
 import type { Cam } from './camCommand';
 import { CAM_CONTROLLER_DEFAULTS } from './camController';
 import type { DrivenCell } from './checks';

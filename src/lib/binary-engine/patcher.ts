@@ -4,8 +4,9 @@ import { APP_CONFIG, EXPERIMENTAL_CONFIG, CSL_STOCK_WOT_THRESHOLD_MAP, TANK_VENT
     RF_KORR_GATE_FLOOR } from '@/config/constants';
 import type { VEMap } from '@/lib/types';
 import type { EcuMapDef } from '@/lib/ecu-items/types';
-import { analyzeDataChecksum, correctDataChecksum, DATA_PAIR_LENGTH } from '@/lib/checksum/dmeDataChecksum';
-import type { ChecksumSlotResult } from '@/lib/checksum/dmeDataChecksum';
+import { analyzeDataChecksum, correctDataChecksum, DATA_PAIR_LENGTH } from '@/ported/ds2-tool/dmeDataChecksum';
+import type { ChecksumSlotResult } from '@/ported/ds2-tool/dmeDataChecksum';
+import { scalingOf } from '@/lib/material/addresses';
 
 /** What `disableMapCorrection` writes, and therefore what a restore has to recognise as its own
  *  work. `k_rf_cfg = 0x02` turns MAP compensation off; `K_LAA_TMOT_MIN` at 148 raw (100 °C) puts
@@ -158,8 +159,7 @@ export class BinaryPatcher extends BinaryParser {
     }
 
     public setTempThreshold(tempCelsius: number): void {
-        // Value = Temp + 48
-        const val = tempCelsius + 48;
+        const val = scalingOf('K_LAA_TMOT_MIN').toRaw(tempCelsius);
         this.setUint8(APP_CONFIG.MSS54HP.ADDRESS_TEMP_LIMIT, val);
     }
 
@@ -189,14 +189,15 @@ export class BinaryPatcher extends BinaryParser {
         const map = { data } as VEMap;
         const config = APP_CONFIG.MSS54HP.VE_TABLE;
 
+        const { toRaw } = scalingOf('kf_rf_soll', 'z');
+
         // We only write DATA, not axes (usually axes are fixed/read-only or we don't need to change them)
         // Writing 24 rows x 20 cols
         for (let row = 0; row < config.SIZE_Y; row++) {
             for (let col = 0; col < config.SIZE_X; col++) {
                 const offset = config.ADDRESS_DATA + (row * config.SIZE_X + col) * 2;
-                // User specified Z-axis is z/1000, so we write back value * 1000
                 const value = Math.min(BinaryPatcher.VE_MAX, Math.max(0, map.data[row][col]));
-                this.setUint16(offset, Math.round(value * 1000)); // Ensure integer
+                this.setUint16(offset, Math.round(toRaw(value)));
             }
         }
     }
@@ -286,6 +287,7 @@ export class BinaryPatcher extends BinaryParser {
         const addr = EXPERIMENTAL_CONFIG.ADDRESS_WARMUP_MAP;
         if (addr === 0x0000) return;
 
+        const { toRaw } = scalingOf('kf_rf_soll_kath', 'z');
         // Iterate Rows (Load) -> Cols (RPM)
         for (let r = 0; r < map.data.length; r++) {
             for (let c = 0; c < map.data[0].length; c++) {
@@ -295,7 +297,7 @@ export class BinaryPatcher extends BinaryParser {
                 const value = Number.isFinite(raw)
                     ? Math.min(BinaryPatcher.VE_MAX, Math.max(0, raw))
                     : 0;
-                this.setUint16(addr + (r * map.data[0].length + c) * 2, Math.round(value * 1000));
+                this.setUint16(addr + (r * map.data[0].length + c) * 2, Math.round(toRaw(value)));
             }
         }
     }
@@ -448,7 +450,7 @@ export class BinaryPatcher extends BinaryParser {
                 ? asLoaded
                 : beneath && !isDisabled(beneath)
                     ? beneath
-                    : CSL_STOCK_WOT_THRESHOLD_MAP.flat().map(v => Math.round(v * 10));
+                    : CSL_STOCK_WOT_THRESHOLD_MAP.flat().map(v => Math.round(scalingOf('KF_BZ_WDK_VL', 'z').toRaw(v)));
 
         raws.forEach((raw, i) => this.setUint16(addr + i * 2, raw));
     }

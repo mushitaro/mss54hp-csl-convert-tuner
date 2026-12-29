@@ -6,6 +6,7 @@ import type { DecompCorpus } from '@/lib/calibration-graph/decomp';
 import { buildScaling, rawDomain } from './xdfMath';
 import type { CalAxisDef, CalParamDef, EditLock } from './types';
 import { managedSpans, SEALED_CAL_SYMBOLS } from './edits';
+import { loadDecomp, loadGraph } from '@/lib/material/load';
 
 /**
  * The vendored graph, adapted into the calibration workbench's catalog.
@@ -236,14 +237,16 @@ export function buildCatalog(raw: Graph): IndexedCatalog {
 let catalogPromise: Promise<IndexedCatalog> | null = null;
 let decompPromise: Promise<DecompCorpus> | null = null;
 
+/** Forgets the catalog, so the next call reads again. For when the definitions on this device change. */
+export function forgetCalCatalog(): void {
+    catalogPromise = null;
+    decompPromise = null;
+}
+
 /** Lazy singleton. First CALIBRATION activation pays the fetch+parse once. */
 export function loadCalCatalog(): Promise<IndexedCatalog> {
     if (!catalogPromise) {
-        catalogPromise = fetch('/data/calibration-graph.json')
-            .then(res => {
-                if (!res.ok) throw new Error(`calibration-graph.json: HTTP ${res.status}`);
-                return res.json() as Promise<Graph>;
-            })
+        catalogPromise = loadGraph()
             .then(buildCatalog)
             .catch(err => {
                 // A failed fetch must not poison every later open.
@@ -269,11 +272,7 @@ export function loadCalCatalog(): Promise<IndexedCatalog> {
  */
 export function loadDecompCorpus(): Promise<DecompCorpus> {
     if (!decompPromise) {
-        decompPromise = fetch('/data/calibration-decomp.json')
-            .then(res => {
-                if (!res.ok) throw new Error(`calibration-decomp.json: HTTP ${res.status}`);
-                return res.json() as Promise<DecompCorpus>;
-            })
+        decompPromise = loadDecomp()
             .catch(err => {
                 decompPromise = null;
                 throw err;

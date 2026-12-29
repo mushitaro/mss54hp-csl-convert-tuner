@@ -34,8 +34,8 @@
  * it to write yesterday's bytes over today's.
  */
 
-import { ServiceBlockLayout } from './flashCounter';
-import { AIF_TOTAL_LENGTH } from './identity';
+import { ServiceBlockLayout } from '@/ported/ds2-tool/flashCounter';
+import { AIF_TOTAL_LENGTH } from '@/ported/ds2-tool/identity';
 import type { ServiceBlockPointers } from './serviceBlockReport';
 
 /** The Free Identifiers sector in FULL-IMAGE coordinates, which is how the reference names its

@@ -1,3 +1,5 @@
+import { addressOf } from '@/lib/material/addresses';
+
 /**
  * `kf_rf_soll` as the CSL 0401 community partial ships it — the Alpha-N reference table.
  *
@@ -46,20 +48,18 @@ export const APP_CONFIG = {
         // Binary Map Addresses (Partial Read)
         // NOTE: These addresses need to be verified against the user's specific binary version.
         // Using placeholders or likely defaults based on user input.
-        ADDRESS_MAP_CONFIG: 0xE5E4, // k_rf_cfg
-        ADDRESS_TEMP_LIMIT: 0x4824, // K_LAA_TMOT_MIN
+        get ADDRESS_MAP_CONFIG() { return addressOf('k_rf_cfg'); },
+        get ADDRESS_TEMP_LIMIT() { return addressOf('K_LAA_TMOT_MIN'); },
         // The other end of the same window. `laa_st_calc` (slave 0x019B90) needs
         // MIN < TMOT < MAX to enable EITHER long-term learner, so the PATCH's MIN = 100 degC
         // against this 100 degC leaves no temperature at which anything can learn. Reading both
         // is what lets `trimNeutrality` say "frozen" from the bytes instead of from a toggle.
-        ADDRESS_TEMP_LIMIT_MAX: 0x4825, // K_LAA_TMOT_MAX
-        /** Both are stored as `x - 48` degC. */
-        TEMP_LIMIT_OFFSET_C: 48,
+        get ADDRESS_TEMP_LIMIT_MAX() { return addressOf('K_LAA_TMOT_MAX'); },
 
         VE_TABLE: {
-            ADDRESS_X_AXIS: 0xD2FE, // RPM Axis
-            ADDRESS_Y_AXIS: 0xD326, // Load Axis
-            ADDRESS_DATA: 0xD356,   // VE Data
+            get ADDRESS_X_AXIS() { return addressOf('kf_rf_soll', 'x'); }, // RPM Axis
+            get ADDRESS_Y_AXIS() { return addressOf('kf_rf_soll', 'y'); }, // Load Axis
+            get ADDRESS_DATA() { return addressOf('kf_rf_soll', 'z'); },   // VE Data
             SIZE_X: 20,
             SIZE_Y: 24,
         },
@@ -471,9 +471,9 @@ export const WOT_FUEL_ROWS = 3;
 
 // [EXPERIMENTAL] Binary Addresses
 export const EXPERIMENTAL_CONFIG = {
-    ADDRESS_WARMUP_MAP: 0xD770,
-    ADDRESS_WOT_MAP: 0xB5A,
-    ADDRESS_WOT_THRESHOLD_MAP: 0xAC54 // KF_BZ_WDK_VL (4x4)
+    get ADDRESS_WARMUP_MAP() { return addressOf('kf_rf_soll_kath', 'z'); },
+    get ADDRESS_WOT_MAP() { return addressOf('KF_TI_N_RF_VL', 'z'); },
+    get ADDRESS_WOT_THRESHOLD_MAP() { return addressOf('KF_BZ_WDK_VL', 'z'); } // KF_BZ_WDK_VL (4x4)
 };
 
 /**
@@ -489,19 +489,19 @@ export const EXPERIMENTAL_CONFIG = {
  */
 export const LAMBDA_SHUTDOWN = {
     /** KF_BZ_WDK_VL — throttle % at which the DME calls it full load. Z is x/10. */
-    WOT_THRESHOLD_X: 0xAC44,   // 4 x u16, rpm
-    WOT_THRESHOLD_Y: 0xAC4C,   // 4 x u16, degC
-    WOT_THRESHOLD_Z: 0xAC54,   // 4 rows x 4 cols u16, x/10 -> %
+    get WOT_THRESHOLD_X() { return addressOf('KF_BZ_WDK_VL', 'x'); },   // 4 x u16, rpm
+    get WOT_THRESHOLD_Y() { return addressOf('KF_BZ_WDK_VL', 'y'); },   // 4 x u16, degC
+    get WOT_THRESHOLD_Z() { return addressOf('KF_BZ_WDK_VL', 'z'); },   // 4 rows x 4 cols u16, x/10 -> %
     /** KL_LA_N — relative filling above which the controller is switched off, over rpm. Y is
      *  x/1000. Measured 1.500 flat across all seven points on a real binary, i.e. unreachable
      *  (filling runs 0.3-1.1), so this gate is expected to report zero. Implemented anyway: it is
      *  a calibration and another car's may differ, and a gate that silently is not there is worse
      *  than one that honestly reports nothing. */
-    LOAD_THRESHOLD_X: 0x489A,  // 7 x u16, rpm
-    LOAD_THRESHOLD_Y: 0x48A8,  // 7 x u16, x/1000
+    get LOAD_THRESHOLD_X() { return addressOf('KL_LA_N', 'x'); },  // 7 x u16, rpm
+    get LOAD_THRESHOLD_Y() { return addressOf('KL_LA_N', 'y'); },  // 7 x u16, x/1000
     /** K_LA_FMAX / K_LA_FMIN — the controller's clamps, x/32768. Measured 1.30 / 0.70. */
-    F_MAX: 0x481A,
-    F_MIN: 0x481C,
+    get F_MAX() { return addressOf('K_LA_FMAX'); },
+    get F_MIN() { return addressOf('K_LA_FMIN'); },
 } as const;
 
 /**
@@ -519,7 +519,7 @@ export const LAMBDA_SHUTDOWN = {
  * that one stops the purge adaptation the valve being shut does not stop.
  */
 export const TANK_VENT_GAIN = {
-    ADDRESS: 0xBF1,
+    get ADDRESS() { return addressOf('K_TE_TVTE_GA'); },
     STOCK_RAW: 0x80,
     DISABLED_RAW: 0x00,
 } as const;
@@ -567,7 +567,7 @@ export const TANK_VENT_GAIN = {
  * corrected by the same `applyChecksumCorrection` every other patch byte relies on.
  */
 export const TANK_VENT_TMOT = {
-    ADDRESS: 0x0BED,
+    get ADDRESS() { return addressOf('K_TE_TMOT'); },
     STOCK_RAW: 0x75,
     DISABLED_RAW: 0xFF,
 } as const;
@@ -625,7 +625,7 @@ export const TANK_VENT_TMOT = {
  */
 export const RF_KORR_GATE_FLOOR = {
     /** The Y block. The X block at 0xE900 is deliberately absent: the breakpoints stay BMW's. */
-    VALUES_ADDRESS: 0xE90C,
+    get VALUES_ADDRESS() { return addressOf('kl_rf_korr_rf_min', 'y'); },
     POINTS: 6,
     /** 2.000 RF — K HOLD. Unreachable by rf_soll on entry and on hold; see the doc above. */
     HELD_RAW: 2000,

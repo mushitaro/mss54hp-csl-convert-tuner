@@ -51,8 +51,8 @@
  * Rung 3 is the design's fallback ("幅の外でも、車の BIN のマップから出した角度を送り続ける").
  */
 
-import type { VanosAck, VanosPinValue } from '@/lib/dme-link/ds2';
-import { VanosPin } from '@/lib/dme-link/ds2';
+import type { VanosAck, VanosPinValue } from '@/ported/ds2-tool/ds2';
+import { VanosPin } from '@/ported/ds2-tool/ds2';
 import { camProblem,
     type AcceptedCommand, type Cam, type CamReading, type CamVerdict, type StopLimits, type StopReason,
     type StopSample, STOP_LIMITS, camStateOf, isStorable, judgeArrival, judgeReturn, overrideDown, overrideGone, planRamp, stopCondition,

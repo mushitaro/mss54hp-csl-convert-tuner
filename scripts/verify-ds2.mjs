@@ -26,9 +26,10 @@ import {
     buildDs2Frame, parseDs2Frame, frameToBytes, isPositiveResponse,
     buildReadMemoryPayload, buildWriteMemoryPayload, parseWriteResult, describeVerifyByte,
     buildSeedRequestPayload, buildKeyPayload, calculateLoginKey, isSeedResponse, isAlreadyUnlockedResponse,
-    classifyEchoMismatch, Ds2Control, Ds2Status, DS2_DEFAULT_ADDRESS,
+    Ds2Control, Ds2Status, DS2_DEFAULT_ADDRESS,
     faultedAreas, parseEncodingChecksum, DATA_TUNE_CHECKSUM_BITS,
-} from '../src/lib/dme-link/ds2.ts';
+} from '../src/ported/ds2-tool/ds2.ts';
+import { classifyEchoMismatch } from '../src/lib/dme-link/echoMismatch.ts';
 
 let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };

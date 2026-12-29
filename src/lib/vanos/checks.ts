@@ -41,7 +41,7 @@ import { FOLLOW_DEFAULTS, inBox, inCellPlace, offsetAt, replayFollow, type Follo
 import type { Cam } from './camCommand';
 import { vanosMapTarget, type VanosMap } from './vanosMaps';
 import { degKwToDisplay, displayToDegKw } from './estimate';
-import { VANOS_STORABLE } from '@/lib/dme-link/ds2';
+import { VANOS_STORABLE } from '@/ported/ds2-tool/ds2';
 import { CAM_CONTROLLER_DEFAULTS } from './camController';
 import { WRITE_PICK } from './writePick';
 

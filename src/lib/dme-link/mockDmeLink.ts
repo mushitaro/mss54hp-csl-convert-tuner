@@ -1,6 +1,6 @@
 import {
     DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, RamProbeResult, RamProbeWindow,
-    TransferProgress, DmeLinkError, ServiceBlockErasedCause,
+    TransferProgress, DmeLinkError, CancelledCause, ServiceBlockErasedCause,
     ServiceBlockDump, WriteOptions, WriteVerification, IdleSample,
 } from './types';
 import {
@@ -8,18 +8,18 @@ import {
     LLS_AIR_RAM_READ, LLS_INTEGRATOR_RAM_READ, LLS_DUTY_RAM_READ, KNOCK_AGE_RAM_READ,
     KNOCK_SUM_RAM_READ, MANIFOLD_AIR_RAM_READ, IDLE_VANOS_RAM_READ,
 } from './ramMap';
-import { IGNITION_ANGLE_KEYS } from './liveValueBlocks';
+import { IGNITION_ANGLE_KEYS } from '@/ported/ds2-tool/liveValueBlocks';
 import {
     AdaptationSnapshot, AdaptationReading, AdaptationFieldDef,
     STANDARD_ADAPTATIONS_BLOCK, OBSERVATION_ADAPTATIONS_BLOCK, isClearedByTuneReset,
-} from './adaptationBlocks';
-import { FlashCounterInfo, ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH, analyzeFlashCounter } from './flashCounter';
+} from '@/ported/ds2-tool/adaptationBlocks';
+import { FlashCounterInfo, ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH, analyzeFlashCounter } from '@/ported/ds2-tool/flashCounter';
 import {
     Mss54HpDataTuneLayout, Ds2EncodingChecksum, parseEncodingChecksum,
     VanosPin, VanosAckCode, buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
-} from './ds2';
+} from '@/ported/ds2-tool/ds2';
 import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
-import { correctDataChecksum, readStoredChecksums } from '@/lib/checksum/dmeDataChecksum';
+import { correctDataChecksum, readStoredChecksums } from '@/ported/ds2-tool/dmeDataChecksum';
 import { MockDrive } from './mockDrive';
 import { BinaryPatcher } from '@/lib/binary-engine/patcher';
 import { MockIdleBench,
@@ -28,6 +28,7 @@ import { MockIdleBench,
 import { readIdleTables, llsTvAt } from '@/lib/idle/idleTables';
 import { MockInertiaBench } from '@/lib/inertia/bench';
 import { type LogExchange, LOG_PROFILES, sampleMs , IDLE_SLOW_LANE_EVERY, IDLE_SURVEY_LANE_EVERY, VANOS_CAM_READ_NAME } from '@/lib/log-engine/logProfile';
+import { addressOf } from '@/lib/material/addresses';
 import { bytesToHex, practiceWatchBytes, watchKey } from '@/lib/log-engine/observe';
 
 const PARTIAL_BIN_LENGTH = 65536;
@@ -161,7 +162,7 @@ function buildPlaceholderBin(): ArrayBuffer {
     const view = new DataView(buf.buffer);
     for (let row = 0; row < 24; row++) {
         for (let col = 0; col < 20; col++) {
-            const offset = 0xD356 + (row * 20 + col) * 2;
+            const offset = addressOf('kf_rf_soll', 'z') + (row * 20 + col) * 2;
             view.setUint16(offset, 500 + row * 10 + col, false);
         }
     }
@@ -411,7 +412,7 @@ export class MockDmeLink implements DmeLink {
         this.aborted = false;
         const total = this.image.byteLength;
         for (let read = 0; read < total; read += CHUNK_SIZE) {
-            if (this.aborted) throw new DmeLinkError('Read cancelled');
+            if (this.aborted) throw new DmeLinkError('Read cancelled', { kind: 'cancelled' } satisfies CancelledCause);
             await delay(2);
             onProgress?.(Math.min(100, Math.round(((read + CHUNK_SIZE) / total) * 100)), 'reading');
         }

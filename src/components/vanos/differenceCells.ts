@@ -8,8 +8,9 @@ import { openingsOf, type RoFactor } from '@/lib/vanos/opening';
 import type { StepRatio } from '@/lib/vanos/stepResult';
 import { banksAgree, WRITE_GATE, type WriteGate } from '@/lib/vanos/writeGate';
 import { WRITE_PICK, type WriteCell } from '@/lib/vanos/writePick';
-import { readVanosMap, vanosMapTarget } from '@/lib/vanos/vanosMaps';
+import { readVanosMap, roPct, vanosMapTarget } from '@/lib/vanos/vanosMaps';
 import { expectedAt, isFullLoad, sameCell } from './fieldTestCells';
+import { scalingOf } from '@/lib/material/addresses';
 
 /** What DIFFERENCE counts and compares: one cell's runs, the write in numbers, the car after a
  *  write, and two versions of the simulation. Pure. */
@@ -156,7 +157,8 @@ export function tableChange(plan: ChangePlan, image: Uint8Array, choice: ChangeC
     const own = plan.cells.filter(c => c.table === table);
     if (choice === 'alphaN') {
         const { rpm, ro } = readRfAxes(image);
-        return { rpm, ro, axis: [], cells: own.map(c => ({ row: c.row, col: c.col, before: c.before / 1000, after: c.after / 1000, delta: c.before ? (c.after / c.before - 1) * 100 : 0 })) };
+        const { toPhysical } = scalingOf('kf_rf_soll', 'z');
+        return { rpm, ro, axis: [], cells: own.map(c => ({ row: c.row, col: c.col, before: toPhysical(c.before), after: toPhysical(c.after), delta: c.before ? (c.after / c.before - 1) * 100 : 0 })) };
     }
     const on = axisOf(plan, table, axes ?? readVanosAxes(image, choice));
     const map = readVanosMap(image, choice);
@@ -165,7 +167,7 @@ export function tableChange(plan: ChangePlan, image: Uint8Array, choice: ChangeC
         const after = degKwToDisplay(choice, c.after);
         return Math.abs(after - before) < 0.75 ? [] : [{ row: c.row, col: c.col, before, after, delta: after - before }];
     });
-    const shown = { x: (v: number) => v, y: (v: number) => Math.round((v * 1000) / 32768) / 10 };
+    const shown = { x: (v: number) => v, y: (v: number) => Math.round(roPct(v) * 10) / 10 };
     const axis = plan.axes.filter(a => a.table === table).map(a => {
         const was = a.before.map(shown[a.axis]), is = a.after.map(shown[a.axis]);
         return { kind: a.axis === 'x' ? 'rpm' as const : 'ro' as const, out: was.filter(v => !is.includes(v)), in: is.filter(v => !was.includes(v)) };
@@ -177,7 +179,7 @@ export function tableChange(plan: ChangePlan, image: Uint8Array, choice: ChangeC
 function axisOf(plan: ChangePlan, table: ChangeTable, now: VanosAxes): VanosAxes {
     const x = plan.axes.find(a => a.table === table && a.axis === 'x');
     const y = plan.axes.find(a => a.table === table && a.axis === 'y');
-    return { rpm: x ? x.after : now.rpm, ro: y ? y.after.map(v => (v * 100) / 32768) : now.ro };
+    return { rpm: x ? x.after : now.rpm, ro: y ? y.after.map(roPct) : now.ro };
 }
 
 /** The block of a table that holds every changed cell, so a 24 × 20 table is read as what changes. */

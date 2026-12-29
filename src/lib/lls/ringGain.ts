@@ -2,6 +2,7 @@ import { axisBracket, interpAxis } from '@/lib/log-engine/axisBracket';
 import { interp2d, type IdleMap2d } from '@/lib/idle/idleTables';
 import { decodeParam } from '@/lib/calibration/decode';
 import type { IndexedCatalog } from '@/lib/calibration/catalog';
+import { scalingOf } from '@/lib/material/addresses';
 
 /**
  * The idle-valve ring: how much `RF` the DME's own model hands back for the air it asked for.
@@ -229,9 +230,12 @@ export function kiAt(t: RingTables, rfError: number): number | null {
 // the four maps, forward and back
 // ---------------------------------------------------------------------------
 
-/** Valve area for a duty, mm². The x50 is the raw-count axis noted on `aqAbsLls`. */
+/** `KF_LLS_TV`'s duty scaling, which the area curve's axis is stored in too. */
+const llsDuty = () => scalingOf('KF_LLS_TV', 'z');
+
+/** Valve area for a duty, mm². `aqAbsLls` notes why its axis is in raw counts. */
 export function aqAbsLlsAt(t: RingTables, dutyPct: number): number {
-    return interpAxis(t.aqAbsLls.x, t.aqAbsLls.values, dutyPct * 50);
+    return interpAxis(t.aqAbsLls.x, t.aqAbsLls.values, llsDuty().toRaw(dutyPct));
 }
 
 /**
@@ -243,19 +247,20 @@ export function aqAbsLlsAt(t: RingTables, dutyPct: number): number {
 export function aqAbsLlsInv(t: RingTables, areaMm2: number): number | null {
     if (!Number.isFinite(areaMm2)) return null;
     const { x, values: v } = t.aqAbsLls;
+    const { toPhysical } = llsDuty();
     const last = v.length - 1;
-    if (areaMm2 <= v[0]) return x[0] / 50;
-    if (areaMm2 >= v[last]) return x[last] / 50;
+    if (areaMm2 <= v[0]) return toPhysical(x[0]);
+    if (areaMm2 >= v[last]) return toPhysical(x[last]);
     for (let i = 0; i < last; i++) {
         const lo = v[i];
         const hi = v[i + 1];
         if (areaMm2 >= lo && areaMm2 <= hi) {
             const span = hi - lo;
-            if (span === 0) return x[i] / 50;
-            return (x[i] + ((x[i + 1] - x[i]) * (areaMm2 - lo)) / span) / 50;
+            if (span === 0) return toPhysical(x[i]);
+            return toPhysical(x[i] + ((x[i + 1] - x[i]) * (areaMm2 - lo)) / span);
         }
     }
-    return x[last] / 50;
+    return toPhysical(x[last]);
 }
 
 /** aq_rel_rf % from a duty at an rpm — the middle two links of the ring. */
@@ -431,8 +436,8 @@ export function solveLlsTv(t: RingTables, opts: Partial<RingGainOptions> = {}): 
     return edits;
 }
 
-/** One raw count of `KF_LLS_TV`, which stores x/50. A change smaller than this cannot be written. */
-export const LLS_TV_STEP_PCT = 0.02;
+/** One raw count of `KF_LLS_TV`, in per cent. A change smaller than this cannot be written. */
+export const llsTvStepPct = () => llsDuty().toPhysical(1);
 
 export interface RingDrift {
     /** Cells a fresh solve would still move, out of the ones it is allowed to write. */
@@ -471,7 +476,8 @@ export interface RingDrift {
  */
 export function ringDrift(t: RingTables, opts: Partial<RingGainOptions> = {}): RingDrift {
     const edits = solveLlsTv(t, opts);
-    const grid = (v: number) => Math.round(v / LLS_TV_STEP_PCT) * LLS_TV_STEP_PCT;
+    const step = llsTvStepPct();
+    const grid = (v: number) => Math.round(v / step) * step;
     let stale = 0;
     let worst = 0;
     for (const e of edits) {

@@ -1,0 +1,44 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: ["preview"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "verify-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Check the public tree
+        run: node scripts/check-public-tree.mjs
+      - run: npx tsc --noEmit
+      - name: What FAST READ erases comes back, or the owner is told
+        run: npm run verify:fast-read-safety && npm run verify:service-recovery
+      - name: A READ and a log sample take no longer than they did
+        run: npm run verify:read-time
+      - name: A late answer is not taken for the next question's
+        run: npm run verify:late-answer
+      - name: Ported code stays in its folder, with its credit
+        run: npm run verify:ported
+      - name: No calibration address is written in the source
+        run: npm run verify:addresses
+      - name: A session reopens to the BIN it was saved with
+        run: npm run verify:logged-on
+      # Ends with the two checks of the export: no item's address beside its name, and no name,
+      # address, equation or description of the whole definition in any file.
+      - name: Build without the calibration definition, and check nothing of it is in there
+        run: npm run build:external

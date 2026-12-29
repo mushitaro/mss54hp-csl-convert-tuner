@@ -175,6 +175,7 @@
 // Not `interpMap2d` from egtTables: that module reads these tables (`readEgtTables`), and importing
 // back from it would make the two a cycle. `interpGrid` is the same clamped bilinear lookup.
 import { STOP_TOLERANCE, interpGrid } from '@/lib/log-engine/lambdaGates';
+import { addressOf, scalingOf } from '@/lib/material/addresses';
 
 /** `KF_LA_KP_POS` / `KF_LA_KP_NEG` — the lambda controller's P jumps, as trim fractions. Same axes
  *  convention as the DME: `pos[rfIndex][rpmIndex]`, rf as a fraction (1.0 = 100 % filling). */
@@ -224,19 +225,11 @@ export const REVERSAL_FRACTION = 0.8;
 export const TRIM_RESET_JUMP = 0.10;
 
 /**
- * Addresses of the two P-jump tables in the 64 KB partial (slave calibration, XDF addresses), each
- * 6 rpm x u16, 6 rf x u16 (x/1000), then 6 x 6 u8 (x/2048 = x*16/32768).
- *
- * Read on the 0401 base: POS 41 / NEG 20 raw at 2500 rpm, RF 0.5-1.0 — the numbers the band's
- * logged jumps measure. The integrator clamps are `LAMBDA_SHUTDOWN.F_MIN/F_MAX`.
- */
-const KP_POS = { x: 0x4926, y: 0x4932, z: 0x493E } as const;
-const KP_NEG = { x: 0x4964, y: 0x4970, z: 0x497C } as const;
-const F_MAX = 0x481A;
-const F_MIN = 0x481C;
-
-/**
  * The lambda controller's ramp parameters out of an as-run binary, or null.
+ *
+ * The two P-jump tables, `KF_LA_KP_POS` and `KF_LA_KP_NEG`, are each 6 rpm x u16, 6 rf x u16
+ * then 6 x 6 u8. Read on the 0401 base: POS 41 / NEG 20 raw at
+ * 2500 rpm, RF 0.5-1.0 — the numbers the band's logged jumps measure.
  *
  * All-or-nothing like `readEgtTables`, for the same reason: a half-read set states a calibration
  * this binary may not have. Null falls back to `LAMBDA_P_JUMP_FALLBACK` / `TRIM_CLAMP_FALLBACK`.
@@ -245,18 +238,18 @@ export function readLambdaRampParams(buffer: ArrayBuffer): LambdaRampParams | nu
     try {
         const v = new DataView(buffer);
         const u16s = (a: number, n: number) => Array.from({ length: n }, (_, i) => v.getUint16(a + 2 * i, false));
-        const grid = (a: number) => Array.from({ length: 6 }, (_, r) =>
-            Array.from({ length: 6 }, (_, c) => v.getUint8(a + r * 6 + c) / 2048));
+        const grid = (name: string, a = addressOf(name, 'z')) => Array.from({ length: 6 }, (_, r) =>
+            Array.from({ length: 6 }, (_, c) => scalingOf(name, 'z').toPhysical(v.getUint8(a + r * 6 + c))));
         const ascending = (a: number[]) => a.every((x, i) => i === 0 || x > a[i - 1]);
-        const posX = u16s(KP_POS.x, 6), posY = u16s(KP_POS.y, 6).map(q => q / 1000);
-        const negX = u16s(KP_NEG.x, 6), negY = u16s(KP_NEG.y, 6).map(q => q / 1000);
-        const fMax = v.getUint16(F_MAX, false) / 32768;
-        const fMin = v.getUint16(F_MIN, false) / 32768;
+        const posX = u16s(addressOf('KF_LA_KP_POS', 'x'), 6), posY = u16s(addressOf('KF_LA_KP_POS', 'y'), 6).map(scalingOf('KF_LA_KP_POS', 'y').toPhysical);
+        const negX = u16s(addressOf('KF_LA_KP_NEG', 'x'), 6), negY = u16s(addressOf('KF_LA_KP_NEG', 'y'), 6).map(scalingOf('KF_LA_KP_NEG', 'y').toPhysical);
+        const fMax = scalingOf('K_LA_FMAX').toPhysical(v.getUint16(addressOf('K_LA_FMAX'), false));
+        const fMin = scalingOf('K_LA_FMIN').toPhysical(v.getUint16(addressOf('K_LA_FMIN'), false));
         // The two tables share their axes in every image this app has seen. Requiring it is the
         // cheapest proof these are the bytes this code thinks they are.
         if (!ascending(posX) || !ascending(posY) || posX.some((x, i) => x !== negX[i])
             || posY.some((y, i) => y !== negY[i])) return null;
-        const pos = grid(KP_POS.z), neg = grid(KP_NEG.z);
+        const pos = grid('KF_LA_KP_POS'), neg = grid('KF_LA_KP_NEG');
         // A P jump of zero or above 0.1 is not a calibration; nor is a clamp the wrong way round.
         if (![...pos.flat(), ...neg.flat()].every(p => p > 0 && p <= 0.1)) return null;
         if (!(fMin > 0.5 && fMin < 1 && fMax > 1 && fMax < 1.5)) return null;

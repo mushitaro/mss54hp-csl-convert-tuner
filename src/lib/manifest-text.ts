@@ -190,14 +190,14 @@ const EN: ManifestCopy = {
         + 'proposal comes out of it.',
     idleNothingDerived: 'The run produced no writable cell. Its own panel says which gate refused '
         + 'and what to change — usually a longer dwell, or the A/C cycling through it.',
-    idleArmed: (n: number) => `${n} cell(s) of KF_LLS_TV (0x9E10, 13x10, duty %). Distributed `
+    idleArmed: (n: number) => `${n} cell(s) of KF_LLS_TV (13x10, duty %). Distributed `
         + 'across the cells the DME interpolates at the idle point, so the duty moves there by '
         + 'exactly the damped step. Capped at 3.0 % per cell per pass.',
     llsNeedsRun: 'No micro-throttle run in this session yet. START LLS on the hub records one — '
         + 'roll at 8-11 km/h with your foot just resting on the pedal; the ring comes out of it.',
     llsNothingDerived: 'The drive never reached the rows this solves. It needs the valve region: '
         + 'throttle on the floor, rolling, 18 to 45 kg/h of air. Its own panel says where it went.',
-    llsArmed: (n: number) => `${n} cell(s) of KF_LLS_TV (0x9E10, 13x10, duty %). Rebuilt as the `
+    llsArmed: (n: number) => `${n} cell(s) of KF_LLS_TV (13x10, duty %). Rebuilt as the `
         + 'inverse of KL_AQ_ABS_LLS, kl_aq_rel_rf_fakt and kf_rf_soll so filling tracks air demand '
         + 'in proportion. Row 20 is held, so the idle point does not move.',
     llsCeded: (ceded: number) => `${ceded} of those cell(s) were IDLE's. Its reach at the idle `
@@ -233,7 +233,7 @@ const EN: ManifestCopy = {
 
     needBinary: 'Load a binary first.',
     tankVentNote: 'Armed by PATCH. Holds the evaporative purge valve shut (K_TE_TVTE_GA = 0 at '
-        + 'slave 0xBF1) and stops the purge learning the logs cannot see. Purged vapour is fuel the '
+        + 'slave) and stops the purge learning the logs cannot see. Purged vapour is fuel the '
         + 'DME did not inject, so the lambda trim absorbs '
         + 'it — and that trim is the only input the VE correction has. TUNING ONLY: the canister '
         + 'saturates, and DTC 24 is the code for a valve that will not open. Turn PATCH off and '
@@ -325,14 +325,14 @@ const JA: ManifestCopy = {
         + 'そこから提案が出ます。',
     idleNothingDerived: '走行から書き込み可能なセルが出ませんでした。どのゲートが拒否したかは'
         + 'IDLE パネルが言います —— 多くは dwell が短いか、A/C が途中で回ったかです。',
-    idleArmed: (n: number) => `KF_LLS_TV（0x9E10、13x10、デューティ %）を ${n} セル。`
+    idleArmed: (n: number) => `KF_LLS_TV（13x10、デューティ %）を ${n} セル。`
         + 'DME がアイドル点で補間する各セルへ分配するので、その動作点でのデューティは'
         + '減衰後のステップぶん厳密に動きます。1 パスあたり 1 セル 3.0 % が上限。',
     llsNeedsRun: 'このセッションにはまだ微開走行がありません。ハブの START LLS で記録します —— '
         + '8〜11 km/h で、アクセルに足を乗せただけで転がしてください。そこからリングが出ます。',
     llsNothingDerived: 'この走行は対象の行に届いていません。必要なのはバルブ領域です —— '
         + 'スロットルは床、転がしたまま、空気量 18〜45 kg/h。どこを走ったかは LLS パネルが言います。',
-    llsArmed: (n: number) => `KF_LLS_TV（0x9E10、13x10、デューティ %）を ${n} セル。`
+    llsArmed: (n: number) => `KF_LLS_TV（13x10、デューティ %）を ${n} セル。`
         + 'KL_AQ_ABS_LLS・kl_aq_rel_rf_fakt・kf_rf_soll の逆関数として組み直すので、'
         + '充填率が要求空気量に比例します。行 20 は据え置くため、アイドル点は動きません。',
     llsCeded: (ceded: number) => `うち ${ceded} セルは IDLE のものでした。`
@@ -371,7 +371,7 @@ const JA: ManifestCopy = {
 
     needBinary: 'まずバイナリを読み込んでください。',
     tankVentNote: 'PATCH と同時に arm されます。蒸発ガスのパージバルブを閉じたままにし'
-        + '（slave 0xBF1 の K_TE_TVTE_GA = 0）、ログに出ないパージ学習も止めます。パージされた蒸気は DME が噴射していない燃料なので、'
+        + '（slave の K_TE_TVTE_GA = 0）、ログに出ないパージ学習も止めます。パージされた蒸気は DME が噴射していない燃料なので、'
         + 'ラムダトリムがそれを吸収します — そしてそのトリムが VE 補正の唯一の入力です。'
         + 'チューニング専用: キャニスターは飽和し、DTC 24 は「バルブが開かない」のコードです。'
         + 'チューンで走る前に PATCH を切ってもう一度書き込んでください。arm されている間、'

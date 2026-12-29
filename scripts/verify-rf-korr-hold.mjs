@@ -26,7 +26,7 @@ import { BinaryPatcher, bytesAsRecorded, bytesAsRun, patchOnImage, readLogicPatc
 import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
 import { APP_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, RF_KORR_GATE_FLOOR } from '../src/config/constants.ts';
 import { readEgtTables, RfKorrLatch, gateOpen, rfKorrActive, rfKorrAt } from '../src/lib/ve-calculator/egtTables.ts';
-import { analyzeDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { analyzeDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { isRoadState, isTuneOnTheRoad } from '../src/lib/db/flashState.ts';
 import { derivedBaseName } from '../src/hooks/useBinaryFile.ts';
 

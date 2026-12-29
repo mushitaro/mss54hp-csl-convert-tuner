@@ -4,6 +4,7 @@ import type { LambdaLimits } from '@/lib/log-engine/lambdaGates';
 import type { LtftLearnWindow } from '@/lib/log-engine/trimNeutrality';
 import type { VEMap } from '@/lib/types';
 import type { EcuItemDef, EcuItemValue, EcuNumericDef } from '@/lib/ecu-items/types';
+import { scalingOf } from '@/lib/material/addresses';
 
 export class BinaryParser {
     protected buffer: ArrayBuffer;
@@ -113,14 +114,14 @@ export class BinaryParser {
                 x: wotX,
                 y: wotY,
                 z: Array.from({ length: 4 }, (_, r) =>
-                    u16s(LAMBDA_SHUTDOWN.WOT_THRESHOLD_Z + r * 8, 4).map(v => v / 10)),
+                    u16s(LAMBDA_SHUTDOWN.WOT_THRESHOLD_Z + r * 8, 4).map(scalingOf('KF_BZ_WDK_VL', 'z').toPhysical)),
             },
             loadThreshold: {
                 x: loadX,
-                y: u16s(LAMBDA_SHUTDOWN.LOAD_THRESHOLD_Y, 7).map(v => v / 1000),
+                y: u16s(LAMBDA_SHUTDOWN.LOAD_THRESHOLD_Y, 7).map(scalingOf('KL_LA_N', 'y').toPhysical),
             },
-            fMax: this.getUint16(LAMBDA_SHUTDOWN.F_MAX) / 32768,
-            fMin: this.getUint16(LAMBDA_SHUTDOWN.F_MIN) / 32768,
+            fMax: scalingOf('K_LA_FMAX').toPhysical(this.getUint16(LAMBDA_SHUTDOWN.F_MAX)),
+            fMin: scalingOf('K_LA_FMIN').toPhysical(this.getUint16(LAMBDA_SHUTDOWN.F_MIN)),
         };
     }
 
@@ -138,10 +139,9 @@ export class BinaryParser {
      * actually held.
      */
     public readLtftLearnWindow(): LtftLearnWindow {
-        const off = APP_CONFIG.MSS54HP.TEMP_LIMIT_OFFSET_C;
         return {
-            tmotMin: this.getUint8(APP_CONFIG.MSS54HP.ADDRESS_TEMP_LIMIT) - off,
-            tmotMax: this.getUint8(APP_CONFIG.MSS54HP.ADDRESS_TEMP_LIMIT_MAX) - off,
+            tmotMin: scalingOf('K_LAA_TMOT_MIN').toPhysical(this.getUint8(APP_CONFIG.MSS54HP.ADDRESS_TEMP_LIMIT)),
+            tmotMax: scalingOf('K_LAA_TMOT_MAX').toPhysical(this.getUint8(APP_CONFIG.MSS54HP.ADDRESS_TEMP_LIMIT_MAX)),
         };
     }
 
@@ -249,11 +249,12 @@ export class BinaryParser {
     public warmupCellsOffStock(): number {
         const addr = EXPERIMENTAL_CONFIG.ADDRESS_WARMUP_MAP;
         const cols = CSL_STOCK_WARMUP_MAP[0].length;
+        const { toPhysical } = scalingOf('kf_rf_soll_kath', 'z');
         let n = 0;
         for (let r = 0; r < CSL_STOCK_WARMUP_MAP.length; r++) {
             for (let c = 0; c < cols; c++) {
                 const raw = this.view.getUint16(addr + (r * cols + c) * 2);
-                if (raw / 1000 !== CSL_STOCK_WARMUP_MAP[r][c]) n++;
+                if (toPhysical(raw) !== CSL_STOCK_WARMUP_MAP[r][c]) n++;
             }
         }
         return n;
@@ -333,6 +334,8 @@ export class BinaryParser {
         const xAxis = APP_CONFIG.MSS54HP.AXIS_RPM;
         const yAxis = APP_CONFIG.MSS54HP.AXIS_LOAD;
 
+        const { toPhysical } = scalingOf('kf_rf_soll', 'z');
+
         // Read Data (24 rows x 20 cols)
         const data: number[][] = [];
         for (let row = 0; row < config.SIZE_Y; row++) {
@@ -340,9 +343,8 @@ export class BinaryParser {
             for (let col = 0; col < config.SIZE_X; col++) {
                 // Offset = Start + (Row * Width + Col) * 2
                 const offset = config.ADDRESS_DATA + (row * config.SIZE_X + col) * 2;
-                // User specified Z-axis is z/1000
                 const rawValue = this.getUint16(offset);
-                rowData.push(rawValue / 1000);
+                rowData.push(toPhysical(rawValue));
             }
             data.push(rowData);
         }
@@ -359,8 +361,7 @@ export class BinaryParser {
 
     public getTempThreshold(): number {
         const val = this.getUint8(APP_CONFIG.MSS54HP.ADDRESS_TEMP_LIMIT);
-        // Value = Temp + 48. So Temp = Value - 48.
-        return val - 48;
+        return scalingOf('K_LAA_TMOT_MIN').toPhysical(val);
     }
 
 

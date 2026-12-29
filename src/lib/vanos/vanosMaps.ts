@@ -1,3 +1,5 @@
+import { addressOf, scalingOf } from '@/lib/material/addresses';
+
 /**
  * The two VANOS target maps of a 64 KiB MSS54HP 0401 calibration image, in the angle the cams are
  * commanded and logged in (live °KW), and the target the DME's own lookup gives at an rpm and RO.
@@ -30,19 +32,23 @@ export interface VanosMap {
 }
 
 export const VANOS_MAP_LAYOUT: Record<CamName, { name: string; x: number; y: number; data: number; n: 16 }> = {
-    intake: { name: 'KF_EVAN1_SOLL', x: 0x18D0, y: 0x18F0, data: 0x1910, n: 16 },
-    exhaust: { name: 'KF_AVAN1_SOLL', x: 0x1BF6, y: 0x1C16, data: 0x1C36, n: 16 },
+    intake: { name: 'KF_EVAN1_SOLL', get x() { return addressOf('KF_EVAN1_SOLL', 'x'); }, get y() { return addressOf('KF_EVAN1_SOLL', 'y'); }, get data() { return addressOf('KF_EVAN1_SOLL', 'z'); }, n: 16 },
+    exhaust: { name: 'KF_AVAN1_SOLL', get x() { return addressOf('KF_AVAN1_SOLL', 'x'); }, get y() { return addressOf('KF_AVAN1_SOLL', 'y'); }, get data() { return addressOf('KF_AVAN1_SOLL', 'z'); }, n: 16 },
 };
 
 const u16 = (b: Uint8Array, a: number) => (b[a] << 8) | b[a + 1];
 const s8 = (v: number) => (v > 127 ? v - 256 : v);
+
+/** AQ_REL %, from and to the count every load axis here stores it as. */
+export const roPct = (raw: number) => scalingOf('KF_EVAN1_SOLL', 'y').toPhysical(raw);
+export const roRaw = (pct: number) => Math.round(scalingOf('KF_EVAN1_SOLL', 'y').toRaw(pct));
 
 /** Null when the image is not 64 KiB or an axis is not strictly ascending — not this layout. */
 export function readVanosMap(image: Uint8Array, cam: CamName): VanosMap | null {
     if (image.length !== 65536) return null;
     const L = VANOS_MAP_LAYOUT[cam];
     const rpm = Array.from({ length: L.n }, (_, i) => u16(image, L.x + 2 * i));
-    const load = Array.from({ length: L.n }, (_, i) => (u16(image, L.y + 2 * i) * 100) / 32768);
+    const load = Array.from({ length: L.n }, (_, i) => roPct(u16(image, L.y + 2 * i)));
     const up = (a: number[]) => a.every((v, i) => i === 0 || v > a[i - 1]);
     if (!up(rpm) || !up(load)) return null;
     const values = Array.from({ length: L.n }, (_, yi) =>

@@ -36,7 +36,7 @@
  * the trade for the question actually being asked, and it is not a defence against forgery.
  */
 
-import { readStoredChecksums } from '../checksum/dmeDataChecksum';
+import { readStoredChecksums } from '@/ported/ds2-tool/dmeDataChecksum';
 
 export type LineageVerdict =
     /** The ECU holds the car image this session expects. Safe to write. */
