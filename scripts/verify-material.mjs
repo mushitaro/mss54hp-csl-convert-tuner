@@ -11,7 +11,9 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { graphFromXdf } from '../src/lib/material/graphFromXdf.ts';
-import { openDefinitionFile, readOwnFile, setDefinitionFile } from '../src/lib/material/ownFile.ts';
+import { openDefinitionFile, setDefinitionFile } from '../src/lib/material/ownFile.ts';
+import { DefinitionsMissing, loadGraph } from '../src/lib/material/load.ts';
+import { readMaterial } from '../src/lib/material/port.ts';
 import { buildCatalog } from '../src/lib/calibration/catalog.ts';
 import { addressesFromGraph } from '../src/lib/material/addresses.ts';
 import { INCLUDED_ADDRESSES } from '../src/lib/material/includedAddresses.ts';
@@ -77,6 +79,19 @@ console.log('\n[which file is accepted]');
     check('anything else is not a definition', await why('hello') === 'not-a-definition');
 }
 
+console.log('\n[reading from where the data is]');
+{
+    const has = (from, value) => ({ from, read: async () => ({ value, edition: 'e' }) });
+    const says = (answer) => ({ from: 'served', read: async () => answer });
+    const fails_ = { from: 'account', read: async () => { throw new Error('damaged'); } };
+    check('the first that has it', isDeepStrictEqual(await readMaterial([says(null), has('account', 1), has('file', 2)]), { is: 'ready', from: 'account', value: 1, edition: 'e' }));
+    check('a damaged copy does not hide a whole one', (await readMaterial([fails_, has('file', 2)])).value === 2);
+    check('...and alone it is a fault, not "nothing set"', (await readMaterial([fails_, says(null)])).error?.message === 'damaged');
+    check('signing in is offered only when nothing else has it', (await readMaterial([says('sign-in'), says(null)])).is === 'sign-in'
+        && (await readMaterial([says('sign-in'), has('file', 2)])).is === 'ready');
+    check('none has it', (await readMaterial([says(null)])).is === 'missing');
+}
+
 console.log('\n[what this device keeps]');
 {
     const kept = new Map();
@@ -93,12 +108,15 @@ console.log('\n[what this device keeps]');
             },
         }),
     };
-    check('nothing before a file is set', await readOwnFile() === null);
+    const missing = async () => await throwsWith(() => loadGraph(false)) instanceof DefinitionsMissing;
+    check('nothing before a file is set, and the app is told so', await missing());
     check('a refused file leaves nothing behind', (await throwsWith(() => setDefinitionFile(new Blob([XDF]))))?.problem === 'other-edition'
-        && await readOwnFile() === null);
+        && await missing());
     // The one edition this app accepts cannot be in the repository, so what is kept is put in by hand.
     kept.set('xdf', { key: 'xdf', version: 'test', sha256: '', savedAt: 0, value: graphFromXdf(XDF) });
-    check('what was kept comes back whole', isDeepStrictEqual(await readOwnFile(), graphFromXdf(XDF)));
+    check('what was kept is what the app opens, whole', isDeepStrictEqual(await loadGraph(false), graphFromXdf(XDF)));
+    globalThis.indexedDB = { open: () => { throw new Error('blocked'); } };
+    check('a store that cannot be read is not "nothing set"', (await throwsWith(() => loadGraph(false)))?.message === 'blocked');
 }
 
 if (process.env.MATERIAL_XDF) {

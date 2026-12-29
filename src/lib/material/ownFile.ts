@@ -1,6 +1,6 @@
 import type { Graph } from '@/lib/calibration-graph/types';
 import { graphFromXdf } from './graphFromXdf';
-import { readDefinition, writeDefinition } from './store';
+import { writeDefinition } from './store';
 
 /**
  * The definition file a person fetched themselves, checked and kept on this device.
@@ -53,8 +53,4 @@ export async function openDefinitionFile(
 export async function setDefinitionFile(file: Blob): Promise<void> {
     const { graph, edition, sha256 } = await openDefinitionFile(new Uint8Array(await file.arrayBuffer()));
     await writeDefinition({ key: 'xdf', version: edition, sha256, savedAt: Date.now(), value: graph });
-}
-
-export async function readOwnFile(): Promise<Graph | null> {
-    return ((await readDefinition('xdf'))?.value as Graph | undefined) ?? null;
 }

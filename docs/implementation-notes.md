@@ -102,6 +102,8 @@ src/lib/dme-link/
   mockDmeLink.ts        Offline simulator — mirrors the real flow incl. phases, no cable needed
   mockDrive.ts          The simulated drive the mock's telemetry comes from
 src/lib/material/
+  port.ts               One way to read data the app does not carry: sources in order, four answers.
+                        Knows no app, so another can take it unchanged. load.ts is its first user
   ownFile.ts / store.ts The definition file a person sets (XDF v3.6, by SHA-256), kept in IndexedDB
                         `mss54hp-tuner-material`, apart from the sessions
   graphFromXdf.ts       Reads that file into the shape of the calibration catalog
