@@ -38,7 +38,8 @@ most to. Three distinct bodies of work, all of them published freely:
   `src/lib/dme-link/liveValueBlocks.ts`. Where this app diverges, the reason is written in a comment
   next to the divergence rather than left silent.
 - **`CSL_0401_Karter16_v3_6_publish.xdf`** — the TunerPro definition. Every calibration address and
-  scaling in `src/lib/ecu-items/` and `src/config/constants.ts` traces back to it.
+  scaling this app uses comes from it. The published app does not include it: you
+  [set the file yourself](#before-you-start--set-the-definition-file), once per device.
 - **The 0401 disassembly** ([notes thread](https://nam3forum.com/forums/forum/special-interests/coding-tuning/287069-csl-0401-program-binary-disassembly-notes),
   [repo](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes)) — the Ghidra output and the
   named RAM symbols behind everything in `docs/ecu-logic/` — the exhaust-temperature correction
@@ -99,6 +100,23 @@ The tool automates and combines the following steps:
 12. **Flash counter** — reads how many programming cycles the DME has left and can reset the counter, so a tool built around repeated flashes stops running into an invisible ceiling; includes a read-only inspection of the DME's identity records (VIN / AIF)
 
 (The tool is completely free.)
+
+## Before you start — set the definition file
+
+Reading and writing the DME's data takes the CSL 0401 definition file, **XDF v3.6**, by karter16. The
+app does not include it and opens on a screen that asks for it:
+
+1. Open [karter16's repository](https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/tree/master/XDF)
+   and save `CSL_0401_Karter16_v3_6_publish.xdf` with **Download raw file**.
+2. Choose that file with **SET FILE**.
+
+It is asked once per device and browser. The file is read on the device, kept there, and sent nowhere;
+after that the app works offline as before. Only v3.6 is accepted, because the addresses of any other
+edition have not been checked against what this app writes. PRACTICE needs the file too.
+
+If you used an earlier version, your sessions, edits, logs and settings stay where they are and open
+as before once the file is set. Clearing the browser's data for this site removes the file along with
+them, and the app asks for it again.
 
 ## Two ways to use it
 

@@ -279,7 +279,7 @@ export function proposeCorrections(
                 + `${((STOCK_K_SMG_J_MOTOR / jSmgCurrent - 1) * 100).toFixed(0)} %. It acts in the CLUTCH `
                 + `RE-ENGAGEMENT PHASE ONLY (shift phases 3-4): not on a launch, not during the blip, `
                 + `and not on a Zug downshift. Note what was NOT changed with it: KL_SMG_MOT_J_MOTOR `
-                + `(slave 0x2ACC) is the inertia that prices that gradient into feedforward torque, and `
+                + `(slave) is the inertia that prices that gradient into feedforward torque, and `
                 + `it is still at stock — so the larger gradient is converted at an unchanged inertia `
                 + `and arrives undiluted. That pairing is the likeliest reason the change was felt. The `
                 + `stock value here is taken from the reference binary, not from your image — confirm `
@@ -577,7 +577,7 @@ export function proposeCorrections(
                         ? 'DO NOT WRITE AS-IS. This value crosses an integer cliff in the fuel-cut ramp '
                           + 'that shares this table. '
                         : '')
-                        + 'XDF-defined as KL_MD_LS_W_GANG (0x926C) / KL_MD_W_GANG_DASHPOT (0x928E) — '
+                        + 'XDF-defined as KL_MD_LS_W_GANG / KL_MD_W_GANG_DASHPOT — '
                         + 'editable in TunerPro, not a blind patch. The truncation prediction assumes '
                         + 'K_MD_DELTA_SA_SOFT is still raw 5; re-check it if that has been retuned.',
                     evidence: 'code-confirmed',

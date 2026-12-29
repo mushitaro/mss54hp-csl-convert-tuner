@@ -39,9 +39,13 @@ if (project) check('package.json names the MESH line', project === 'dme-mapping'
 // exists it must run the step exactly as `build` does; on main there is nothing to check, and
 // checking anyway failed every release at `ship`'s verify stage.
 for (const name of ['build', 'build:preview'].filter(n => n === 'build' || n in pkg.scripts)) {
-    const steps = (pkg.scripts[name] ?? '').split('&&').map(s => s.trim());
+    const command = pkg.scripts[name] ?? '';
+    // `build` is a script of its own (scripts/build.mjs): its steps are the commands it runs, in order.
+    const steps = command === 'node scripts/build.mjs'
+        ? [...readFileSync('scripts/build.mjs', 'utf8').matchAll(/^run\('([^']+)'\);$/gm)].map(m => m[1])
+        : command.split('&&').map(s => s.trim());
     const at = steps.indexOf('node scripts/inject-supporters.mjs');
-    check(`${name} writes the names`, at >= 0, pkg.scripts[name]);
+    check(`${name} writes the names`, at >= 0, steps.join(' → '));
     check(`${name} writes them just before gen-sw`, at >= 0 && steps[at + 1] === 'node scripts/gen-sw.mjs', steps.join(' → '));
 }
 

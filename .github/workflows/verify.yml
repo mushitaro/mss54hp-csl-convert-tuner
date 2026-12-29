@@ -1,0 +1,35 @@
+name: Verify
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "verify-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Check the public tree
+        run: node scripts/check-public-tree.mjs
+      - run: npx tsc --noEmit
+      - name: No calibration address is written in the source
+        run: npm run verify:addresses
+      - name: The definition file, and the tuned BIN byte for byte
+        run: npm run verify:material && npm run verify:file-workflow
+      # The same build deploy.yml publishes. It ends with the two checks of the export: no item's
+      # address beside its name, and no name, address, equation or description of the whole
+      # definition in any file.
+      - name: Build, and check nothing of the calibration definition is in there
+        run: npm run build
