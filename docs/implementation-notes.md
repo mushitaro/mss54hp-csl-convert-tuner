@@ -1609,7 +1609,7 @@ the erase and the verified restore; it takes effect afterwards, with the sector 
 tells the two apart by type (`isCancelledCause`, `isServiceInfoUnverifiedCause`), not by searching the
 message for "cancel": the failure text contained the word, so the warning was swallowed.
 
-After `npm run build`, `node scripts/ui/recovery.mjs` works the app's own screens through a restore cut short
+After `npm run build`, `DEFINITION_FILE=<the .xdf> node scripts/ui/recovery.mjs` works the app's own screens through a restore cut short
 and the recovery from it, over a fake FTDI cable. `scripts/ui/reopen.mjs` (command in its header) moves WOT TH
 and K HOLD over a finished log, saves, reopens and compares the downloads. Both need Playwright, so CI does not
 run them.
