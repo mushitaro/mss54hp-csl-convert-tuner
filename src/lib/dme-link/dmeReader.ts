@@ -7,7 +7,7 @@ import { request } from '../ds2-next/ds2/requests.ts';
 import type { ByteTransport } from './byteTransport';
 import { classifyEchoMismatch } from './ds2';
 import type { TransferTiming } from './transferTiming';
-import { DmeLinkError } from './types';
+import { DmeLinkError, type CancelledCause } from './types';
 
 /**
  * Everything this app asks a DME without changing it: Mate's link (src/lib/mate) for time, order and
@@ -147,7 +147,7 @@ export class DmeReader {
         // The link wraps what went wrong while it logged in. The request itself was never sent then.
         const e = duringLogin(error) ?? error;
         const what = e === error ? asked : 'Login';
-        if (e.code === 'cancelled') return new DmeLinkError('Read cancelled', e);
+        if (e.code === 'cancelled') return new DmeLinkError('Read cancelled', { kind: 'cancelled' } satisfies CancelledCause);
         if (e.code === 'declined') {
             const status = e.reply?.[0];
             const said = status === undefined ? '' : ` (status 0x${status.toString(16)}${status === 0xA1 ? ' — still BUSY after retrying' : ''})`;

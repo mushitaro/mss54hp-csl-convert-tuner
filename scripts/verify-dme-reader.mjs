@@ -10,11 +10,11 @@ import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { outputFiles: [bundle] } = await build({
-    stdin: { contents: `export * from '@/lib/dme-link/dmeReader'; export * from '@/lib/dme-link/ds2';`, resolveDir: root, loader: 'ts' },
+    stdin: { contents: `export * from '@/lib/dme-link/dmeReader'; export * from '@/lib/dme-link/ds2'; export { isCancelledCause } from '@/lib/dme-link/types';`, resolveDir: root, loader: 'ts' },
     alias: { '@': path.join(root, 'src') }, bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'warning',
 });
 const {
-    DmeReader, TRIES, readsOnly, wasDeclined, buildDs2Frame, calculateLoginKey, buildKeyPayload, buildSeedRequestPayload,
+    DmeReader, TRIES, readsOnly, wasDeclined, isCancelledCause, buildDs2Frame, calculateLoginKey, buildKeyPayload, buildSeedRequestPayload,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.contents).toString('base64')}`);
 
 let fails = 0;
@@ -132,6 +132,13 @@ const cases = [
         const before = wire.sent.length;
         const e = await failure(reader.memory(1, 0, 16, TRIES.image));
         check('a refusal is said with its status, and not asked again', /rejected by DME \(status 0xb0\)/.test(e?.message) && wasDeclined(e) && wire.sent.length === before + 1, e?.message);
+    },
+    async () => {
+        const { wire, reader } = bench();
+        await reader.login();
+        const before = wire.sent.length;
+        const e = await failure(reader.memory(0, 0, 122, TRIES.image, AbortSignal.abort()));
+        check('a cancelled read is told apart from a failed one', isCancelledCause(e?.cause) && wire.sent.length === before, e?.message);
     },
     async () => {
         const { wire, reader } = bench();

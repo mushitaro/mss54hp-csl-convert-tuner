@@ -1,6 +1,6 @@
 import {
     DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, RamProbeResult, RamProbeWindow,
-    TransferProgress, DmeLinkError, ServiceBlockErasedCause,
+    TransferProgress, DmeLinkError, CancelledCause, ServiceBlockErasedCause,
     ServiceBlockDump, WriteOptions, WriteVerification, IdleSample,
 } from './types';
 import {
@@ -412,7 +412,7 @@ export class MockDmeLink implements DmeLink {
         this.aborted = false;
         const total = this.image.byteLength;
         for (let read = 0; read < total; read += CHUNK_SIZE) {
-            if (this.aborted) throw new DmeLinkError('Read cancelled');
+            if (this.aborted) throw new DmeLinkError('Read cancelled', { kind: 'cancelled' } satisfies CancelledCause);
             await delay(2);
             onProgress?.(Math.min(100, Math.round(((read + CHUNK_SIZE) / total) * 100)), 'reading');
         }

@@ -122,7 +122,7 @@ import { initialVerifyMode, recordQuickVerifyProven } from '@/lib/dme-link/verif
 import { checkLineage } from '@/lib/lineage/preflight';
 import { FieldVisibilityPanel } from '@/components/FieldVisibilityPanel';
 import { AdaptationResetDialog } from '@/components/AdaptationResetDialog';
-import { FlashCounterResetDialog } from '@/components/FlashCounterResetDialog';
+import { FlashCounterResetDialog, type RecoveryPlan } from '@/components/FlashCounterResetDialog';
 import { DisclaimerDialog } from '@/components/DisclaimerDialog';
 import { GuideCarousel } from '@/components/GuideCarousel';
 import { CreditsDialog } from '@/components/CreditsDialog';
@@ -166,7 +166,8 @@ import { TuningSession, TuneSettings } from '@/lib/db/schema';
 import { AdaptationSnapshot, FlashCounterInfo } from '@/lib/dme-link/types';
 import { ServiceBlockLayout, classifyFlashCounter } from '@/lib/dme-link/flashCounter';
 import { TUNE_ADAPTATION_CLEAR, Ds2SupportedBaud } from '@/lib/dme-link/ds2';
-import { saveServiceBackup, listRestorableBackups, loadServiceBackup } from '@/lib/db/serviceBackupRepository';
+import { saveServiceBackup, loadAllServiceBackups, loadServiceBackup } from '@/lib/db/serviceBackupRepository';
+import { describeCandidate, refuseRestore, vinReadable, type RestoreTarget } from '@/lib/dme-link/serviceRecovery';
 import { discardLiveRun, findRecoverableRun, loadLiveRunPoints } from '@/lib/db/liveRunRepository';
 import { downloadBlob, fileSafe, MIME_BIN, MIME_CSV, MIME_JSON } from '@/lib/download';
 import { DIALOG_TEXT, detectDialogLang, dialogText } from '@/lib/dialog-text';
@@ -3441,12 +3442,38 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     await dmeLink.connect(binaryFileState.carImage ?? binaryBuffer ?? undefined);
   };
 
-  const handleDmeRead = async () => {
-    const outcome = await dmeLink.read();
+  const offerServiceInfoRecovery = async (why: 'lost' | 'writeRefused') => {
+    const t = dialogText();
+    const open = await ask({
+      title: t.titleServiceInfo, icon: <AlertCircle className="w-3 h-3" />,
+      body: why === 'lost' ? t.serviceInfoLost : t.serviceInfoWriteRefused,
+      confirmLabel: t.btnOpenRecovery, cancelLabel: t.btnClose, danger: true,
+    });
+    if (open) dialogs.open('flash');
+  };
+
+  /** READ: erases nothing. */
+  const handleDmeRead = () => runDmeRead(false);
+
+  /** FAST READ: a separate button because of what it does on the way, and it says so every time. */
+  const handleFastRead = async () => {
+    const t = dialogText();
+    const go = await dialogs.ask({
+      title: t.titleFastRead, icon: <Zap className="w-3 h-3" />,
+      body: t.fastReadConfirm, confirmLabel: t.btnFastRead, cancelLabel: t.btnCancel, danger: true,
+    });
+    if (go) await runDmeRead(true);
+  };
+
+  const runDmeRead = async (fast: boolean) => {
+    const outcome = await dmeLink.read({ fast });
     // Before the early return, so a read that died part-way — the read worth measuring, and the one
     // a baud experiment produces — is uploaded rather than dropped along with the buffer it failed
     // to return.
     publishDiagnostics('read');
+    // Said out loud, not only on the notice line: the ignition is what the owner reaches for when a
+    // read fails, and here it is the one thing that must wait.
+    if (!outcome.ok && dmeLink.readLinkState().errorKind === 'serviceInfoUnverified') await offerServiceInfoRecovery('lost');
     if (!outcome.ok) return;
     const buffer = outcome.buffer;
     const target = await ensureDraft();
@@ -4133,6 +4160,9 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   const handleDmeWrite = () => runDmeWrite(false);
   /** `correction`: the ALPHA-N correction after a VANOS write, asked for on DIFFERENCE. */
   const runDmeWrite = async (correction: boolean) => {
+    // The link refuses this too. Asked here first because its refusal would arrive as a failed write,
+    // and the failed-write dialog tells the owner the data area has been erased.
+    if (dmeLink.serviceInfoSuspect) { await offerServiceInfoRecovery('writeRefused'); return; }
     // Before any of the questions below: they end in an erase this link will refuse.
     if (dmeLink.eraseRefusal()) {
       const t = dialogText();
@@ -4513,9 +4543,36 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     downloadBlob(JSON.stringify(record, null, 2), name, MIME_JSON);
   };
 
-  /** Restore candidates for the DME actually on the other end of the cable — never anything else. */
-  const handleListFlashBackups = () =>
-    listRestorableBackups(dmeLink.identity?.vin, dmeLink.mockMode);
+  /** What a restore is judged against: the DME on the other end of the cable, as it answers now. */
+  const restoreTarget = (): RestoreTarget => {
+    const link = dmeLink.readLinkState();
+    const blocks = dmeLink.getServiceBlockBytes();
+    return { vin: link.identity?.vin, mock: link.mockMode, blocks: blocks && new Uint8Array(blocks) };
+  };
+
+  /**
+   * Settles what the recovery phase may offer.
+   *
+   * Reads the sector first whenever the VIN alone cannot answer — it is unreadable, or FAST READ
+   * left it unconfirmed. That read is what can end the matter without writing anything, and what a
+   * backup is compared with when there is no VIN to compare.
+   */
+  const handlePrepareRecovery = async (): Promise<RecoveryPlan | null> => {
+    if (!dmeLink.mockMode && (dmeLink.serviceInfoSuspect || !vinReadable(dmeLink.identity?.vin))) {
+      const checked = await dmeLink.checkServiceInfo();
+      if (checked === null) return null;
+      if (checked === 'intact') return { intact: true };
+    }
+    const target = restoreTarget();
+    const stored = await loadAllServiceBackups(target.mock);
+    const usable = stored.filter(r => refuseRestore(target, r, null) === null);
+    return {
+      intact: false,
+      candidates: usable.map(r => describeCandidate(target, r)),
+      withheld: stored.length - usable.length,
+      needsVinTail: !vinReadable(target.vin),
+    };
+  };
 
   /** Records the reset against the open session, if there is one. Best-effort and deliberately
    *  after the fact, exactly like handleAdaptationResetComplete: by the time this runs the DME has
@@ -4546,18 +4603,20 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    * the ignition: after a recovery the right next step is to check the result, not to power-cycle
    * an ECU that has just been rebuilt.
    */
-  const handleFlashCounterRestore = async (at: number): Promise<FlashCounterInfo | null> => {
+  const handleFlashCounterRestore = async (at: number, vinTail: string): Promise<FlashCounterInfo | 'vinTail' | null> => {
     const record = await loadServiceBackup(at);
     if (!record) return null;
     // Re-checked here even though the list was already filtered. The list is a UI convenience; this
     // is the last line before 16 KB of identity data goes into an ECU, and the two must not be able
     // to disagree — a stale list, a reconnect to a different car, or a future caller that forgets to
     // filter would otherwise all end the same way.
-    const vin = dmeLink.identity?.vin;
-    if (!vin || vin === 'UNKNOWN' || record.vin !== vin || Boolean(record.mock) !== dmeLink.mockMode) {
+    const target = restoreTarget();
+    const refusal = refuseRestore(target, record, vinTail);
+    if (refusal === 'vinTail') return 'vinTail';
+    if (refusal !== null) {
       alert(dialogText().backupMismatch({
-        connectedVin: vin ?? null,
-        connectedMock: dmeLink.mockMode,
+        connectedVin: target.vin ?? null,
+        connectedMock: target.mock,
         backupVin: record.vin ?? null,
         backupMock: Boolean(record.mock),
       }));
@@ -6306,7 +6365,15 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         + `${llsRingDrift.staleCells} cell(s) out, worst ${llsRingDrift.worstPct.toFixed(2)} %. `
         + `Re-solve on the LLS tab.`
       : null;
-    const notice = dmeLink.error
+    // Above the error line: the next operation clears that, and this stays true until the sector has
+    // been seen whole.
+    const serviceInfo = dmeLink.serviceInfoSuspect ? dialogText().serviceInfoNotice : null;
+    const vinMissing = dmeLink.state === 'connected' && !dmeLink.mockMode
+      && !!dmeLink.identity && !vinReadable(dmeLink.identity.vin)
+      ? dialogText().vinUnreadableNotice : null;
+    const notice = serviceInfo
+      ?? dmeLink.error
+      ?? vinMissing
       ?? idleSaveError
       // Only where it is the operator's next problem. In a VE session a refused
       // idle calibration is a fact about a tab this mode does not stand up, and it
@@ -6317,7 +6384,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       ?? ringStale
       ?? carHoldsThis
       ?? tuneReady;
-    if (notice) return { text: notice, tone: dmeLink.error ? 'fault' : 'caution' };
+    if (notice) return { text: notice, tone: serviceInfo || dmeLink.error ? 'fault' : 'caution' };
     // While a log records on the free link: what stopping it does.
     if (openLink.linked && dmeLink.state === 'tuning') return { text: dmeLink.mockMode ? openWords.run.practice : openWords.run.publishes, tone: 'plain' };
     if (!vanosRingState) return null;
@@ -6395,7 +6462,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                     ────────────────────────────────────────────────────────────────────────────────
                     What this row carries depends on the cable. Over the mock link it is
                     "practice · connected", QUICK VERIFY and DISCONNECT — 247px, which fits. On a
-                    WebUSB FTDI it also gets FAST ON/OFF and the BOOST selector, and measured at 375
+                    WebUSB FTDI it also gets the BOOST selector, and measured at 375
                     that is 383px of content in a 335px row.
 
                     A fixed-height flex row with nothing to give does not clip: it overflows. And the
@@ -6497,25 +6564,6 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                               different; the second word is what keeps them apart. */}
                           QUICK VERIFY
                         </label>
-                        {/* FAST READ. A readout, not a control — it is armed by whether a service-block
-                            backup exists for this VIN, which is a fact about the DME rather than a
-                            preference. Shown even when off, because "why was my read still 2 minutes"
-                            is exactly the question this answers.
-
-                            Not over BLE: the dongle never runs at 125000, so no backup would arm it and
-                            the advice in the title would be wrong. */}
-                        {dmeLink.state === 'connected' && !dmeLink.mockMode && dmeLink.transportKind !== 'web-ble' && (
-                          <span
-                            className={`text-[9px] font-mono ${dmeLink.fastReadArmed ? 'text-emerald-400' : 'text-slate-600'}`}
-                            title={dmeLink.fastReadArmed
-                              ? 'FAST READ armed. The bulk read will erase and immediately restore the Free Identifiers sector to reach a programming session, where the DME accepts 125000 baud — about 123s down to 15-30s.\n\n'
-                                + 'Every byte put back is read live seconds before the erase; the stored backup supplies addresses only. The restore is verified byte for byte BEFORE the baud switch is attempted, so a refused switch costs the speed and nothing else.\n\n'
-                                + 'Afterwards the DME is rebooted and reconnected automatically, because at 125000 it will not serve live values or adaptations.'
-                              : 'FAST READ not armed — this DME has no stored service-block backup yet, so there is no map of what the Free Identifiers sector must keep. Take one from the FLASH dialog (inspect / backup) and it arms itself on the next connect. Reads run at 9600 until then.'}
-                          >
-                            FAST {dmeLink.fastReadArmed ? 'ON' : 'OFF'}
-                          </span>
-                        )}
                         {/* The write-path baud boost. Rendered ONLY on the transport that can change
                             rate on the open handle, because this switch can only be sent after the
                             erase — the one moment a port close/reopen could desync the link is the
@@ -6767,6 +6815,17 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                     DME learned before recording), while the flash counter is a property of the ECU
                     that the header already states. Putting the reset on the number it changes also
                     means there is exactly one place to look for it. */}
+
+                {/* Only while the hub itself says READ, and never on the hub: READ is the one that
+                    touches nothing. Violet on hover like Reset Adapt — it writes to the ECU. */}
+                {dmeLink.state === 'connected' && idleAction === 'read' && dmeLink.fastReadAvailable && (
+                  <button
+                    onClick={() => void handleFastRead()}
+                    className="whitespace-nowrap flex items-center gap-1.5 py-3 -my-3 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-amber-400 transition-colors"
+                  >
+                    <Zap className="w-3 h-3" /> Fast Read
+                  </button>
+                )}
 
                 {/* Cancel sub-button, shown while a partial-BIN read is in progress */}
                 {dmeLink.state === 'reading' && (
@@ -8646,7 +8705,9 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           onBackup={handleFlashCounterBackup}
           onInspect={dmeLink.readServiceBlocks}
           onSaveInspection={handleSaveServiceBlocks}
-          onListBackups={handleListFlashBackups}
+          needsRecovery={dmeLink.serviceInfoSuspect
+            || (!dmeLink.mockMode && !!dmeLink.identity && !vinReadable(dmeLink.identity.vin))}
+          onPrepareRecovery={handlePrepareRecovery}
           onRestore={handleFlashCounterRestore}
           onClose={() => void handleFlashDialogClose()}
           onResetComplete={handleFlashCounterResetComplete}

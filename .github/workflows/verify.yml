@@ -30,6 +30,8 @@ jobs:
         run: npm run mate:verify && npm run verify:ported
       - name: Reads, on a simulated DME
         run: npm run verify:dme-reader && npm run verify:ble-transport
+      - name: What FAST READ erases comes back, or the owner is told
+        run: npm run verify:fast-read-safety && npm run verify:service-recovery
       - name: No calibration address is written in the source
         run: npm run verify:addresses
       # Ends with the two checks of the export: no item's address beside its name, and no name,

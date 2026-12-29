@@ -374,6 +374,33 @@ const JA = {
         `バックアップ: ${a.backupVin ?? '不明'}${a.backupMock ? '（PRACTICE）' : ''}\n\n` +
         '別の車両、またはPRACTICEで取得したデータです。書き戻すと識別情報が壊れます。',
 
+    titleServiceInfo: '車両情報を確認できていません',
+    serviceInfoLost:
+        '速い読み取りの準備で DME の車両情報（VIN・書き込み履歴）を一度消したあと、元に戻せたことを確認できませんでした。\n\n' +
+        '・イグニッションを切らない\n' +
+        '・ケーブルを抜かない\n' +
+        '・DME に書き込まない（確認できるまで、このアプリは WRITE とリセットを止めます）\n\n' +
+        '消す前の内容は、この端末に保存してあります。復旧の画面で DME の中を読み直し、足りなければ書き戻せます。',
+    serviceInfoWriteRefused:
+        'この DME の車両情報（VIN・書き込み履歴）が、一度消えたあと元に戻ったかを確認できていません。\n\n' +
+        '確認か復旧が済むまで、書き込みはできません。',
+    serviceInfoNotice: '車両情報を確認できていません。イグニッションを切らず、書き込まず、FLASH から復旧してください。',
+    vinUnreadableNotice: 'VIN を読めません。車両情報が消えていないか、FLASH で確認できます。',
+    btnOpenRecovery: '復旧の画面を開く',
+
+    /** FAST READ. Said every time: the erase is the same erase on the tenth read as on the first. */
+    titleFastRead: '速く読む前に、車両情報を一度消します',
+    fastReadConfirm:
+        '約2分の読み取りが、1分ほどになります。その準備で、DME の車両情報（VIN・AIF・書き込み回数）を一度消して書き戻します。\n\n' +
+        '・消す前の内容は、この端末に保存します（初回は約30秒長くかかります）\n' +
+        '・書き戻した内容がすべて一致したことを確かめてから、読み取りを始めます\n\n' +
+        '途中で DME の電源が切れたりケーブルが抜けたりすると、車両情報が消えたままになります。保存した内容から復旧できる見込みですが、保証はできません。\n\n' +
+        '・エンジンを止め、イグニッションは ON のまま\n' +
+        '・バッテリーの電圧を安定させる\n' +
+        '・終わるまで、ケーブルに触らず、この画面を閉じない\n\n' +
+        '急がないときは READ を使ってください。READ は何も消しません。',
+    btnFastRead: '消して書き戻し、速く読む',
+
     flashDialogClosed:
         'フラッシュカウンターのリセット処理を終了しました。\n\n' +
         '次の手順で進めてください:\n' +
@@ -660,6 +687,32 @@ Send over it?`,
         `Connected DME: ${a.connectedVin ?? 'unknown'}${a.connectedMock ? ' (PRACTICE)' : ''}\n` +
         `Backup:        ${a.backupVin ?? 'unknown'}${a.backupMock ? ' (PRACTICE)' : ''}\n\n` +
         'It came from a different vehicle, or from PRACTICE. Writing it back would corrupt the identity records.',
+
+    titleServiceInfo: 'Vehicle information not confirmed',
+    serviceInfoLost:
+        'To prepare the fast read, the DME\'s vehicle information (VIN and programming history) was erased, and it could not be confirmed that it was put back.\n\n' +
+        '- Do not switch the ignition off\n' +
+        '- Do not unplug the cable\n' +
+        '- Do not write to the DME (this app holds WRITE and the reset until this is settled)\n\n' +
+        'What was erased is saved on this device. The recovery screen reads the DME again and can write back what is missing.',
+    serviceInfoWriteRefused:
+        'This DME\'s vehicle information (VIN and programming history) was erased, and it has not been confirmed that it is back.\n\n' +
+        'Nothing can be written until it has been checked or recovered.',
+    serviceInfoNotice: 'Vehicle information not confirmed. Keep the ignition on, do not write, and recover it from FLASH.',
+    vinUnreadableNotice: 'The VIN cannot be read. FLASH can check whether the vehicle information is missing.',
+    btnOpenRecovery: 'Open recovery',
+
+    titleFastRead: 'Fast read erases the vehicle information first',
+    fastReadConfirm:
+        'The read takes about one minute instead of two. To get there, the DME\'s vehicle information (VIN, AIF, write count) is erased once and written back.\n\n' +
+        '- What is there now is saved on this device first (about 30 s longer the first time)\n' +
+        '- The read starts only after everything written back has been compared and matches\n\n' +
+        'If the DME loses power or the cable comes out part-way, the vehicle information stays erased. It should be recoverable from the saved copy, but that cannot be guaranteed.\n\n' +
+        '- Engine off, ignition left on\n' +
+        '- Battery voltage held steady\n' +
+        '- Leave the cable alone and this page open until it finishes\n\n' +
+        'If you are not in a hurry, use READ. It erases nothing.',
+    btnFastRead: 'Erase, write back, read fast',
 
     flashDialogClosed:
         'The flash counter reset has finished.\n\n' +

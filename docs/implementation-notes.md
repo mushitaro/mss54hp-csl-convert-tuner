@@ -94,6 +94,8 @@ src/lib/dme-link/
   flashCounter.ts       Service-block layout, counter analysis, reset image, warning levels
   fastEntry.ts          FAST READ preservation plan (what must survive the sector erase)
   serviceBlockReport.ts Service-block dump analysis, for inspection rather than repair
+  aifSlots.ts           The user-info entries of a dump or a backup, a damaged one told from a blank one
+  serviceRecovery.ts    Which stored backup may go back into which DME
   verifyPolicy.ts       Which write-verify mode this ECU has earned
   transferTiming.ts     Per-exchange instrument: medians, per-exchange-kind breakdown, samples
   linkEventLog.ts       Phase-level narrative of the operation in flight
@@ -1204,18 +1206,17 @@ The seed supplies **addresses only**. The bytes written back are re-read live se
 erase, so a stale map can only make the plan preserve too much — never write yesterday's identity
 over today's.
 
-**The first read on a DME takes its own backup (2026-08-31).** Arming used to be a procedure: open
-the FLASH dialog, inspect, take a backup, and FAST READ arms on the *next* connect. Nothing in that
-was a decision — there is no reason to decline a recovery artefact — and a step nobody is told about
-is a step nobody performs. `useDmeLink.read` now reads the 16 KB itself when no seed exists (~31 s,
-read-only, no erase), stores it, and arms in the same session:
+**It is a separate button, and it asks every time (2026-12-29).** It used to arm itself: any stored
+backup armed it at connect, and from 2026-08-31 the first READ took a backup and armed it in the same
+session. So a button that says READ erased the sector holding the VIN, and nothing on screen said so.
+Now READ always runs at 9600 and sends no erase. FAST READ is a sub-action under the hub, offered only
+where it can work (WebUSB FTDI, not PRACTICE, a VIN that can be read), and its confirmation states what
+is erased and what a power loss costs. `setFastRead` is good for one read, so one confirmation is one
+erase. This split is a proposal: the operator has not decided it yet.
 
-    31 s backup + 15-30 s read  =  ~45-60 s   against 122.9 s for a plain read
+If no backup is stored, the 16 KB one is taken first (~31 s, read-only):
 
-So even the first read is faster, and a DME that has been read once has the image
-`restoreServiceBlock` recovers from without anyone having had to remember to make one. Skipped in
-PRACTICE, and on any transport that cannot change baud on the open handle — there the 31 s would arm
-nothing.
+    31 s backup + 15-30 s read  =  ~45-60 s   against 122.9 s for READ
 
 ---
 
@@ -1520,10 +1521,9 @@ It is stored in a separate IndexedDB database (`mss54hp-tuner-backups`, store `s
 by timestamp) — separate because adding a store to the session DB would need a `DB_VERSION` bump,
 which destroys every saved session, and because a reset can happen with no session open at all.
 
-**The same store is what arms FAST READ**, and since 2026-08-31 the first bulk read fills it by
-itself — see §9's *REOPENED AND ANSWERED*. So a DME that has been read once already has this
-recovery image before anyone opens this dialog. That is a side effect of a speed-up, and it is the
-more valuable half of it.
+**The same store supplies FAST READ's address map**, and a FAST READ on a DME with no backup fills it
+first (§9's *REOPENED AND ANSWERED*). Before it erases, FAST READ also saves the bytes it has just
+read, so there is always a copy as recent as the erase.
 
 **It does not trigger a file download.** In this app, writing to the DME and producing a file are
 separate, separately-chosen actions: WRITE never emits a file, and every download hangs off a control
@@ -1549,6 +1549,34 @@ offers no Retry at all, since retrying is the one action that makes the loss per
 > dialog resumes from its `await` before React has re-rendered with the new prop value, so the prop
 > is still the previous one at that moment. This was a real bug caught in testing: the dialog landed
 > in the generic failure phase and offered Retry — precisely the wrong button.
+
+**When the VIN itself is gone (2026-12-29).** The list used to be filtered by the VIN the DME reported
+at connect. A DME that lost its sector reports none, so the one car that needed its backup was offered
+an empty list. `serviceRecovery.ts` now decides, from the 16 KB still in the DME and each stored image:
+
+- a VIN still legible in either processor's block is compared, and a different one is refused;
+- with no VIN left, the other blocks that survived (ZIF, DIF, BRIF, the counter) are compared byte by
+  byte, and a contradiction is refused;
+- with nothing left to compare, the owner types the last 7 characters of the VIN. That is asked for
+  every time the VIN is unreadable, whatever else agrees.
+
+PRACTICE backups never reach a real DME, nor the reverse. The dialog shows the evidence and selects nothing.
+
+**The loss is remembered until it is disproved (2026-12-29).** Between FAST READ's erase and its verified
+restore, `serviceInfoSuspect` is set on the link and `mss54hp:service-info-unverified` in localStorage,
+so neither a page reload nor a new connection forgets it. WRITE and the counter reset refuse while it
+stands. It is cleared only by a byte-for-byte comparison or by a verified restore.
+
+**A cancel is not a loss, and a loss is not a cancel (2026-12-29).** Cancel Read is not looked at between
+the erase and the verified restore; it takes effect afterwards, with the sector already back. The hook
+tells the two apart by type (`isCancelledCause`, `isServiceInfoUnverifiedCause`), not by searching the
+message for "cancel": the failure text contained the word, so the warning was swallowed.
+
+The link has a second way to cancel, an `AbortSignal` that ends a read in the middle. It waits for the same
+moment as the latch (`endUncancellable`), so no read of the comparison can be cut off by it.
+
+`npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
+a DME that really erases. **None of it has been tried on a car.**
 
 `MockDmeLink.simulateInterruptedReset()` arms a one-shot failure just after the simulated erase, so
 the whole loop can be rehearsed offline. Nothing in the UI calls it; it exists for tests.
