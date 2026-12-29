@@ -32,6 +32,8 @@ jobs:
         run: npm run verify:dme-reader && npm run verify:ble-transport
       - name: What FAST READ erases comes back, or the owner is told
         run: npm run verify:fast-read-safety && npm run verify:service-recovery
+      - name: A READ takes no longer than it did
+        run: npm run verify:read-time
       - name: No calibration address is written in the source
         run: npm run verify:addresses
       - name: A session reopens to the BIN it was saved with

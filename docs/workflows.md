@@ -54,8 +54,8 @@ CONNECTION → READ → [RESET ADAPT] → START TUNE → STOP ─┬→ START TU
 ```
 
 - **CONNECTION** — connects and shows VIN / AIF / software number / **flash counter**
-- **READ** — reads the partial BIN straight out of the DME. It erases and writes nothing; `FAST READ`,
-  the separate button for Android and USB, does (see [technical-specifications.md](technical-specifications.md))
+- **READ** — reads the partial BIN straight out of the DME, at 125000 baud where the cable allows it
+  (`FAST ON`; how is in [technical-specifications.md](technical-specifications.md))
 - **RESET ADAPT** — available any time START TUNE is. Shows the DME's current learned adaptation
   values, then lets you clear them so the next log is captured from a known baseline rather than one
   still carrying over trims the previous map produced. This is the natural step right after a

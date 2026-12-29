@@ -3487,21 +3487,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     if (open) dialogs.open('flash');
   };
 
-  /** READ: erases nothing. */
-  const handleDmeRead = () => runDmeRead(false);
-
-  /** FAST READ: a separate button because of what it does on the way, and it says so every time. */
-  const handleFastRead = async () => {
-    const t = dialogText();
-    const go = await dialogs.ask({
-      title: t.titleFastRead, icon: <Zap className="w-3 h-3" />,
-      body: t.fastReadConfirm, confirmLabel: t.btnFastRead, cancelLabel: t.btnCancel, danger: true,
-    });
-    if (go) await runDmeRead(true);
-  };
-
-  const runDmeRead = async (fast: boolean) => {
-    const outcome = await dmeLink.read({ fast });
+  const handleDmeRead = async () => {
+    const outcome = await dmeLink.read();
     // Before the early return, so a read that died part-way — the read worth measuring, and the one
     // a baud experiment produces — is uploaded rather than dropped along with the buffer it failed
     // to return.
@@ -6509,7 +6496,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                     ────────────────────────────────────────────────────────────────────────────────
                     What this row carries depends on the cable. Over the mock link it is
                     "practice · connected", QUICK VERIFY and DISCONNECT — 247px, which fits. On a
-                    WebUSB FTDI it also gets the BOOST selector, and measured at 375
+                    WebUSB FTDI it also gets FAST ON/OFF and the BOOST selector, and measured at 375
                     that is 383px of content in a 335px row.
 
                     A fixed-height flex row with nothing to give does not clip: it overflows. And the
@@ -6611,6 +6598,25 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                               different; the second word is what keeps them apart. */}
                           QUICK VERIFY
                         </label>
+                        {/* FAST READ. A readout, not a control — it is armed by whether a service-block
+                            backup exists for this VIN, which is a fact about the DME rather than a
+                            preference. Shown even when off, because "why was my read still 2 minutes"
+                            is exactly the question this answers.
+
+                            Not over BLE: the dongle never runs at 125000, so no backup would arm it and
+                            the advice in the title would be wrong. */}
+                        {dmeLink.state === 'connected' && !dmeLink.mockMode && dmeLink.transportKind !== 'web-ble' && (
+                          <span
+                            className={`text-[9px] font-mono ${dmeLink.fastReadArmed ? 'text-emerald-400' : 'text-slate-600'}`}
+                            title={dmeLink.fastReadArmed
+                              ? 'FAST READ armed. The bulk read will erase and immediately restore the Free Identifiers sector to reach a programming session, where the DME accepts 125000 baud — about 123s down to 15-30s.\n\n'
+                                + 'Every byte put back is read live seconds before the erase; the stored backup supplies addresses only. The restore is verified byte for byte BEFORE the baud switch is attempted, so a refused switch costs the speed and nothing else.\n\n'
+                                + 'Afterwards the DME is rebooted and reconnected automatically, because at 125000 it will not serve live values or adaptations.'
+                              : 'FAST READ not armed — this DME has no stored service-block backup yet, so there is no map of what the Free Identifiers sector must keep. The first READ takes one itself (about 31 s, read only) and then runs fast.'}
+                          >
+                            FAST {dmeLink.fastReadArmed ? 'ON' : 'OFF'}
+                          </span>
+                        )}
                         {/* The write-path baud boost. Rendered ONLY on the transport that can change
                             rate on the open handle, because this switch can only be sent after the
                             erase — the one moment a port close/reopen could desync the link is the
@@ -6862,17 +6868,6 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                     DME learned before recording), while the flash counter is a property of the ECU
                     that the header already states. Putting the reset on the number it changes also
                     means there is exactly one place to look for it. */}
-
-                {/* Only while the hub itself says READ, and never on the hub: READ is the one that
-                    touches nothing. Violet on hover like Reset Adapt — it writes to the ECU. */}
-                {dmeLink.state === 'connected' && idleAction === 'read' && dmeLink.fastReadAvailable && (
-                  <button
-                    onClick={() => void handleFastRead()}
-                    className="whitespace-nowrap flex items-center gap-1.5 py-3 -my-3 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-amber-400 transition-colors"
-                  >
-                    <Zap className="w-3 h-3" /> Fast Read
-                  </button>
-                )}
 
                 {/* Cancel sub-button, shown while a partial-BIN read is in progress */}
                 {dmeLink.state === 'reading' && (

@@ -305,8 +305,8 @@ export class WebSerialDmeLink implements DmeLink {
      */
     private reader: DmeReader | null = null;
     /**
-     * An operation that writes has the line. Then its reads use the exchange below as well, exactly as they
-     * did on the car: the writing path is replaced as a whole, or not at all.
+     * An operation that writes, or that moves many KiB, has the line. Then its reads use the exchange below
+     * as well, exactly as they did on the car: the writing path is replaced as a whole, or not at all.
      */
     private changing = false;
     /** The last telegram of the writing path did not come through, so bytes of it may still arrive. */
@@ -377,7 +377,7 @@ export class WebSerialDmeLink implements DmeLink {
     private fastEntrySeed: SeedMap | null = null;
     /** Whether to attempt the erase-and-restore entry on the next bulk read. Only ever true when a
      *  seed exists AND the transport can change rate on the open handle — see setFastRead. Good for
-     *  one read: the owner agrees to one erase at a time, so the read that uses it spends it. */
+     *  one read: the hook arms it again, with a fresh guard, before every READ. */
     private fastReadArmed = false;
 
     /** Whether this session has EVER left 9600, which is what makes adaptations unavailable — the
@@ -863,7 +863,8 @@ export class WebSerialDmeLink implements DmeLink {
      * run on a DME whose state is unknown — which is exactly when it is worth running.
      */
     async readServiceBlocks(onProgress?: TransferProgress): Promise<ServiceBlockDump> {
-        return this.withGate(async () => {
+        // On the same exchange as READ, and for the same reason: the first READ on a DME waits for this.
+        return this.withGate(() => this.whileChanging(async () => {
             this.assertConnected();
             const { master, slave } = ServiceBlockLayout;
             const total = master.length + slave.length;
@@ -873,7 +874,7 @@ export class WebSerialDmeLink implements DmeLink {
                 (done) => onProgress?.(Math.round(((master.length + done) / total) * 100), 'reading'));
             onProgress?.(100, 'reading');
             return { master: masterImage, slave: slaveImage, pointers: this.pointers };
-        });
+        }));
     }
 
     async readFlashCounter(): Promise<FlashCounterInfo> {
@@ -1336,11 +1337,11 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     async readPartialBin(onProgress?: TransferProgress): Promise<ArrayBuffer> {
-        // FAST READ erases and restores a sector and changes the speed, so it belongs to the writing path.
-        const changes = this.fastReadArmed || this.readBaud !== 9600;
-        return this.withGate(() => (changes
-            ? this.whileChanging(() => this.readPartialBinInner(onProgress))
-            : this.readPartialBinInner(onProgress)));
+        // On the exchange below whatever the speed. FAST READ needs it, because it erases and restores a
+        // sector. At 9600 it is for the time: the copy of Mate here asks for a chunk only after the cable
+        // has handed over the end of the last one, which cost 9 s over 64 KiB on the simulated cable
+        // (scripts/sim/read-time.mjs). A READ may not take longer than it did.
+        return this.withGate(() => this.whileChanging(() => this.readPartialBinInner(onProgress)));
     }
 
     private async readPartialBinInner(onProgress?: TransferProgress): Promise<ArrayBuffer> {
@@ -1353,14 +1354,10 @@ export class WebSerialDmeLink implements DmeLink {
         // Refresh the seed/key unlock before reading program/data memory, mirroring the reference
         // EnsureUnlockedForProgramMemoryReadAsync. The diagnostic session can lapse between connect
         // and the user clicking READ; re-login is a no-op if still unlocked.
-        if (this.changing) {
-            // resync, not purge: a break latched by an earlier operation would otherwise kill the login
-            // that follows, and READ would die before transferring a single chunk.
-            await this.resyncTransport();
-            await this.login();
-        } else {
-            await (await this.reads()).login();
-        }
+        // resync, not purge: a break latched by an earlier operation would otherwise kill the login
+        // that follows, and READ would die before transferring a single chunk.
+        await this.resyncTransport();
+        await this.login();
 
         // Optional baud boost for the bulk transfer. Skipped entirely at 9600 (no switch, no port
         // reopen — the proven path), because a boost the hardware doesn't actually follow desyncs the

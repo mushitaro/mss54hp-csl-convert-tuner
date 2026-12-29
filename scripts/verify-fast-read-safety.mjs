@@ -58,38 +58,36 @@ async function run({ on, pair = healthyPair(VIN, { records: 2 }), guard = {}, se
     };
 }
 
-console.log('\n[READ, not asked to be fast]');
+console.log('\n[one arming is one read]');
 {
+    // The hook arms every READ afresh, with a guard that keeps that read's own bytes.
     const pair = healthyPair(VIN, { records: 2 });
     const sim = new SimDme(pair);
     const link = new WebSerialDmeLink({ transport: sim });
     await link.connect();
     const changes = () => sim.telegrams.filter(t => ['erase', 'program'].includes(t.kind)).length;
-    const bytes = await link.readPartialBin();
-    check('returns the 64 KB at 9600', bytes.byteLength === 65536 && link.getLastReadBaud() === 9600);
-    check('sends no erase and no program', changes() === 0, String(changes()));
-
-    // One yes is one erase.
     let kept = 0;
     link.setFastRead(seedOf(pair), { beforeErase: async () => { kept++; }, afterVerified: () => { } });
     await link.readPartialBin();
     const after = changes();
-    check('a read asked to be fast does erase', kept === 1 && after > 0);
+    check('an armed read is the fast one', kept === 1 && after > 0 && link.getLastReadBaud() === 125000);
     sim.dmeBaud = 9600; sim.hostBaud = 9600;
     await link.readPartialBin();
-    check('and the read after it does not', kept === 1 && changes() === after, `${after} -> ${changes()}`);
+    check('a second one never runs on the first one\'s guard', kept === 1 && changes() === after, `${after} -> ${changes()}`);
 }
 
-console.log('\n[who may ask for a fast one]');
+console.log('\n[READ is the fast read]');
 {
+    // Operator, 2026-12-29: the erase and restore is how READ is meant to be fast. It is not to be
+    // moved behind another button or a question.
     const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
     const hook = src('hooks/useDmeLink.ts');
-    const connect = hook.slice(hook.indexOf('const connect = useCallback'), hook.indexOf('const disconnect = useCallback'));
-    check('connecting arms nothing', connect.length > 0 && !connect.includes('setFastRead'));
+    const part = (from, to) => hook.slice(hook.indexOf(from), hook.indexOf(to, hook.indexOf(from)));
+    check('connecting arms it from a stored backup', /setFastRead\?\.\(seed/.test(part('const connect = useCallback', 'const disconnect = useCallback')));
+    const read = part('const read = useCallback', 'const write = useCallback');
+    check('READ arms it before it reads', read.indexOf('armFastRead(') > 0 && read.indexOf('armFastRead(') < read.indexOf('readPartialBin('));
     const page = src('app/page.tsx');
-    check('the page asks for it in one place', page.split('runDmeRead(true)').length === 2 && page.split('dmeLink.read(').length === 2);
-    const handler = page.slice(page.indexOf('const handleFastRead'), page.indexOf('const runDmeRead'));
-    check('behind the confirmation', /const go = await dialogs\.ask\([\s\S]*fastReadConfirm[\s\S]*if \(go\) await runDmeRead\(true\)/.test(handler));
+    check('the page has one read, and no question before it', page.split('dmeLink.read(').length === 2 && !page.includes('fastReadConfirm'));
 }
 
 console.log('\n[a run nobody interrupts]');

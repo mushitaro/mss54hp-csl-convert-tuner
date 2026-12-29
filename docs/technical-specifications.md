@@ -26,18 +26,19 @@
   programming session**, which is the only state the DME accepts a rate switch in — and a
   programming session is opened by an **erase**. That one fact decides where each speed-up can exist
   and how dangerous it is.
-  - **READ — ~123 s, and it erases nothing.** This is what the hub's READ does, always.
-  - **`FAST READ` — ~123 s → 15–30 s of reading, about a minute in all.** A separate button under the
-    hub, because it **erases and writes back the DME's vehicle information** (VIN, AIF records, write
-    counter). A programming session is opened by an erase and a read has none, so it makes one of its
-    own: it erases the Free Identifiers sector, restores it immediately, verifies the restore **byte
-    for byte**, and only then asks for 125000. It says so and asks every time. The bytes written back
-    are read live seconds before the erase and saved in this browser first; if they cannot be saved,
-    nothing is erased.
-    **If the DME loses power or the cable comes out during those seconds, the vehicle information stays
-    erased** until it is restored from that copy (see the recovery steps in [safety.md](safety.md)). Cancel Read
-    takes effect only once the sector is back.
-    The first one on a DME also stores a 16 KB backup, which takes ~31 s more.
+  - **READ — `FAST ON`: ~123 s → 15–30 s.** A read erases nothing, so it makes a programming session
+    of its own: it erases the Free Identifiers sector, restores it immediately, verifies the restore
+    **byte for byte**, and only then asks for 125000. The switch is therefore attempted with the
+    sector already back and already proven back, so a refused or silent switch costs the speed and
+    nothing else. The bytes written back are re-read live seconds before the erase; the stored
+    backup supplies addresses only, so a stale map can only preserve too much.
+    **The first read on a DME takes that backup itself** — 16 KB, read-only, ~31 s — and is still
+    faster end to end (~45–60 s) than a plain 9600 read. Every read after it is the 15–30 s alone.
+    It also means a DME that has been read once has a recovery image without anyone having had to
+    remember to make one.
+    If the DME loses power or the cable comes out during those seconds, the vehicle information stays
+    erased until it is restored from the copy this browser saved just before the erase (see the recovery
+    steps in [safety.md](safety.md)); the app says so. Cancel Read takes effect once the sector is back.
   - **WRITE — `BOOST`: write telegrams ~68 s → ~17 s.** A write already erases, so the session is
     there for free. A write telegram measures **150 ms of request, 32 ms of DME programming, 11 ms
     of response** — 78 % wire, which is the part a rate can recover; the 32 ms of flash programming
@@ -47,7 +48,7 @@
   - **FLASH COUNTER RESET — its own `BOOST`**, on that reset's confirmation. See the flash-counter
     section for why it is a separate switch rather than the same one.
   - **`QUICK VERIFY` is not a wire rate at all** — it removes a whole ~123 s read-back. See Safety.
-  - **`FAST READ` and both `BOOST`s are Android-only.** They need a transport that can change baud on the
+  - **All three switches are Android-only.** They need a transport that can change baud on the
     already-open handle, because the switch is sent after the erase, where closing and reopening a
     port is the one thing that cannot be recovered from. That is the WebUSB FTDI path. On desktop
     Web Serial everything runs at 9600 and the controls that would offer otherwise are either not

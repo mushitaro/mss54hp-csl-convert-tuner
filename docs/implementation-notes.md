@@ -1206,17 +1206,24 @@ The seed supplies **addresses only**. The bytes written back are re-read live se
 erase, so a stale map can only make the plan preserve too much — never write yesterday's identity
 over today's.
 
-**It is a separate button, and it asks every time (2026-12-29).** It used to arm itself: any stored
-backup armed it at connect, and from 2026-08-31 the first READ took a backup and armed it in the same
-session. So a button that says READ erased the sector holding the VIN, and nothing on screen said so.
-Now READ always runs at 9600 and sends no erase. FAST READ is a sub-action under the hub, offered only
-where it can work (WebUSB FTDI, not PRACTICE, a VIN that can be read), and its confirmation states what
-is erased and what a power loss costs. `setFastRead` is good for one read, so one confirmation is one
-erase. This split is a proposal: the operator has not decided it yet.
+**The first read on a DME takes its own backup (2026-08-31).** Arming used to be a procedure: open
+the FLASH dialog, inspect, take a backup, and FAST READ arms on the *next* connect. Nothing in that
+was a decision — there is no reason to decline a recovery artefact — and a step nobody is told about
+is a step nobody performs. `useDmeLink.read` now reads the 16 KB itself when no seed exists (~31 s,
+read-only, no erase), stores it, and arms in the same session:
 
-If no backup is stored, the 16 KB one is taken first (~31 s, read-only):
+    31 s backup + 15-30 s read  =  ~45-60 s   against 122.9 s for a plain read
 
-    31 s backup + 15-30 s read  =  ~45-60 s   against 122.9 s for READ
+So even the first read is faster, and a DME that has been read once has the image
+`restoreServiceBlock` recovers from without anyone having had to remember to make one. Skipped in
+PRACTICE, and on any transport that cannot change baud on the open handle — there the 31 s would arm
+nothing.
+
+**READ erasing and restoring the sector is the design, not a side effect (operator, 2026-12-29).** It was
+built for the speed, and a slower READ is not an acceptable trade for not erasing. What guards it is in
+the sequence itself — the restore proven before the switch, the cancel that waits for it, the copy kept
+before the erase, the warning when the result could not be confirmed (§ below on the service block) — and
+none of those may cost READ time or add a question to it.
 
 ---
 
@@ -1521,9 +1528,11 @@ It is stored in a separate IndexedDB database (`mss54hp-tuner-backups`, store `s
 by timestamp) — separate because adding a store to the session DB would need a `DB_VERSION` bump,
 which destroys every saved session, and because a reset can happen with no session open at all.
 
-**The same store supplies FAST READ's address map**, and a FAST READ on a DME with no backup fills it
-first (§9's *REOPENED AND ANSWERED*). Before it erases, FAST READ also saves the bytes it has just
-read, so there is always a copy as recent as the erase.
+**The same store is what arms FAST READ**, and since 2026-08-31 the first bulk read fills it by
+itself — see §9's *REOPENED AND ANSWERED*. So a DME that has been read once already has this
+recovery image before anyone opens this dialog. That is a side effect of a speed-up, and it is the
+more valuable half of it. Before it erases, FAST READ also saves the bytes it has just read, so there is
+always a copy as recent as the erase.
 
 **It does not trigger a file download.** In this app, writing to the DME and producing a file are
 separate, separately-chosen actions: WRITE never emits a file, and every download hangs off a control
