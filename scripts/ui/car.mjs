@@ -73,9 +73,14 @@ const bulk = async (n) => {
 /** The button is refused while the tester-present is on the wire, which it is for a moment every two seconds. */
 const read = async () => {
     for (let i = 0; i < 5; i++) {
+        const from = await sim(() => window.simDme.dme.telegrams.length);
         await button(/^READ$/).click();
-        await page.waitForTimeout(100);
-        if (!await page.getByText('Another DME operation').isVisible()) return;
+        // Either the refusal or the first telegram of the read, whichever this machine is quick enough to show.
+        const other = page.getByText('Another DME operation');
+        for (let ms = 0; ms < 20_000 && !await other.isVisible(); ms += 50) {
+            if (await sim((start) => window.simDme.dme.telegrams.slice(start).some(t => t.kind === 'read'), from)) return;
+            await page.waitForTimeout(50);
+        }
         refused++;
     }
 };

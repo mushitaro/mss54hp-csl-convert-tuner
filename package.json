@@ -169,6 +169,8 @@
         "verify:addresses": "node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/gen-included-addresses.mjs --check && node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-addresses.mjs",
         "//verify:ported": "Code from karter16's MSS54 DS2 Tool stays in src/ported/ds2-tool with its credit and terms; a file outside that follows the tool has to be listed there.",
         "verify:ported": "node scripts/verify-ported.mjs",
+        "//verify:dme-line": "A write telegram that comes back damaged is never taken for the DME's answer.",
+        "verify:dme-line": "node --import ./scripts/sim/ts-transpile.mjs scripts/verify-dme-line.mjs",
         "//verify:mate": "src/lib/mate is a copy of mushitaro/mate-tsunagi. Fails when a file of it was edited here. --update <clone> copies it again.",
         "verify:mate": "node scripts/verify-mate-sync.mjs",
         "verify:handoff": "node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-handoff.mjs",

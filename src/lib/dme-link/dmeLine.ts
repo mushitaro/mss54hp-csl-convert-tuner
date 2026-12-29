@@ -74,8 +74,9 @@ export class DmeLine {
             if (e.code === 'declined') return frameOf(e.reply!);
             if (e.code !== 'cancelled') this.failures++;
             // A whole answer that names another place in the flash: the DME's word on this write, and the caller
-            // stops on it. Sending the telegram again would be the wrong answer to it.
-            const said = CHANGES.has(control) && e.received && DS2_FRAMING.examine(e.received);
+            // stops on it. Sending the telegram again would be the wrong answer to it. Our own bytes coming back
+            // damaged are not its word, though a stretch of them can pass for a telegram.
+            const said = CHANGES.has(control) && e.returned !== 'other' && e.received && DS2_FRAMING.examine(e.received, DS2_DEFAULT_ADDRESS);
             if (said && said.kind === 'frame') return frameOf(said.frame.body);
             throw this.describe(e, body);
         } finally {
