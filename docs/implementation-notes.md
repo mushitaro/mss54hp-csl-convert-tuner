@@ -1592,6 +1592,8 @@ the erase and the verified restore; it takes effect afterwards, with the sector 
 tells the two apart by type (`isCancelledCause`, `isServiceInfoUnverifiedCause`), not by searching the
 message for "cancel": the failure text contained the word, so the warning was swallowed.
 
+After `npm run build`, `node scripts/ui/recovery.mjs` works the app's own screens through a restore cut short
+and the recovery from it, over a fake FTDI cable. It needs Playwright, so CI does not run it.
 `npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
 a DME that really erases. **None of it has been tried on a car.**
 
