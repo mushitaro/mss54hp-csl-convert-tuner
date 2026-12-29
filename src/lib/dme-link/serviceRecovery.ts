@@ -108,6 +108,7 @@ export type RestoreRefusal =
     | 'incomplete'      // the backup does not contain the VIN it is filed under
     | 'otherVin'        // the DME reports a VIN, and it is not this one
     | 'otherContents'   // the DME holds bytes this backup cannot explain
+    | 'lessThanErased'  // it lacks records this DME held when FAST READ erased it
     | 'notRead'         // no VIN, and the sector has not been read, so nothing can be compared
     | 'vinTail';        // no VIN, and the owner's characters are missing or do not match
 
@@ -116,12 +117,61 @@ export interface RestoreTarget {
     mock: boolean;
     /** Both service blocks as read from this DME on this connection, or null. */
     blocks: Uint8Array | null;
+    /**
+     * The stored backups FAST READ took just before an erase that was never confirmed to have been
+     * undone (see serviceInfoMarker.ts), one per car. Matched to a backup by VIN.
+     */
+    erased: readonly StoredBackup[];
 }
 
 export interface RestoreSource {
     vin?: string;
     mock?: boolean;
     buffer: ArrayBuffer;
+}
+
+export type StoredBackup = RestoreSource & { at: number };
+
+/**
+ * Whether READ should first take the 16 KB backup FAST READ needs.
+ *
+ * Never while the vehicle information is unconfirmed: what the sector holds then may be a restore cut
+ * short, with a readable VIN over missing records. Filed as this car's backup it would be the newest,
+ * and be written back in place of the whole one.
+ */
+export function shouldTakeFirstBackup(state: { mock: boolean; armed: boolean; suspect: boolean; canBoost: boolean }): boolean {
+    return !state.mock && !state.armed && !state.suspect && state.canBoost;
+}
+
+/** Whether `source` is missing something the car held at the erase. Its VIN cannot tell: a restore
+ *  cut short brings the VIN back before the records after it. */
+function lacksErasedRecords(target: RestoreTarget, source: RestoreSource): boolean {
+    const erased = target.erased.find(e => e.vin === source.vin);
+    if (!erased) return false;
+    const whole = new Uint8Array(erased.buffer);
+    // A reference that is itself unusable must not hide the ones that are left.
+    if (!backupHoldsVin(whole, erased.vin)) return false;
+    // Counters included: in the slave they are nearly all there is to lose.
+    return !blocksIntact(new Uint8Array(source.buffer), whole);
+}
+
+/**
+ * Bytes `other` holds that `pair` has lost.
+ *
+ * A counter that merely differs is not a loss, since a reset takes it back to one slot used. One with
+ * no slot used at all is: no DME that has been programmed is in that state, only an erased sector.
+ */
+function bytesLost(pair: Uint8Array, other: Uint8Array): number {
+    const c = compareBlocks(pair, other, false);
+    if (c.contradicting > 0) return 0;
+    const { counterOffset, counterLength } = ServiceBlockLayout;
+    let lost = c.missing;
+    for (const base of [0, HALF]) {
+        const at = base + counterOffset;
+        const programmed = (p: Uint8Array) => p.subarray(at, at + counterLength).filter(b => b !== 0xFF).length;
+        if (programmed(pair) === 0) lost += programmed(other);
+    }
+    return lost;
 }
 
 /**
@@ -135,7 +185,9 @@ export function refuseRestore(target: RestoreTarget, source: RestoreSource, vinT
     if (vinReadable(target.vin)) {
         if (source.vin !== target.vin) return 'otherVin';
         // A PRACTICE backup is a stand-in with no records in it, and goes only to a PRACTICE DME.
-        return target.mock || backupHoldsVin(new Uint8Array(source.buffer), source.vin) ? null : 'incomplete';
+        if (target.mock) return null;
+        if (!backupHoldsVin(new Uint8Array(source.buffer), source.vin)) return 'incomplete';
+        return lacksErasedRecords(target, source) ? 'lessThanErased' : null;
     }
     const pair = new Uint8Array(source.buffer);
     if (!backupHoldsVin(pair, source.vin)) return 'incomplete';
@@ -143,6 +195,7 @@ export function refuseRestore(target: RestoreTarget, source: RestoreSource, vinT
     if (source.vin!.length < VIN_TAIL_LENGTH) return 'incomplete';
     if (!target.blocks) return 'notRead';
     if (compareBlocks(target.blocks, pair, false).contradicting > 0) return 'otherContents';
+    if (lacksErasedRecords(target, source)) return 'lessThanErased';
     if (vinTail === null) return null;
     return vinTailMatches(source.vin!, vinTail) ? null : 'vinTail';
 }
@@ -165,6 +218,8 @@ export interface RestoreCandidate {
     used: number;
     /** Null when the sector was not read, i.e. the DME still reports its VIN. */
     comparison: BlockComparison | null;
+    /** Bytes another offered backup of the same car holds and this one does not. */
+    lacks: number;
 }
 
 export function describeCandidate(target: RestoreTarget, source: RestoreSource & { at: number }): RestoreCandidate {
@@ -176,5 +231,40 @@ export function describeCandidate(target: RestoreTarget, source: RestoreSource &
         used: Math.max(...[pair.subarray(0, HALF), pair.subarray(HALF)]
             .map(half => analyzeFlashCounter('', 0, extractCounterFromServiceBlock(half)).used)),
         comparison: target.blocks ? compareBlocks(target.blocks, pair, false) : null,
+        lacks: 0,
     };
+}
+
+export interface RestoreOffer {
+    candidates: RestoreCandidate[];
+    /** Backups left out: another car's, incomplete, or short of what was erased. */
+    withheld: number;
+    /** The one to select on opening, or null when the owner has to say. */
+    preselected: number | null;
+}
+
+/**
+ * What the recovery phase offers, best first: the backup taken at the unconfirmed erase, then the
+ * ones that lack nothing, then the rest, each newest first.
+ *
+ * Preselected only when it is known to be this car's and holds everything the others do. The newest
+ * is not that by itself.
+ */
+export function offerBackups(target: RestoreTarget, stored: readonly StoredBackup[]): RestoreOffer {
+    const usable = stored.filter(r => refuseRestore(target, r, null) === null);
+    const lacks = (r: StoredBackup) => Math.max(0, ...usable
+        .filter(o => o !== r && o.vin === r.vin)
+        .map(o => bytesLost(new Uint8Array(r.buffer), new Uint8Array(o.buffer))));
+    const isErased = (at: number) => target.erased.some(e => e.at === at);
+    const candidates = usable
+        .map(r => ({ ...describeCandidate(target, r), lacks: lacks(r) }))
+        .sort((a, b) => Number(isErased(b.at)) - Number(isErased(a.at))
+            || Number(a.lacks > 0) - Number(b.lacks > 0)
+            || b.at - a.at);
+    const [best] = candidates;
+    // The newest being short of an older one means records were lost or removed in between, and
+    // which of the two is wanted is not something the bytes can say.
+    const newest = Math.max(...candidates.map(c => c.at));
+    const sure = best && vinReadable(target.vin) && (isErased(best.at) || best.at === newest);
+    return { candidates, withheld: stored.length - usable.length, preselected: sure ? best.at : null };
 }

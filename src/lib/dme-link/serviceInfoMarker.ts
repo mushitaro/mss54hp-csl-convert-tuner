@@ -16,20 +16,29 @@ export interface ServiceInfoMarker {
     at: number;
 }
 
-/** Throws when it cannot be stored. The caller must then not erase. */
-export function markServiceInfoUnverified(marker: ServiceInfoMarker): void {
-    localStorage.setItem(KEY, JSON.stringify(marker));
-}
-
-export function readServiceInfoMarker(): ServiceInfoMarker | null {
+/** One note per car: reading a second car fast must not discard what is still open on the first. */
+export function readServiceInfoMarkers(): ServiceInfoMarker[] {
     try {
-        const m = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-        return m && typeof m.vin === 'string' && typeof m.at === 'number' ? m : null;
+        const all = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+        return Array.isArray(all) ? all.filter(m => m && typeof m.vin === 'string' && typeof m.at === 'number') : [];
     } catch {
-        return null;
+        return [];
     }
 }
 
-export function clearServiceInfoMarker(): void {
-    try { localStorage.removeItem(KEY); } catch { /* a stale note asks for one more check, no more */ }
+/** Throws when it cannot be stored. The caller must then not erase. */
+export function markServiceInfoUnverified(marker: ServiceInfoMarker): void {
+    localStorage.setItem(KEY, JSON.stringify([...readServiceInfoMarkers().filter(m => m.vin !== marker.vin), marker]));
+}
+
+export function readServiceInfoMarker(vin: string): ServiceInfoMarker | null {
+    return readServiceInfoMarkers().find(m => m.vin === vin) ?? null;
+}
+
+export function clearServiceInfoMarker(vin: string): void {
+    try {
+        const rest = readServiceInfoMarkers().filter(m => m.vin !== vin);
+        if (rest.length) localStorage.setItem(KEY, JSON.stringify(rest));
+        else localStorage.removeItem(KEY);
+    } catch { /* a stale note asks for one more check, no more */ }
 }

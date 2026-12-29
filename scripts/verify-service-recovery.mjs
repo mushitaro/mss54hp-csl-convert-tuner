@@ -7,8 +7,11 @@
 import { healthyPair, aifEntry, AIF_POINTER } from './sim/sim-dme.mjs';
 import {
     refuseRestore, compareBlocks, blocksIntact, backupHoldsVin, vinInBlocks, vinReadable, maskVin,
-    vinTailMatches, describeCandidate,
+    vinTailMatches, describeCandidate, offerBackups, shouldTakeFirstBackup,
 } from '../src/lib/dme-link/serviceRecovery.ts';
+import {
+    markServiceInfoUnverified, readServiceInfoMarker, readServiceInfoMarkers, clearServiceInfoMarker,
+} from '../src/lib/dme-link/serviceInfoMarker.ts';
 
 let fails = 0;
 const check = (n, c, d = '') => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };
@@ -19,7 +22,7 @@ const mine = healthyPair(MINE), other = healthyPair(OTHER, { filler: 0x22 });
 const blank = new Uint8Array(16384).fill(0xFF);
 /** The first `n` bytes back, the rest still erased: a restore cut short. */
 const partly = (pair, n) => { const d = blank.slice(); d.set(pair.subarray(0, n)); return d; };
-const dme = (over) => ({ vin: 'UNKNOWN', mock: false, blocks: blank, ...over });
+const dme = (over) => ({ vin: 'UNKNOWN', mock: false, blocks: blank, erased: [], ...over });
 
 console.log('\n[the DME still reports its VIN]');
 check('the same VIN is allowed, nothing typed', refuseRestore(dme({ vin: MINE }), rec(MINE, mine), '') === null);
@@ -58,6 +61,64 @@ console.log('\n[a backup that is not one]');
 check('PRACTICE into a real DME', refuseRestore(dme({ vin: MINE }), rec(MINE, mine, { mock: true }), '') === 'origin');
 check('a real backup into PRACTICE', refuseRestore(dme({ vin: MINE, mock: true }), rec(MINE, mine), '') === 'origin');
 check('PRACTICE into PRACTICE, which holds no records', refuseRestore(dme({ vin: MINE, mock: true }), rec(MINE, blank, { mock: true }), '') === null);
+
+console.log('\n[a restore cut short that brought the VIN back]');
+{
+    // The first record is home and names the car; everything in the second half is still erased.
+    const cut = partly(mine, 8192);
+    const whole = rec(MINE, mine, { at: 100 }), short = rec(MINE, cut, { at: 200 });
+    check('the VIN alone calls it a good backup', backupHoldsVin(cut, MINE));
+    check('READ does not take a backup of it',
+        !shouldTakeFirstBackup({ mock: false, armed: false, suspect: true, canBoost: true }));
+    check('READ still takes the first one otherwise',
+        shouldTakeFirstBackup({ mock: false, armed: false, suspect: false, canBoost: true }));
+
+    for (const [name, vin] of [['the DME reports its VIN', MINE], ['the DME lost its VIN', 'UNKNOWN']]) {
+        const target = dme({ vin, blocks: cut, erased: [whole] });
+        check(`${name}: the short one is refused at the write`, refuseRestore(target, short, MINE.slice(-7)) === 'lessThanErased');
+        check(`${name}: the whole one is not`, refuseRestore(target, whole, MINE.slice(-7)) === null);
+        const offer = offerBackups(target, [short, whole]);
+        check(`${name}: only the whole one is offered`, offer.candidates.map(c => c.at).join() === '100' && offer.withheld === 1);
+        check(`${name}: preselected only when the VIN says whose it is`, offer.preselected === (vin === MINE ? 100 : null));
+    }
+    const newer = rec(MINE, mine, { at: 300 });
+    const both = offerBackups(dme({ vin: MINE, blocks: cut, erased: [whole] }), [newer, whole]);
+    check('the one taken at the erase comes first', both.candidates[0].at === 100 && both.preselected === 100);
+
+    const noNote = offerBackups(dme({ vin: MINE, blocks: null }), [short, whole]);
+    check('with no note: the whole one first, the short one says so, nothing preselected',
+        noNote.candidates.map(c => c.at).join() === '100,200' && noNote.candidates[1].lacks > 0
+        && noNote.candidates[0].lacks === 0 && noNote.preselected === null);
+    const older = rec(MINE, healthyPair(MINE), { at: 50 }), now = rec(MINE, healthyPair(MINE, { records: 2 }), { at: 60 });
+    check('an ordinary newer backup is preselected as before',
+        offerBackups(dme({ vin: MINE, blocks: null }), [now, older]).preselected === 60);
+    const reset = rec(MINE, healthyPair(MINE, { used: 1 }), { at: 70 }), beforeReset = rec(MINE, healthyPair(MINE, { used: 9 }), { at: 65 });
+    check('a counter reset in between is not a loss', (() => {
+        const o = offerBackups(dme({ vin: MINE, blocks: null }), [beforeReset, reset]);
+        return o.preselected === 70 && o.candidates.every(c => c.lacks === 0);
+    })());
+    check('an unusable reference hides nothing',
+        refuseRestore(dme({ vin: MINE, erased: [rec(MINE, blank)] }), whole, '') === null);
+    check('another car\'s note hides nothing',
+        refuseRestore(dme({ vin: MINE, erased: [rec(OTHER, other)] }), short, '') === null);
+}
+
+console.log('\n[the note, with two cars]');
+{
+    const kept = new Map();
+    globalThis.localStorage = {
+        getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v); }, removeItem: k => { kept.delete(k); },
+    };
+    markServiceInfoUnverified({ vin: MINE, at: 1 });
+    markServiceInfoUnverified({ vin: OTHER, at: 2 });
+    check('the second car does not overwrite the first', readServiceInfoMarker(MINE)?.at === 1 && readServiceInfoMarker(OTHER)?.at === 2);
+    clearServiceInfoMarker(OTHER);
+    check('clearing one leaves the other', readServiceInfoMarker(MINE)?.at === 1 && readServiceInfoMarker(OTHER) === null);
+    markServiceInfoUnverified({ vin: MINE, at: 3 });
+    check('one note per car', readServiceInfoMarkers().length === 1 && readServiceInfoMarker(MINE).at === 3);
+    clearServiceInfoMarker(MINE);
+    check('nothing is left behind', kept.size === 0);
+}
 
 console.log('\n[is anything missing at all]');
 check('whole', blocksIntact(mine, mine));

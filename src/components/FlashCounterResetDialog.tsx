@@ -4,18 +4,15 @@ import { FlashCounterInfo, FlashCounterRegion, ServiceBlockLayout, LOW_SLOT_WARN
 import { TransferPhase, DmeErrorKind } from '@/lib/dme-link/types';
 import { FlashCounterOutcome } from '@/hooks/useDmeLink';
 import { ServiceBlockReport, formatServiceBlockReport } from '@/lib/dme-link/serviceBlockReport';
-import { RestoreCandidate, VIN_TAIL_LENGTH } from '@/lib/dme-link/serviceRecovery';
+import { RestoreOffer, VIN_TAIL_LENGTH } from '@/lib/dme-link/serviceRecovery';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import { DialogFrame, PhaseStack, PhaseLayer, DialogActions } from './DialogFrame';
 
 /** What the recovery phase may offer. `intact` means the DME was read and nothing is missing. */
 export type RecoveryPlan =
     | { intact: true }
-    | {
+    | RestoreOffer & {
         intact: false;
-        candidates: RestoreCandidate[];
-        /** Stored backups left out because they are another car's, or hold no VIN. */
-        withheld: number;
         /** The DME reports no VIN, so the owner supplies the last characters from the car. */
         needsVinTail: boolean;
     };
@@ -171,6 +168,7 @@ const TEXT = {
         recoverUsed: (n: number) => `書き込み ${n} 回`,
         recoverMatch: (n: number) => n > 0 ? `DMEに残っている ${n.toLocaleString()} バイトと一致` : 'DMEに比べられる内容が残っていません',
         recoverOlder: 'このバックアップのあとに書き込まれた履歴は失われます',
+        recoverLacks: (n: number) => `ほかのバックアップにある ${n.toLocaleString()} バイトが欠けています`,
         recoverTail: (n: number) => `車のVINの下${n}桁（車検証か車体の刻印を見て入力）`,
         recoverTailWrong: 'このバックアップのVINと違います。別の車のデータを書き戻さないよう、止めています。',
         recoverPick: '書き戻すバックアップ:',
@@ -281,6 +279,7 @@ const TEXT = {
         recoverUsed: (n: number) => `${n} writes`,
         recoverMatch: (n: number) => n > 0 ? `matches the ${n.toLocaleString()} bytes still in the DME` : 'nothing left in the DME to compare with',
         recoverOlder: 'programming history written after this backup is lost',
+        recoverLacks: (n: number) => `${n.toLocaleString()} bytes that another backup holds are missing`,
         recoverTail: (n: number) => `Last ${n} characters of the car\'s VIN (read them from the papers or the body)`,
         recoverTailWrong: 'This is not the VIN of the selected backup. Stopped, so that another car\'s data is not written.',
         recoverPick: 'Backup to write back:',
@@ -451,12 +450,12 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
             next = await onPrepareRecovery();
         } catch {
             // The store would not open. "None found" is the honest fallback.
-            next = { intact: false, candidates: [], withheld: 0, needsVinTail: false };
+            next = { intact: false, candidates: [], withheld: 0, preselected: null, needsVinTail: false };
         }
         if (!next) { setPhase('failed'); return; }
         if (next.intact) { setPhase('reading'); void load(); return; }
         setPlan(next);
-        setPicked(next.needsVinTail ? null : next.candidates[0]?.at ?? null);
+        setPicked(next.preselected);
         setVinTail('');
         setTailWrong(false);
         setPhase('recover');
@@ -630,6 +629,9 @@ export const FlashCounterResetDialog: React.FC<Props> = ({
                                                 )}
                                                 {c.comparison && c.comparison.newerOnDme > 0 && (
                                                     <span className="block text-amber-400">{t.recoverOlder}</span>
+                                                )}
+                                                {c.lacks > 0 && (
+                                                    <span className="block text-amber-400">{t.recoverLacks(c.lacks)}</span>
                                                 )}
                                             </span>
                                         </label>
