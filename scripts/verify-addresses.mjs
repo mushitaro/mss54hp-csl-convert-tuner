@@ -2,8 +2,8 @@
  * No calibration address is written in the code: an item is named, and lib/material/addresses.ts
  * looks it up.
  *
- *   node … scripts/verify-addresses.mjs            the source, and the table a normal build carries
- *   node … scripts/verify-addresses.mjs --out out  a build:external export: nothing of it in there
+ *   node … scripts/verify-addresses.mjs            the source, and the table `next dev` and build:preview carry
+ *   node … scripts/verify-addresses.mjs --out out  the `npm run build` export: nothing of it in there
  *
  * A number is a calibration address only by coincidence of value, so the exceptions are listed one
  * by one with what they are instead. Below 0x100 a number says nothing either way and is not looked at.

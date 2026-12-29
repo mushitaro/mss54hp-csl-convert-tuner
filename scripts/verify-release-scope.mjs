@@ -9,7 +9,9 @@
  *   - every deploy/publication tool in scripts/ and the backend are in NOT_FOR_MAIN;
  *   - every package script whose command names a NOT_FOR_MAIN path, or runs wrangler, is stripped;
  *   - nothing main keeps imports a file main drops (build-id.mjs imports git-dirty.mjs — that one
- *     has to stay);
+ *     has to stay), nor loads the backend main drops;
+ *   - what main publishes is the build with no calibration definition in it, and no workflow it keeps
+ *     calls a script it lost;
  *   - the preview branch publishes the backend (functions/, migrations/, wrangler.jsonc) and leaves
  *     behind archive/, the agent notes, the two docs that say where the VINs are, and the recorded
  *     session-920 BASE fixture;
@@ -64,8 +66,33 @@ const reaching = kept.filter((f) => {
     return droppedScripts.some((d) => new RegExp(`from\\s+['"][^'"]*/${d.replace('.', '\\.')}['"]`).test(text));
 });
 check(`${kept.length} kept file(s) import nothing dropped`, !reaching.length, reaching.join(', '));
+// A file that asks existsSync first says SKIP on main instead of dying there.
+const backend = kept.filter((f) => {
+    const text = readFileSync(f, 'utf8');
+    return /['"](\.\.\/)+(functions|migrations)\//.test(text) && !text.includes('existsSync');
+});
+check('...and none loads functions/ or migrations/ without asking whether they are there', !backend.length, backend.join(', '));
 check('git-dirty.mjs (imported by build-id.mjs) stays on main', !excluded('scripts/git-dirty.mjs', NOT_FOR_MAIN));
 check('the gate client (compiled into every build) stays on main', !excluded('src/lib/session-sync/owner-sync.ts', NOT_FOR_MAIN));
+
+console.log('\n[the site main publishes carries no calibration definition]');
+{
+    // deploy.yml runs `npm run build` on every push to main. A release is a copy of THIS tree, so a
+    // plain `next build` here would put the definition back on the public site.
+    check('`npm run build` is scripts/build.mjs, and main keeps it',
+        scripts.build === 'node scripts/build.mjs' && !NOT_FOR_MAIN_SCRIPTS.includes('build') && !excluded('scripts/build.mjs', NOT_FOR_MAIN), scripts.build);
+    const build = readFileSync('scripts/build.mjs', 'utf8');
+    check('...which leaves the definition out and looks through what it made',
+        build.includes("NEXT_PUBLIC_DEFINITIONS: 'external'") && build.includes("rmSync('out/data'") && build.includes('check-distribution.mjs out'));
+    check('...with a check main keeps', !excluded('scripts/check-distribution.mjs', NOT_FOR_MAIN) && !excluded('scripts/verify-addresses.mjs', NOT_FOR_MAIN));
+    check('the check of the file a person sets stays on main',
+        !excluded('scripts/verify-material.mjs', NOT_FOR_MAIN) && !NOT_FOR_MAIN_SCRIPTS.includes('verify:material'));
+    const lost = readdirSync('.github/workflows').flatMap((f) =>
+        [...readFileSync(`.github/workflows/${f}`, 'utf8').matchAll(/npm run (--if-present )?([\w:-]+)/g)]
+            .filter(([, optional, name]) => !(name in scripts) || (!optional && NOT_FOR_MAIN_SCRIPTS.includes(name)))
+            .map(([, , name]) => `${f}: ${name}`));
+    check('the workflows run only what main has, or say --if-present', !lost.length, lost.join(', '));
+}
 
 console.log('\n[the preview branch publishes what ACW serves, and nothing that points at a VIN]');
 for (const p of ['functions/_middleware.ts', 'migrations/0006_owner.sql', 'wrangler.jsonc', 'scripts/check-public-tree.mjs']) {

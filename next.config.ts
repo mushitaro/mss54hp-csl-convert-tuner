@@ -18,7 +18,7 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  // `npm run build:external`: the generated addresses are left out of the bundle, not only unused.
+  // `npm run build`: the generated addresses are left out of the bundle, not only unused.
   ...(process.env.NEXT_PUBLIC_DEFINITIONS === 'external' && {
     turbopack: { resolveAlias: { './includedAddresses': './src/lib/material/noAddresses.ts' } },
   }),

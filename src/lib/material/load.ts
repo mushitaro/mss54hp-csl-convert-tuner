@@ -7,10 +7,10 @@ import { readDefinition, type DefinitionKey } from './store';
 /**
  * Where this build's calibration definitions come from.
  *
- * Two kinds of build come out of one source. The ordinary one still carries the catalog under
- * /data/. `npm run build:external` carries none: it reads what this account keeps for its own
- * devices, and otherwise the file this person set. The first stays the published one until the
- * second has been checked on every device in use; until then nothing here changes what it reads.
+ * `npm run build`, the published site, carries none: it reads what this account keeps for its own
+ * devices (ACW only), and otherwise the file this person set. `next dev` and `build:preview`, the
+ * ACW build being served, still carry the catalog under /data/, until the other has been checked on
+ * every device in use.
  */
 export const DEFINITIONS_INCLUDED = process.env.NEXT_PUBLIC_DEFINITIONS !== 'external';
 

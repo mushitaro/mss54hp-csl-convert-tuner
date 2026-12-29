@@ -44,27 +44,20 @@
  *
  * ## The three steps, and why they are three
  *
- * main's own `build` is `next build && build-id && gen-sw`. This runs it with the branding inserted
- * before the last step, and the order is not cosmetic:
- *
- *   1. `next build`      in main's worktree — main's own toolchain, main's own dependencies.
- *   2. `build-id`        in main's worktree — stamps `<count>.<sha>` into every document.
- *   3. `brand-preview`   over that export — S CSL TUNER, "— STAGING", the M ICON dev set, variant
+ *   1. `npm run build`   in main's worktree — whole, as GitHub Pages runs it, so what staging shows is
+ *                        what a push would publish: main's own build decides that the calibration
+ *                        definition stays out, and ends by checking that it did.
+ *   2. `brand-preview`   over that export — S CSL TUNER, "— STAGING", the M ICON dev set, variant
  *                        `staging` — then `check-branding` reads it back.
- *   4. `gen-sw`          in main's worktree — LAST, because it names the service worker's cache
- *                        after a hash of the export. Brand after it and the cache name describes
- *                        bytes that no longer exist: the next deploy differing only in branding
- *                        would share a cache name and be served the previous one's assets.
+ *   3. `gen-sw`          in main's worktree, AGAIN — it names the service worker's cache after a hash
+ *                        of the export, and step 2 has just changed the export. Without it the next
+ *                        deploy differing only in branding would share a cache name and be served the
+ *                        previous one's assets.
  *
- * Step 2 was missing until 2026-08-27, and the header is why: it said main's build was
- * `next build && gen-sw`, which was true of the main this script was written against and stopped
- * being true the moment `build-id.mjs` shipped. The decomposition then quietly dropped a step.
- *
- * Measured before the fix: ACW carried `383.9068dac` and staging carried no build id at all.
- * On the RELEASE CANDIDATE that is the worst place to lose it — the whole purpose of the URL is to
- * look at a specific commit on a phone, and without the stamp the phone cannot say which one it
- * has. Steps are read out of main's own `build` script rather than restated here for exactly this
- * reason: a decomposition that has to be kept in sync by hand will not be.
+ * Until 2026-12-29 this ran `next build` itself and then the rest of main's steps one by one, read out
+ * of main's `build` script. That went wrong twice: it dropped `build-id` when main gained it (measured
+ * 2026-08-27: staging carried no build id), and it would have put the definition on staging once
+ * main's build left it out.
  *
  * Nothing is written into main's tree except `out/`, which is gitignored.
  *
@@ -76,7 +69,7 @@
  * Usage: npm run deploy:staging
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** main's worktree. `git worktree add ../E46M3CSL_TuningTool-main main` if it is not there. */
@@ -126,34 +119,10 @@ if (existsSync(resolve(MAIN, 'functions'))) {
     process.exit(1);
 }
 
-// Everything main's own `build` runs after `next build`, taken FROM that script rather than
-// listed here — see the header. Branding goes in front of the last of them, which is gen-sw.
-const buildScript = JSON.parse(readFileSync(resolve(MAIN, 'package.json'), 'utf8')).scripts.build;
-const steps = buildScript.split('&&').map(part => part.trim())
-    .filter(part => part.startsWith('node '))
-    .map(part => part.replace(/^node\s+/, ''));
-if (!steps.length) {
-    console.error(`main's build script runs no node steps: ${buildScript}`);
-    console.error('That is either a real change to how main builds, or a parse failure here.');
-    console.error('Either way this script cannot reproduce it. Refusing.');
-    process.exit(1);
-}
-// The branding must land between the second-to-last step and the last one, and that only works
-// while the last one is the cache-namer. If main ever reorders its build, the failure would be
-// silent and would ship: a service worker whose cache name describes bytes that were rewritten
-// after it was computed, serving the previous deploy's assets to everyone who already had it.
-if (!steps[steps.length - 1].endsWith('gen-sw.mjs')) {
-    console.error(`main's build ends with ${steps[steps.length - 1]}, not gen-sw.mjs.`);
-    console.error('Branding has to happen before the step that hashes the export. Refusing.');
-    process.exit(1);
-}
-console.log(`main's build adds: ${steps.join(', ')}`);
-
-run('npx', ['next', 'build'], MAIN);
-for (const step of steps.slice(0, -1)) run('node', [resolve(MAIN, step)], MAIN);
+run('npm', ['run', 'build'], MAIN);
 run('node', [resolve('scripts', 'brand-preview.mjs'), resolve(MAIN, 'out'), VARIANT], process.cwd());
 run('node', [resolve('scripts', 'check-branding.mjs'), resolve(MAIN, 'out'), VARIANT], process.cwd());
-run('node', [resolve(MAIN, steps[steps.length - 1])], MAIN);
+run('node', [resolve(MAIN, 'scripts', 'gen-sw.mjs')], MAIN);
 // In MAIN, not here — see the header. Everything wrangler needs is on the command line, so it
 // wants no `wrangler.jsonc`, and finding none is the correct outcome rather than a missing step.
 // wrangler itself, and its login, are this worktree's (scripts/wrangler.mjs) — main has neither.
