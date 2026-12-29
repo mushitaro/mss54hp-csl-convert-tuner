@@ -513,8 +513,8 @@ and cruise ~1, which is what the load axis is in.
 
 **Not telemetry.** The buffer at `0xFFDA48` is filled on the first EGAS event and latched; every
 later event only increments byte 0. On a healthy car it reads 52 zero bytes for as long as you care
-to poll it. Read by `readEgasFreezeFrame` as a diagnostic, and by nothing else — the inertia run
-reads block 3 plus a RAM chunk instead. See `EgasMeasurement` in types.ts.
+to poll it. Nothing reads it any more: the inertia run reads block 3 plus a RAM chunk instead. The
+`EgasMeasurement` type in types.ts stays so that old sessions still open.
 
 ### RAM reads (control 0x06) as a live channel
 

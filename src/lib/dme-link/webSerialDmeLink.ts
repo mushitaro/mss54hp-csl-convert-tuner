@@ -1,5 +1,5 @@
 import {
-    DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
+    DmeLink, DmeIdentity, LiveMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
     TransferProgress, DmeLinkError, CancelledCause, FastReadGuard, ServiceBlockErasedCause, ServiceInfoUnverifiedCause,
     ServiceBlockDump, WriteOptions, WriteVerification,
 } from './types';
@@ -48,8 +48,8 @@ import {
 } from './ds2';
 import { decodeDataStand } from './identity';
 import {
-    STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK, EGAS_MEASUREMENT_BLOCK,
-    decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock, decodeEgasMeasurementBlock,
+    STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK,
+    decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock,
     UB_PLAUSIBLE,
 } from './liveValueBlocks';
 import { FieldDef } from './blockDecoder';
@@ -135,11 +135,10 @@ const ADAPT_RETRY_DELAY_MS = 300;
  */
 const LOG_TIMING_WINDOW_EXCHANGES = 256;
 /** DS2 selection -> payload bytes, for the blocks a log run can be made of. Sizing the timing
- *  window is the only thing that needs this, and it needs all three in one place. */
+ *  window is the only thing that needs this, and it needs both in one place. */
 const LIVE_BLOCK_LENGTHS: Record<number, number> = {
     [STANDARD_MEASUREMENT_BLOCK.selection]: STANDARD_MEASUREMENT_BLOCK.expectedLength,
     [OPERATING_MEASUREMENTS_BLOCK.selection]: OPERATING_MEASUREMENTS_BLOCK.expectedLength,
-    [EGAS_MEASUREMENT_BLOCK.selection]: EGAS_MEASUREMENT_BLOCK.expectedLength,
 };
 // Before an adaptation clear, and before reads that follow a failed write telegram, wait for the K-line to
 // fall silent so the echo read isn't
@@ -2226,7 +2225,7 @@ export class WebSerialDmeLink implements DmeLink {
             weight += w;
             weighted += w * bytes;
         }
-        const payload = weight > 0 ? weighted / weight : EGAS_MEASUREMENT_BLOCK.expectedLength;
+        const payload = weight > 0 ? weighted / weight : STANDARD_MEASUREMENT_BLOCK.expectedLength;
 
         this.timing.clearReport();
         this.timing.begin(LOG_TIMING_WINDOW_EXCHANGES, {
@@ -2423,10 +2422,6 @@ export class WebSerialDmeLink implements DmeLink {
         return (await this.reads()).block(OPERATING_MEASUREMENTS_BLOCK.selection, 'Operating measurement block read', TRIES.sample);
     }
 
-    async readEgasFreezeFrame(): Promise<EgasMeasurement> {
-        return this.withGate(() => this.readEgasFreezeFrameInner());
-    }
-
     async pollInertiaSample(): Promise<InertiaSample> {
         return this.withGate(() => this.pollInertiaSampleInner());
     }
@@ -2491,24 +2486,6 @@ export class WebSerialDmeLink implements DmeLink {
                 master: await read(master.address),
             };
         });
-    }
-
-    /**
-     * One exchange, one block, no fallback. Reads the latched EGAS freeze-frame.
-     *
-     * Nothing here polls: the buffer at `0xFFDA48` is written once per fault and then latched, so
-     * calling this twice returns the same bytes. It is kept as a diagnostic read.
-     *
-     * Repeated like block 3, and safe for the same reason: it is an idempotent read.
-     */
-    private async readEgasFreezeFrameInner(): Promise<EgasMeasurement> {
-        this.assertConnected();
-        if (this.startTime === 0) this.startTime = performance.now();
-
-        const payload = await (await this.reads()).block(EGAS_MEASUREMENT_BLOCK.selection, 'EGAS block (selection 83) read', TRIES.sample);
-        // No length assertion beyond the decoder's own. An all-zero 52 bytes is the NORMAL answer on
-        // a car that has never faulted, and throwing on it would turn a healthy result into an error.
-        return { time: (performance.now() - this.startTime) / 1000, ...decodeEgasMeasurementBlock(payload) };
     }
 
     /**

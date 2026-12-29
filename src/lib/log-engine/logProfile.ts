@@ -139,7 +139,6 @@ export const BLOCK_COST: Record<number, BlockCost> = {
      *  Absent from this table, `blockMs` returned 0 and the fallback priced itself 1 % too fast. */
     6: { selection: 6, payload: 83 },
     19: { selection: 19, payload: 90 },
-    83: { selection: 83, payload: 52 },
 };
 
 /**
