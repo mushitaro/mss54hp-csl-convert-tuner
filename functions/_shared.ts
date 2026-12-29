@@ -22,7 +22,7 @@ import { json } from './_owner-gate/owner';
 
 export interface Env {
     RUNS_DB: D1Database;
-    /** The gate's client secret on m3. Read by `_middleware.ts`, never here. */
+    /** The gate's client secret on m3. Read by `_middleware.ts`; api/definitions/handoff derives a key from it. */
     M3_CLIENT_SECRET?: string;
 }
 
