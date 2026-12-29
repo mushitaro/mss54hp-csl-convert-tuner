@@ -29,7 +29,7 @@ import { withDefaults, IDLE_TUNE_DEFAULTS, minDwellSamplesFor } from '../src/lib
 import { tuneIdleFeedforward, idleCensus, rejectSample } from '../src/lib/idle/tuner.ts';
 import { learnGain, defaultGainKgHPerNm } from '../src/lib/idle/gain.ts';
 import { LOG_PROFILES, expectedHz, idleTorqueAgrees, IDLE_TORQUE_TRUTH_GATE, IDLE_SURVEY_LANE_EVERY, LATCHED_BIT_LANE_EVERY } from '../src/lib/log-engine/logProfile.ts';
-import { evaluateIdlePreflight, LWS_RESERVE_BREAKPOINT_DEG } from '../src/lib/idle/preflight.ts';
+import { evaluateIdlePreflight, lwsReserveBreakpointDeg } from '../src/lib/idle/preflight.ts';
 import { IDLE_TORQUE_RAM_READ, AMBIENT_CHARGE_RAM_READ, IDLE_VANOS_RAM_READ, Mss54HpRamSignals,
     followedIntakeCamTargetDegKw } from '../src/lib/dme-link/ramMap.ts';
 
@@ -748,7 +748,7 @@ console.log('\n[the preflight verdict fires when it should, and blocks when it m
     // The steering angle, which is what makes the row above interpretable rather than just true.
     // The breakpoint is KL_MD_RES_LRW's own x[0], read from the binary as raw 11886 * 0.04375.
     check('the reserve breakpoint is KL_MD_RES_LRW x[0], not a number someone chose',
-        Math.abs(LWS_RESERVE_BREAKPOINT_DEG - 520.0125) < 1e-9, LWS_RESERVE_BREAKPOINT_DEG);
+        Math.abs(lwsReserveBreakpointDeg() - 520.0125) < 1e-9, lwsReserveBreakpointDeg());
     check('straight ahead passes', statusOf(run({ lwsLrw: 0 }), 'LWS_LRW') === 'ok');
     check('...and so does a hand resting a few degrees off centre',
         statusOf(run({ lwsLrw: -30 }), 'LWS_LRW') === 'ok');

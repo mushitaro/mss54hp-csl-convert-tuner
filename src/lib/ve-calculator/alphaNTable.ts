@@ -47,7 +47,7 @@
  */
 
 import { BinaryParser } from '@/lib/binary-engine/parser';
-import { addressOf } from '@/lib/material/addresses';
+import { addressOf, scalingOf } from '@/lib/material/addresses';
 import { findEcuItem } from '@/lib/ecu-items/catalog';
 
 /** `kf_rf_soll`'s own axes: the app has always assumed them rather than read them. */
@@ -132,7 +132,7 @@ export function readAlphaNTables(buffer: ArrayBuffer): AlphaNTables | null {
     const sollOpening: number[] = [];
     try {
         for (let i = 0; i < VE_X_N; i++) sollRpm.push(parser.getUint16(addressOf('kf_rf_soll', 'x') + i * 2));
-        for (let i = 0; i < VE_Y_N; i++) sollOpening.push(parser.getUint16(addressOf('kf_rf_soll', 'y') + i * 2) * 100 / 32768);
+        for (let i = 0; i < VE_Y_N; i++) sollOpening.push(scalingOf('kf_rf_soll', 'y').toPhysical(parser.getUint16(addressOf('kf_rf_soll', 'y') + i * 2)));
     } catch { return null; }
 
     const out: AlphaNTables = {

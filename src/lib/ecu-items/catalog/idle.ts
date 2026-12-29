@@ -1,6 +1,5 @@
 import type { EcuItemDef } from '../types';
-import { IDENTITY, divideBy, minus } from '../codec';
-import { addressOf } from '@/lib/material/addresses';
+import { constant, curve, map } from './item';
 
 /**
  * Idle-side items.
@@ -15,10 +14,9 @@ import { addressOf } from '@/lib/material/addresses';
  * Full narrative: docs/ecu-logic/30-idle-control.md and 40-fr-adaptation-bug.md.
  */
 export const IDLE_ITEMS: EcuItemDef[] = [
-    {
-        kind: 'constant', symbol: 'K_LFR_NSOLL_AC', get address() { return addressOf('K_LFR_NSOLL_AC'); }, bank: 'master',
+    constant('K_LFR_NSOLL_AC', {
         category: 'idle', label: 'IDLE A/C',
-        bits: 16, signed: false, units: 'rpm', scaling: IDENTITY,
+        units: 'rpm',
         description: {
             en: 'Idle target while the A/C compressor is engaged. Stock 870 rpm — which is also '
                 + 'what KL_LFR_NSOLL_GRUND already asks for at 50 °C and 80 °C, so once warm the '
@@ -27,39 +25,35 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + 'KL_LFR_NSOLL_GRUND の 50 °C / 80 °C も同じ 870 rpm なので、'
                 + '暖機後は引き上げ幅がゼロになり、ステップ負荷を制御器が丸ごと吸収させられる。',
         },
-    },
-    {
-        kind: 'curve', symbol: 'KL_LFR_NSOLL_GRUND', get address() { return addressOf('KL_LFR_NSOLL_GRUND'); }, bank: 'master',
+    }),
+    curve('KL_LFR_NSOLL_GRUND', {
         category: 'idle', label: 'IDLE TARGET',
         description: {
             en: 'Base idle target against coolant temperature. Stock 1050 / 920 / 870 / 870 rpm at '
                 + '-30 / 20 / 50 / 80 °C.',
             ja: '水温に対する基本アイドル目標。純正 −30/20/50/80 °C で 1050/920/870/870 rpm。',
         },
-        x: { get address() { return addressOf('KL_LFR_NSOLL_GRUND', 'x'); }, n: 4, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
-        values: { get address() { return addressOf('KL_LFR_NSOLL_GRUND', 'y'); }, n: 4, bits: 16, signed: false, units: 'rpm', scaling: IDENTITY },
-    },
-    {
-        kind: 'curve', symbol: 'KL_LFR_NSOLL_START', get address() { return addressOf('KL_LFR_NSOLL_START'); }, bank: 'master',
+        x: { units: '°C', label: 'TMOT' },
+        values: { units: 'rpm' },
+    }),
+    curve('KL_LFR_NSOLL_START', {
         category: 'idle', label: 'IDLE START',
         description: {
             en: 'Idle target during and just after start. Stock 1300 / 1100 / 950 rpm at -30 / 30 / 85 °C.',
             ja: '始動中・始動直後のアイドル目標。純正 −30/30/85 °C で 1300/1100/950 rpm。',
         },
-        x: { get address() { return addressOf('KL_LFR_NSOLL_START', 'x'); }, n: 3, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
-        values: { get address() { return addressOf('KL_LFR_NSOLL_START', 'y'); }, n: 3, bits: 16, signed: false, units: 'rpm', scaling: IDENTITY },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_TMOT_ADAPT', get address() { return addressOf('K_LFR_TMOT_ADAPT'); }, bank: 'master',
+        x: { units: '°C', label: 'TMOT' },
+        values: { units: 'rpm' },
+    }),
+    constant('K_LFR_TMOT_ADAPT', {
         category: 'idle', label: 'IDLE ADAPT TEMP',
-        bits: 8, signed: false, units: '°C', scaling: minus(48),
+        units: '°C',
         description: {
             en: 'Coolant temperature above which idle adaptation is allowed to run. Stock 70 °C.',
             ja: 'アイドル適応の実行を許可する水温。純正 70 °C。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_DMDADAPT_MAX', get address() { return addressOf('K_LFR_DMDADAPT_MAX'); }, bank: 'master',
+    }),
+    constant('K_LFR_DMDADAPT_MAX', {
         category: 'idle', label: 'IDLE ADAPT STEP',
         // X/10 signed, per the XDF. This read `divideBy(160)` unsigned until the idle autotune
         // needed the number to be right: 160 is what the two K_LFR_MDREG_* constants a few
@@ -67,18 +61,17 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         // than loud — the panel showed 0.0625 Nm for a step the calibration sets to 1.0, i.e. the
         // adaptation looked sixteen times weaker than it is, which is exactly the wrong direction
         // to be wrong in about the one confound the idle measurement has to be protected from.
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
+        units: 'Nm',
         description: {
             en: 'How far idle adaptation may travel in one phase. Stock 1.0 Nm — small enough that '
                 + 'the A/C-on and A/C-off integrators are always catching up after a compressor cycle.',
             ja: 'アイドル適応の 1 フェーズあたり移動量上限。純正 1.0 Nm。'
                 + 'A/C ON 用と OFF 用の積分器はコンプレッサ入切のたびに追随が遅れる。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LL_AKTIV_CONTROL', get address() { return addressOf('K_LL_AKTIV_CONTROL'); }, bank: 'slave',
+    }),
+    constant('K_LL_AKTIV_CONTROL', {
         category: 'idle', label: 'LLSYNC MASK',
-        bits: 8, signed: false, units: '', scaling: IDENTITY,
+        units: '',
         description: {
             en: 'Blocking mask for idle synchronisation. Stock 0xBF — bit 6, "block while the A/C '
                 + 'compressor is engaged", is CLEAR, so per-cylinder trim keeps being learned '
@@ -86,11 +79,10 @@ export const IDLE_ITEMS: EcuItemDef[] = [
             ja: 'アイドル同期のブロックマスク。純正 0xBF ＝ bit6「A/C コンプレッサ作動中はブロック」が'
                 + 'クリアされており、コンプレッサ外乱の最中も気筒別 ti 学習が走る。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_FR_T_ADAPT', get address() { return addressOf('K_FR_T_ADAPT'); }, bank: 'master',
+    }),
+    constant('K_FR_T_ADAPT', {
         category: 'idle', label: 'FR ADAPT LOCKOUT',
-        bits: 16, signed: false, units: 's', scaling: divideBy(100),
+        units: 's',
         description: {
             en: 'Filling-regulator adaptation lockout. READ THIS ONE CAREFULLY: what these two '
                 + 'bytes mean depends on the PROGRAM image, which is not in the partial BIN. '
@@ -103,7 +95,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '01 96 = Terra（プログラムが 0xE003 を 1 バイトで読むため実効 0x9600 = 384 s ＝適応がほぼ停止）。'
                 + '系統をまたいで値をコピーしてはいけない。',
         },
-    },
+    }),
 
     // --- the idle air feedforward, and the actuator map that realises it ----------------------
     //
@@ -118,8 +110,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     //
     // Both constants are surfaced so that reduction is checkable on the user's own binary rather
     // than inherited from the reference image.
-    {
-        kind: 'map', symbol: 'KF_LLR_QVS_GRUND', get address() { return addressOf('KF_LLR_QVS_GRUND'); }, bank: 'master',
+    map('KF_LLR_QVS_GRUND', {
         category: 'idle', label: 'IDLE AIR FF',
         description: {
             en: 'Idle air request against rpm and coolant, kg/h — the feedforward the idle valve '
@@ -133,12 +124,11 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '8bit x/2 で保存されるので 1 段 = 0.5 kg/h（暖機セルの 3.6 %）であり、'
                 + 'これが補正の分解能の下限になる。',
         },
-        x: { get address() { return addressOf('KF_LLR_QVS_GRUND', 'x'); }, n: 6, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { get address() { return addressOf('KF_LLR_QVS_GRUND', 'y'); }, n: 5, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
-        values: { get address() { return addressOf('KF_LLR_QVS_GRUND', 'z'); }, rows: 5, cols: 6, bits: 8, signed: false, units: 'kg/h', scaling: divideBy(2) },
-    },
-    {
-        kind: 'map', symbol: 'KF_LLS_TV', get address() { return addressOf('KF_LLS_TV'); }, bank: 'master',
+        x: { units: 'rpm', label: 'RPM' },
+        y: { units: '°C', label: 'TMOT' },
+        values: { units: 'kg/h' },
+    }),
+    map('KF_LLS_TV', {
         category: 'idle', label: 'IDLE VALVE DUTY',
         description: {
             en: 'Idle valve duty against rpm and requested air mass — the actuator model, not the '
@@ -151,14 +141,13 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '11 kg/h より下では空気要求に権限が無く、これが空気を減らす向きの補正のハード床になる。'
                 + 'BIN ごとに導出し直すこと。',
         },
-        x: { get address() { return addressOf('KF_LLS_TV', 'x'); }, n: 10, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { get address() { return addressOf('KF_LLS_TV', 'y'); }, n: 13, bits: 16, signed: false, units: 'kg/h', label: 'ML LL', scaling: divideBy(40) },
-        values: { get address() { return addressOf('KF_LLS_TV', 'z'); }, rows: 13, cols: 10, bits: 16, signed: false, units: '%', scaling: divideBy(50) },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLR_Q_MCS', get address() { return addressOf('K_LLR_Q_MCS'); }, bank: 'master',
+        x: { units: 'rpm', label: 'RPM' },
+        y: { units: 'kg/h', label: 'ML LL' },
+        values: { units: '%' },
+    }),
+    constant('K_LLR_Q_MCS', {
         category: 'idle', label: 'IDLE AIR OFFSET',
-        bits: 8, signed: false, units: 'kg/h', scaling: divideBy(2),
+        units: 'kg/h',
         description: {
             en: 'Flat offset added to the idle air request before the minimum clamp. Stock 0 — half '
                 + 'of why LLR_QSOLL equals KF_LLR_QVS_GRUND exactly. A non-zero value here would '
@@ -167,11 +156,10 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + 'LLR_QSOLL が KF_LLR_QVS_GRUND と厳密に一致する理由の半分。'
                 + 'ここが非ゼロだと、暖機後アイドルと一緒に冷間アイドルと暖機ランプも動く。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLR_QSOLL_MIN', get address() { return addressOf('K_LLR_QSOLL_MIN'); }, bank: 'master',
+    }),
+    constant('K_LLR_QSOLL_MIN', {
         category: 'idle', label: 'IDLE AIR MIN',
-        bits: 16, signed: false, units: 'kg/h', scaling: divideBy(256),
+        units: 'kg/h',
         description: {
             en: 'Lower clamp on the idle air request. Stock 0 — the other half of why the request '
                 + 'passes through unchanged. Note this clamp is NOT the floor that matters: the '
@@ -179,7 +167,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
             ja: 'アイドル空気要求の下限クランプ。純正 0 ——要求がそのまま通る理由のもう半分。'
                 + 'ただし実効的な床はこれではなく、KF_LLS_TV が応答しなくなる第 1 ブレークポイント。',
         },
-    },
+    }),
 
     // --- the two preconditions section 7.1 of csl_idle_control_from_code.md turns on -----------
     //
@@ -188,10 +176,9 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // loop when it is exceeded. They are read from the binary rather than quoted because the whole
     // point of that section is to replace quoted numbers with measured ones, and a threshold quoted
     // from a reference image is the same class of mistake as a value quoted from one.
-    {
-        kind: 'constant', symbol: 'K_LFR_EGAS_ABW', get address() { return addressOf('K_LFR_EGAS_ABW'); }, bank: 'master',
+    constant('K_LFR_EGAS_ABW', {
         category: 'idle', label: 'IDLE THROTTLE TOLERANCE',
-        bits: 16, signed: false, units: '%', scaling: divideBy(10),
+        units: '%',
         description: {
             en: 'How far actual throttle may sit from commanded before the idle governor leaves its '
                 + 'settled state. Past it, KF_LFR_DQI stops integrating and lfra_adapt stops '
@@ -203,11 +190,10 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '「動いていない制御器」を測っている。これは較正ではなくスロットルボディの学習状態で'
                 + 'あり、どちらの BIN にも答えは無い。だから何よりも先に実車で測る。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_FR_EDK_DIFF', get address() { return addressOf('K_FR_EDK_DIFF'); }, bank: 'master',
+    }),
+    constant('K_FR_EDK_DIFF', {
         category: 'idle', label: 'FR FREEZE TOLERANCE',
-        bits: 16, signed: false, units: '%', scaling: divideBy(10),
+        units: '%',
         description: {
             en: 'The same difference, at a wider threshold: past this the filling regulator freezes '
                 + 'FR_REG_I, which is a pure integrator with up to +/-20 % multiplicative authority '
@@ -217,7 +203,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + 'FR_REG_I はアイドル調速器と同じアクチュエータ上で最大 ±20 % の乗算権限を持つ純積分器で'
                 + 'ある。凍結側も追従側も安定で、その遷移だけが不安定。',
         },
-    },
+    }),
 
     // --- the LFR integrator: its resting point, and every clamp it can stop against -----------
     //
@@ -226,10 +212,9 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // recovered, so all three are surfaced and all three are treated as rails when reading a log:
     // a value that stops at 50 means something different from one that stops at 60 or 80, and
     // guessing which pair won would turn a diagnosis into a fabrication.
-    {
-        kind: 'constant', symbol: 'K_LFR_MDADAPT_OFFSET', get address() { return addressOf('K_LFR_MDADAPT_OFFSET'); }, bank: 'master',
+    constant('K_LFR_MDADAPT_OFFSET', {
         category: 'idle', label: 'IDLE I TARGET',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
+        units: 'Nm',
         description: {
             en: 'The offset idle adaptation integrates against, and therefore the value the governor '
                 + 'is DESIGNED to leave its I term resting at: minus this, i.e. -7.0 Nm stock, '
@@ -244,31 +229,28 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '正しく較正されたエンジンを 7 Nm 不足と判定する。アイドルではそれは要求全体より多い空気量。'
                 + '根拠: funktionsrahmen-only（FUN_000259de は復元文 0 件）。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_MD_REG_MIN', get address() { return addressOf('K_LFR_MD_REG_MIN'); }, bank: 'master',
+    }),
+    constant('K_LFR_MD_REG_MIN', {
         category: 'idle', label: 'IDLE I MIN',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
+        units: 'Nm',
         description: {
             en: 'Outer lower clamp on MD_LLRI. Stock -80 Nm. A log that sits here is not a '
                 + 'measurement of anything: the integrator ran out of authority.',
             ja: 'MD_LLRI の外側下限クランプ。純正 −80 Nm。ここに張り付いたログは測定値ではない'
                 + '（積分器が権限を使い切っている）。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_MD_REG_MAX', get address() { return addressOf('K_LFR_MD_REG_MAX'); }, bank: 'master',
+    }),
+    constant('K_LFR_MD_REG_MAX', {
         category: 'idle', label: 'IDLE I MAX',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
+        units: 'Nm',
         description: {
             en: 'Outer upper clamp on MD_LLRI. Stock +120 Nm.',
             ja: 'MD_LLRI の外側上限クランプ。純正 +120 Nm。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_MDREG_MIN', get address() { return addressOf('K_LFR_MDREG_MIN'); }, bank: 'master',
+    }),
+    constant('K_LFR_MDREG_MIN', {
         category: 'idle', label: 'IDLE REG MIN',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
+        units: 'Nm',
         description: {
             en: 'Inner lower clamp on the governor output. Stock -60 Nm — inside the -80 above, so '
                 + 'if MD_LLRI appears to top out near 60 it is this one, not that one. Which pair '
@@ -277,20 +259,18 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + 'MD_LLRI が 60 付近で頭打ちに見えたらこちらが効いている。'
                 + 'どちらの組が先に適用されるかはバイナリから復元できていない。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_MDREG_MAX', get address() { return addressOf('K_LFR_MDREG_MAX'); }, bank: 'master',
+    }),
+    constant('K_LFR_MDREG_MAX', {
         category: 'idle', label: 'IDLE REG MAX',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
+        units: 'Nm',
         description: {
             en: 'Inner upper clamp on the governor output. Stock +60 Nm.',
             ja: '調速器出力の内側上限クランプ。純正 +60 Nm。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_ED_MDREG_MIN', get address() { return addressOf('K_LFR_ED_MDREG_MIN'); }, bank: 'master',
+    }),
+    constant('K_LFR_ED_MDREG_MIN', {
         category: 'idle', label: 'IDLE ED MIN',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
+        units: 'Nm',
         description: {
             en: 'A THIRD lower clamp, on the idle diagnostic path. Stock -50 Nm. Surfaced only so a '
                 + 'log that stops at 50 rather than 60 or 80 is legible instead of baffling; which '
@@ -299,22 +279,20 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + 'ログが 60 でも 80 でもなく 50 で止まったときに読み解けるようにするためだけに出している。'
                 + 'どの関数が適用するかは未特定。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_ED_MDREG_MAX', get address() { return addressOf('K_LFR_ED_MDREG_MAX'); }, bank: 'master',
+    }),
+    constant('K_LFR_ED_MDREG_MAX', {
         category: 'idle', label: 'IDLE ED MAX',
-        bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
+        units: 'Nm',
         description: {
             en: 'The third upper clamp. Stock +50 Nm.',
             ja: '3 組目の上限クランプ。純正 +50 Nm。',
         },
-    },
+    }),
 
     // --- idle valve rails, and the voltage correction that is switched off in this calibration -
-    {
-        kind: 'constant', symbol: 'K_LLS_TV_MIN', get address() { return addressOf('K_LLS_TV_MIN'); }, bank: 'master',
+    constant('K_LLS_TV_MIN', {
         category: 'idle', label: 'DUTY MIN',
-        bits: 16, signed: false, units: '%', scaling: divideBy(50),
+        units: '%',
         description: {
             en: 'Lower duty rail in normal running. Stock 14.0 % — the same value the whole first '
                 + 'row of KF_LLS_TV holds, which is what makes 11 kg/h the point below which the '
@@ -322,20 +300,18 @@ export const IDLE_ITEMS: EcuItemDef[] = [
             ja: '通常運転時のデューティ下限レール。純正 14.0 % ——KF_LLS_TV の第 1 行全体と同じ値で、'
                 + 'これが「11 kg/h より下では空気要求が効かなくなる」根拠。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLS_TV_MAX', get address() { return addressOf('K_LLS_TV_MAX'); }, bank: 'master',
+    }),
+    constant('K_LLS_TV_MAX', {
         category: 'idle', label: 'DUTY MAX',
-        bits: 16, signed: false, units: '%', scaling: divideBy(50),
+        units: '%',
         description: {
             en: 'Upper duty rail in normal running. Stock 97.0 %.',
             ja: '通常運転時のデューティ上限レール。純正 97.0 %。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLS_TV_NOTLAUF_MIN', get address() { return addressOf('K_LLS_TV_NOTLAUF_MIN'); }, bank: 'master',
+    }),
+    constant('K_LLS_TV_NOTLAUF_MIN', {
         category: 'idle', label: 'DUTY LIMP MIN',
-        bits: 16, signed: false, units: '%', scaling: divideBy(50),
+        units: '%',
         description: {
             en: 'Lower duty rail on the limp-home branch (LLS_ST & 0x40). Stock 3.0 %. Read this the '
                 + 'right way round: a logged duty of 3.0 % does NOT mean "not at a rail", it means '
@@ -344,38 +320,34 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '読み違えないこと ——ログの 3.0 % は「レールではない」ではなく'
                 + '「アイドル弁が非常運転に入っていてマップが参照されていない」を意味する。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLS_TV_NOTLAUF_MAX', get address() { return addressOf('K_LLS_TV_NOTLAUF_MAX'); }, bank: 'master',
+    }),
+    constant('K_LLS_TV_NOTLAUF_MAX', {
         category: 'idle', label: 'DUTY LIMP MAX',
-        bits: 16, signed: false, units: '%', scaling: divideBy(50),
+        units: '%',
         description: {
             en: 'Upper duty rail on the limp-home branch. Stock 75.0 %, same caveat as the min.',
             ja: '非常運転枝のデューティ上限レール。純正 75.0 %。下限と同じ注意。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLS_TV_DREHPUNKT', get address() { return addressOf('K_LLS_TV_DREHPUNKT'); }, bank: 'master',
+    }),
+    constant('K_LLS_TV_DREHPUNKT', {
         category: 'idle', label: 'DUTY PIVOT',
-        bits: 16, signed: false, units: '%', scaling: divideBy(50),
+        units: '%',
         description: {
             en: 'Pivot the battery-voltage correction see-saws about. Stock 30.08 % — and inert, '
                 + 'because the curve it multiplies is all zeros (see KL_LLS_UB_KORR).',
             ja: '電池電圧補正がシーソーする支点。純正 30.08 % ——ただし相方のカーブが全ゼロなので'
                 + '実質的に効いていない（KL_LLS_UB_KORR を参照）。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LLS_TAU2', get address() { return addressOf('K_LLS_TAU2'); }, bank: 'master',
+    }),
+    constant('K_LLS_TAU2', {
         category: 'idle', label: 'DUTY FILTER',
-        bits: 8, signed: false, units: '', scaling: IDENTITY,
+        units: '',
         description: {
             en: 'PT1 coefficient the blended duty is filtered with before the rails. Stock 32.',
             ja: 'レール適用前にブレンド後デューティへ掛かる PT1 係数。純正 32。',
         },
-    },
-    {
-        kind: 'curve', symbol: 'KL_LLS_UB_KORR', get address() { return addressOf('KL_LLS_UB_KORR'); }, bank: 'master',
+    }),
+    curve('KL_LLS_UB_KORR', {
         category: 'idle', label: 'DUTY VOLT CORR',
         description: {
             en: 'Battery-voltage correction on the idle valve duty. ALL FIVE POINTS ARE ZERO in this '
@@ -388,9 +360,9 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '逆向きに重要: 電圧が動けば同じデューティで通る空気量が実際に変わるので、'
                 + '電気負荷はフィードフォワードから見えない外乱になる。',
         },
-        x: { get address() { return addressOf('KL_LLS_UB_KORR', 'x'); }, n: 5, bits: 8, signed: false, units: 'V', label: 'UB', scaling: divideBy(10) },
-        values: { get address() { return addressOf('KL_LLS_UB_KORR', 'y'); }, n: 5, bits: 8, signed: false, units: '', scaling: divideBy(256) },
-    },
+        x: { units: 'V', label: 'UB' },
+        values: { units: '' },
+    }),
 
     // --- The VANOS hydraulic-confirmation latch ------------------------------------------------
     //
@@ -408,10 +380,9 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // So bit 3 sets only while the intake cam is at or below 55.0 degKW. Warm idle commands
     // K_EVAN1_SOLL_MAX = 60.0 degKW — the mechanical stop — so the only window in which the latch
     // can ever arm is the 52.5 degKW command just after start.
-    {
-        kind: 'constant', symbol: 'K_EVAN1_SOLL_MAX', get address() { return addressOf('K_EVAN1_SOLL_MAX'); }, bank: 'slave',
+    constant('K_EVAN1_SOLL_MAX', {
         category: 'idle', label: 'VANOS INTAKE TARGET MAX',
-        bits: 16, signed: false, units: '°KW', scaling: divideBy(10),
+        units: '°KW',
         description: {
             en: 'The upper clamp on the intake cam target, and the angle warm idle actually commands: '
                 + 'the mechanical stop. A healthy car reads EVAN1_IST here. Reading 52.5 instead means '
@@ -421,11 +392,10 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '健全な車は EVAN1_IST がここを示す。52.5 を示していれば油圧確認ラッチが一度も成立しておらず、'
                 + '目標は K_EVAN1_DRUCK に 7.5 degKW 離れたまま固定されている。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_EVAN1_DRUCK', get address() { return addressOf('K_EVAN1_DRUCK'); }, bank: 'slave',
+    }),
+    constant('K_EVAN1_DRUCK', {
         category: 'idle', label: 'VANOS PRESSURE-CHECK TARGET',
-        bits: 16, signed: false, units: '°KW', scaling: divideBy(10),
+        units: '°KW',
         description: {
             en: 'Where the intake cam is commanded until the oil-pressure latch arms — and where it '
                 + 'stays forever if the latch never does. Do NOT raise it towards 60.0 to "fix" a car '
@@ -436,11 +406,10 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + 'いけない —— ラッチは EVAN1_IST_FILT をこの値＋ヒステリシスと比較するので、'
                 + '上げると健全な車まで成立しなくなる。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_EVAN1_DRUCK_HYS', get address() { return addressOf('K_EVAN1_DRUCK_HYS'); }, bank: 'slave',
+    }),
+    constant('K_EVAN1_DRUCK_HYS', {
         category: 'idle', label: 'VANOS PRESSURE-CHECK HYSTERESIS',
-        bits: 16, signed: false, units: '°KW', scaling: divideBy(10),
+        units: '°KW',
         description: {
             en: 'Added to K_EVAN1_DRUCK to form the latch threshold, so the threshold is derived here '
                 + 'rather than written down. Raising it lets a sluggish VANOS arm the latch, which is '
@@ -449,5 +418,5 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '上げれば渋い VANOS でもラッチが成立するようになるが、それは修理ではない —— '
                 + '油圧が確立していないのに確立したと DME に告げる行為である。',
         },
-    },
+    }),
 ];

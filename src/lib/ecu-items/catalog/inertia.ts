@@ -1,6 +1,5 @@
 import type { EcuItemDef } from '../types';
-import { IDENTITY, divideBy, multiplyBy, reciprocal } from '../codec';
-import { addressOf } from '@/lib/material/addresses';
+import { constant, curve, map, series } from './item';
 
 /**
  * Items whose calibration depends on engine rotational inertia — the flywheel set.
@@ -30,10 +29,9 @@ import { addressOf } from '@/lib/material/addresses';
  */
 export const INERTIA_ITEMS: EcuItemDef[] = [
     // --- The inertia constants themselves -------------------------------------------------------
-    {
-        kind: 'constant', symbol: 'K_SMG_J_MOTOR', get address() { return addressOf('K_SMG_J_MOTOR'); }, bank: 'slave',
+    constant('K_SMG_J_MOTOR', {
         category: 'inertia', label: 'SMG J MOTOR',
-        bits: 8, signed: false, units: 'Nms²', scaling: divideBy(128),
+        units: 'Nms²',
         description: {
             en: 'The CEILING on the SMG speed regulator\'s commanded slew rate: min(demand, T / this) '
                 + 'at slave 0x0383A4/0x0383AE. It is NOT the rev-matching feedforward\'s inertia — that '
@@ -60,16 +58,15 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '純正 0.25 は意図的に保守的で、較正の他の部分はその平滑化を前提にしている。'
                 + '刻み 0.0078 — なお 0.20 は表現不能で、raw 26 は 0.2031。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_MD_J_MOTOR', get address() { return addressOf('K_MD_J_MOTOR'); }, bank: 'master',
+    }),
+    constant('K_MD_J_MOTOR', {
         category: 'inertia', label: 'MD J MOTOR',
         // 16-bit, confirmed against the bytes: 0x9554 holds `00 48`, i.e. raw 72 big-endian across
         // two bytes. Reading it as 8-bit lands on the high byte and returns a clean, plausible 0 —
         // which then makes every effective-inertia ratio come out at exactly 1.0 and the whole
         // in-gear correction quietly disappear. It shares its X/268 scaling with KL_MD_JFZ_GANG
         // below, which is also 16-bit; that pairing is the corroboration.
-        bits: 16, signed: false, units: 'Nms²', scaling: divideBy(268),
+        units: 'Nms²',
         description: {
             en: 'The Momentenmanager engine inertia. Stock 0.2687 — a different unit system from '
                 + 'K_SMG_J_MOTOR, so compare ratios and not raw values. TWO consumers, and they behave '
@@ -91,9 +88,8 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '1 パスのみで、種は K_MD_NBEGR_MIN = 90 Nm で上方クランプされ、'
                 + 'N や低いギアでは負荷トルクがそこに届かない。',
         },
-    },
-    {
-        kind: 'curve', symbol: 'KL_SMG_MOT_J_MOTOR', get address() { return addressOf('KL_SMG_MOT_J_MOTOR'); }, bank: 'slave',
+    }),
+    curve('KL_SMG_MOT_J_MOTOR', {
         category: 'inertia', label: 'SMG J CURVE',
         description: {
             en: 'The inertia the SMG rev-matching feedforward actually uses — the partner of '
@@ -121,13 +117,12 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '測定値ではなくチューニング曲線。**変更しない**は既定のままだが、'
                 + '理由は「機構が未回収だから」ではなく「相互作用する 2 つ目のつまみだから」。',
         },
-        x: { get address() { return addressOf('KL_SMG_MOT_J_MOTOR', 'x'); }, n: 3, bits: 8, signed: false, units: 'rpm', label: 'N ZIEL', scaling: multiplyBy(40) },
-        values: { get address() { return addressOf('KL_SMG_MOT_J_MOTOR', 'y'); }, n: 3, bits: 8, signed: false, units: 'Nms²', scaling: divideBy(128) },
-    },
+        x: { units: 'rpm', label: 'N ZIEL' },
+        values: { units: 'Nms²' },
+    }),
 
     // --- Driveline reference: what turns r into r_eff(gear) --------------------------------------
-    {
-        kind: 'curve', symbol: 'KL_MD_JFZ_GANG', get address() { return addressOf('KL_MD_JFZ_GANG'); }, bank: 'master',
+    curve('KL_MD_JFZ_GANG', {
         category: 'inertia', label: 'JFZ GANG',
         description: {
             en: 'Vehicle inertia referred to the crankshaft, per gear — BMW\'s own numbers. Stock '
@@ -149,26 +144,25 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '全ギアで J_vehicle が J_engine より桁で大きいため、フライホイールを 20 % 軽くしても'
                 + '実効慣性は 1 速で 5 %、6 速では 0.4 % しか動かない。',
         },
-        x: { get address() { return addressOf('KL_MD_JFZ_GANG', 'x'); }, n: 8, bits: 16, signed: false, units: '', label: 'GEAR', scaling: IDENTITY },
-        values: { get address() { return addressOf('KL_MD_JFZ_GANG', 'y'); }, n: 8, bits: 16, signed: false, units: 'Nms²', scaling: divideBy(268) },
-    },
-    {
-        kind: 'constant', symbol: 'K_SMG_I_HA', get address() { return addressOf('K_SMG_I_HA'); }, bank: 'slave',
+        x: { units: '', label: 'GEAR' },
+        values: { units: 'Nms²' },
+    }),
+    constant('K_SMG_I_HA', {
         category: 'inertia', label: 'I HA',
-        bits: 8, signed: false, units: '', scaling: divideBy(60),
+        units: '',
         description: {
             en: 'Final drive ratio. Stock 3.6333. Read only — with the gear ratios and the dynamic '
                 + 'wheel radius it lets KL_MD_JFZ_GANG be sanity-checked against physics.',
             ja: 'ファイナルギア比。純正 3.6333。読み取り専用 — ギア比と動的タイヤ半径と合わせると、'
                 + 'KL_MD_JFZ_GANG を物理計算で検算できる。',
         },
-    },
-    {
-        kind: 'series', symbol: 'K_SMG_I_GANG', get address() { return addressOf('K_SMG_I_GANG_1'); }, bank: 'slave',
+    }),
+    series('K_SMG_I_GANG_1', {
+        symbol: 'K_SMG_I_GANG',
         category: 'inertia', label: 'I GANG',
         indexLabel: 'gear',
         indexNames: ['1st', '2nd', '3rd', '4th', '5th', '6th'],
-        values: { get address() { return addressOf('K_SMG_I_GANG_1'); }, n: 6, bits: 8, signed: false, units: '', scaling: divideBy(60) },
+        values: { units: '' },
         description: {
             en: 'Gearbox ratios, one byte each, stock 4.2333 / 2.5333 / 1.6667 / 1.2333 / 1.0 / '
                 + '0.8333. Six consecutive constants in the XDF rather than a table; grouped here '
@@ -176,24 +170,22 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
             ja: 'ギア比（各 1 バイト）。純正 4.2333 / 2.5333 / 1.6667 / 1.2333 / 1.0 / 0.8333。'
                 + 'XDF では 6 個の独立した定数だが、常にまとめて読むのでここでは 1 項目にしてある。読み取り専用。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_SMG_R_RAD_DYN', get address() { return addressOf('K_SMG_R_RAD_DYN'); }, bank: 'slave',
+    }),
+    constant('K_SMG_R_RAD_DYN', {
         category: 'inertia', label: 'R RAD DYN',
-        bits: 16, signed: false, units: 'mm', scaling: divideBy(10),
+        units: 'mm',
         description: {
             en: 'Dynamic rolling radius, stock 307 mm. Read only here. Note it sits two bytes above '
                 + 'K_SMG_J_MOTOR — the easiest address in this catalog to hit by mistake.',
             ja: '動的タイヤ半径。純正 307 mm。ここでは読み取り専用。'
                 + '**K_SMG_J_MOTOR のすぐ隣（+2）** — この表で最も誤爆しやすいアドレス。',
         },
-    },
+    }),
 
     // --- Class A: the engine alone is the plant --------------------------------------------------
-    {
-        kind: 'constant', symbol: 'K_LFR_TAU_IA1', get address() { return addressOf('K_LFR_TAU_IA1'); }, bank: 'master',
+    constant('K_LFR_TAU_IA1', {
         category: 'inertia', label: 'LFR TAU IA1',
-        bits: 8, signed: false, units: 's', scaling: reciprocal(5.12),
+        units: 's',
         description: {
             en: 'NOT the idle controller integrator constant — that rate lives in KF_LFR_DQI '
                 + '(on the master). This is the decay constant applied to the idle I term in '
@@ -214,11 +206,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + 'アクセルオフ後の回転の張り付きは EGAS／ダッシュポット系の挙動でこれではない。'
                 + '**読むために置いてあり、書くためではない。**',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_TAU_IA2_KKS', get address() { return addressOf('K_LFR_TAU_IA2_KKS'); }, bank: 'master',
+    }),
+    constant('K_LFR_TAU_IA2_KKS', {
         category: 'inertia', label: 'LFR TAU IA2 KKS',
-        bits: 8, signed: false, units: 's', scaling: reciprocal(5.12),
+        units: 's',
         description: {
             en: 'The idle I-term handover constant used BELOW 2 km/h — not a clutch signal. The '
                 + 'selector is S_KRAFTSCHLUSS (0xFF80BB, tested at lfr_calc 0x026CE8), and on an SMG car '
@@ -242,11 +233,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '暖機時の LFR_MDI は約 −7.0 Nm なので、保持値へ動かすとトルク要求は**上がる**。'
                 + '純正 0.0201 s は raw 255 で既に最速端。書いても得るものが無い。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_LFR_TAU_IA2_KS', get address() { return addressOf('K_LFR_TAU_IA2_KS'); }, bank: 'master',
+    }),
+    constant('K_LFR_TAU_IA2_KS', {
         category: 'inertia', label: 'LFR TAU IA2 KS',
-        bits: 8, signed: false, units: 's', scaling: reciprocal(5.12),
+        units: 's',
         description: {
             en: 'The ABOVE-2 km/h counterpart, stock 0.32 s. Not a change target, and — correcting an '
                 + 'earlier note here — not evidence that K_LFR_TAU_IA2_KKS is an outlier. The pair is '
@@ -262,9 +252,8 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + 'ドライブライン屋ならそう振るし、逆なら不合理 — '
                 + '**コードを否定するのではなく裏付ける形状テスト**である。',
         },
-    },
-    {
-        kind: 'curve', symbol: 'KL_LFR_TZ_NEG', get address() { return addressOf('KL_LFR_TZ_NEG'); }, bank: 'master',
+    }),
+    curve('KL_LFR_TZ_NEG', {
         category: 'inertia', label: 'LFR TZ NEG',
         description: {
             en: 'Idle ignition retard authority in the rev-DOWN direction. Stock: all sixteen points '
@@ -293,11 +282,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '機構は端から端まで code-confirmed（lfr_calc 0x026A4C/0x026A6A）。'
                 + '以前の xref-only 評価は stmts=0 の罠であって本当の欠落ではなかった。',
         },
-        x: { get address() { return addressOf('KL_LFR_TZ_NEG', 'x'); }, n: 16, bits: 16, signed: false, units: 'rpm', label: 'N ERROR', scaling: { math: '-X', toPhysical: r => -r, toRaw: v => -v } },
-        values: { get address() { return addressOf('KL_LFR_TZ_NEG', 'y'); }, n: 16, bits: 16, signed: false, units: 'Nm', scaling: divideBy(80) },
-    },
-    {
-        kind: 'curve', symbol: 'KL_MD_RES_LRW', get address() { return addressOf('KL_MD_RES_LRW'); }, bank: 'master',
+        x: { units: 'rpm', label: 'N ERROR' },
+        values: { units: 'Nm' },
+    }),
+    curve('KL_MD_RES_LRW', {
         category: 'inertia', label: 'MD RES LRW',
         description: {
             en: 'Torque reserve held against POWER-STEERING PUMP LOAD AT THE STEERING END STOPS, and '
@@ -330,11 +318,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + 'MD_TZ_RED には入らないので、点火はリザーブが渡した分しか取り返せない — '
                 + '上は 3.0 Nm 止まり、下は上限なし。',
         },
-        x: { get address() { return addressOf('KL_MD_RES_LRW', 'x'); }, n: 4, bits: 16, signed: false, units: '°', label: 'STEER', scaling: { math: 'X*0.04375', toPhysical: r => r * 0.04375, toRaw: v => v / 0.04375 } },
-        values: { get address() { return addressOf('KL_MD_RES_LRW', 'y'); }, n: 4, bits: 16, signed: false, units: 'Nm', scaling: divideBy(10) },
-    },
-    {
-        kind: 'curve', symbol: 'KL_LFR_DQP_POS', get address() { return addressOf('KL_LFR_DQP_POS'); }, bank: 'master',
+        x: { units: '°', label: 'STEER' },
+        values: { units: 'Nm' },
+    }),
+    curve('KL_LFR_DQP_POS', {
         category: 'inertia', label: 'LFR DQP POS',
         description: {
             en: 'Idle proportional term against speed error. The axis is LFR_DN = LLR_N_SOLL - N, so '
@@ -363,11 +350,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '**走行中は効かない**。**2 セルだけ埋めないこと**: index 3 を 0.0 のまま残すと '
                 + '40–60 rpm に**負ゲイン帯**ができる。index 1–11 をまとめて書くか、触らないか。',
         },
-        x: { get address() { return addressOf('KL_LFR_DQP_POS', 'x'); }, n: 16, bits: 16, signed: false, units: 'rpm', label: 'N ERROR', scaling: IDENTITY },
-        values: { get address() { return addressOf('KL_LFR_DQP_POS', 'y'); }, n: 16, bits: 16, signed: false, units: 'Nm', scaling: divideBy(80) },
-    },
-    {
-        kind: 'curve', symbol: 'KL_SA_N40_GANG', get address() { return addressOf('KL_SA_N40_GANG'); }, bank: 'slave',
+        x: { units: 'rpm', label: 'N ERROR' },
+        values: { units: 'Nm' },
+    }),
+    curve('KL_SA_N40_GANG', {
         category: 'inertia', label: 'SA N40 GANG',
         description: {
             en: 'ONE TERM of the overrun fuel-cut speed threshold, per gear — not the threshold. '
@@ -397,11 +383,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '帯域は変わらない**。帯域を動かすのは KL_SA_N40_HYS_GANG だけ。'
                 + '**40 rpm 刻みなので 390 は書けない。**',
         },
-        x: { get address() { return addressOf('KL_SA_N40_GANG', 'x'); }, n: 8, bits: 8, signed: false, units: '', label: 'GEAR', scaling: IDENTITY },
-        values: { get address() { return addressOf('KL_SA_N40_GANG', 'y'); }, n: 8, bits: 8, signed: false, units: 'rpm', scaling: multiplyBy(40) },
-    },
-    {
-        kind: 'curve', symbol: 'KL_SA_N40_HYS_GANG', get address() { return addressOf('KL_SA_N40_HYS_GANG'); }, bank: 'slave',
+        x: { units: '', label: 'GEAR' },
+        values: { units: 'rpm' },
+    }),
+    curve('KL_SA_N40_HYS_GANG', {
         category: 'inertia', label: 'SA N40 HYS',
         description: {
             en: 'Hysteresis on the above, per gear, and the ONLY term that changes the band width. '
@@ -412,13 +397,12 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + 'value and the proposal is silently dropped.',
             ja: '上のヒステリシス（ギア別）。純正 index 0 は 120 rpm。同じ理由で同時に動かす。同じく 40 rpm 刻み。',
         },
-        x: { get address() { return addressOf('KL_SA_N40_HYS_GANG', 'x'); }, n: 8, bits: 8, signed: false, units: '', label: 'GEAR', scaling: IDENTITY },
-        values: { get address() { return addressOf('KL_SA_N40_HYS_GANG', 'y'); }, n: 8, bits: 8, signed: false, units: 'rpm', scaling: multiplyBy(40) },
-    },
-    {
-        kind: 'constant', symbol: 'K_WE_DN40_HARD', get address() { return addressOf('K_WE_DN40_HARD'); }, bank: 'slave',
+        x: { units: '', label: 'GEAR' },
+        values: { units: 'rpm' },
+    }),
+    constant('K_WE_DN40_HARD', {
         category: 'inertia', label: 'WE DN40 HARD',
-        bits: 8, signed: true, units: 'rpm/s', scaling: multiplyBy(40),
+        units: 'rpm/s',
         description: {
             en: 'Speed-gradient threshold splitting the hard and soft fuel-cut reinstatement paths. '
                 + 'Stock -5000 rpm/s. DO NOT plan around moving it: the field is a signed byte at '
@@ -428,11 +412,10 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '**動かす前提で計画を立てないこと**: 8 bit 符号付き × 40 なので下限は −5120 で、'
                 + '純正は既にその 1 段手前にある。「−8000 にする」という助言は**物理的に書き込めない**。',
         },
-    },
-    {
-        kind: 'constant', symbol: 'K_N_TAU_DN', get address() { return addressOf('K_N_TAU_DN'); }, bank: 'master',
+    }),
+    constant('K_N_TAU_DN', {
         category: 'inertia', label: 'N TAU DN',
-        bits: 8, signed: false, units: 's', scaling: reciprocal(2.56),
+        units: 's',
         description: {
             en: 'PT1 time constant on the filtered speed gradient D_N_GEFILTERT. Stock 0.0985 s. '
                 + 'NOT an inertia term — nothing in the filter contains J, and none of the lags around '
@@ -459,9 +442,8 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '**燃料カットが使う D_N40 には効かない** — n_calc は 0x01893E で '
                 + 'D_N_SEGMENT（0xFF805A）を生で読む。逆数スケーリング。',
         },
-    },
-    {
-        kind: 'curve', symbol: 'KL_DYN_TZ_DBGR', get address() { return addressOf('KL_DYN_TZ_DBGR'); }, bank: 'master',
+    }),
+    curve('KL_DYN_TZ_DBGR', {
         category: 'inertia', label: 'DYN TZ DBGR',
         description: {
             en: 'Transient ignition retard against engine speed. Stock -3 at 2000 rpm falling to -12 '
@@ -488,13 +470,12 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '過渡応答が目的なら K_TZ_ZWB_DYN_DBGR（master）が'
                 + '深さにも保持にも触らずに解放テールだけを短くする。',
         },
-        x: { get address() { return addressOf('KL_DYN_TZ_DBGR', 'x'); }, n: 10, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        values: { get address() { return addressOf('KL_DYN_TZ_DBGR', 'y'); }, n: 10, bits: 16, signed: true, units: '°KW', scaling: divideBy(10) },
-    },
-    {
-        kind: 'constant', symbol: 'K_SMG_N_ZIEL_ABWUERG', get address() { return addressOf('K_SMG_N_ZIEL_ABWUERG'); }, bank: 'slave',
+        x: { units: 'rpm', label: 'RPM' },
+        values: { units: '°KW' },
+    }),
+    constant('K_SMG_N_ZIEL_ABWUERG', {
         category: 'inertia', label: 'SMG N ABWUERG',
-        bits: 8, signed: false, units: 'rpm', scaling: multiplyBy(40),
+        units: 'rpm',
         description: {
             en: 'SMG anti-stall target speed. Stock 1200 rpm, 40 rpm quantised. Consumed by '
                 + 'smg_anti_stall_handler -> smg_engine_speed_controller_step, a closed-loop regulator '
@@ -518,9 +499,8 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '**数字は生き残り導出だけが死ぬ**。上げたときの実リスクは「発進の回転が上がる」ではなく'
                 + '（発進は別ハンドラ）、**再係合が 120 rpm 高い回転から始まりクラッチ滑りエネルギーが増える**こと。',
         },
-    },
-    {
-        kind: 'curve', symbol: 'KL_SA_N40_DN40', get address() { return addressOf('KL_SA_N40_DN40'); }, bank: 'slave',
+    }),
+    curve('KL_SA_N40_DN40', {
         category: 'inertia', label: 'SA N40 DN40',
         description: {
             en: 'Fuel-cut speed limit raised by how fast the engine is decelerating — the look-ahead '
@@ -534,17 +514,17 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '**最後に、単独で動かすこと** — 軸を動かすと隣接セルの意味が全部変わるため、'
                 + '他の変更と同じフラッシュに混ぜると原因が追えなくなる。',
         },
-        x: { get address() { return addressOf('KL_SA_N40_DN40', 'x'); }, n: 4, bits: 8, signed: false, units: 'rpm/s', label: 'DN40', scaling: multiplyBy(-40) },
-        values: { get address() { return addressOf('KL_SA_N40_DN40', 'y'); }, n: 4, bits: 8, signed: false, units: 'rpm', scaling: multiplyBy(40) },
-    },
+        x: { units: 'rpm/s', label: 'DN40' },
+        values: { units: 'rpm' },
+    }),
 
     // --- Class B: engine plus vehicle. Correction goes on the GEAR axis. -------------------------
-    {
-        kind: 'series', symbol: 'KL_MD_LS_W_GANG', get address() { return addressOf('KL_MD_LS_W_GANG', 'y'); }, bank: 'master',
+    series('KL_MD_LS_W_GANG', {
+        axis: 'y',
         category: 'inertia', label: 'LS GEAR FACTOR',
         indexLabel: 'gear',
         indexNames: ['idx0/OOR', '1st', '2nd', '3rd', '4th', '5th', '6th', 'Reverse'],
-        values: { get address() { return addressOf('KL_MD_LS_W_GANG', 'y'); }, n: 8, bits: 16, signed: false, units: '', scaling: divideBy(1024) },
+        values: { units: '' },
         description: {
             en: 'Gear weighting on the tip-in torque slew allowance. Stock 1.00 / 0.75 / 0.80 / 0.90 / '
                 + '1.00... — first gear held down hardest, which is independent evidence that larger '
@@ -586,13 +566,13 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '（KF_MD_LS_KOMF にはギア軸が無い）— ただし**慣性比をトルクのレートリミッタに掛けるのは'
                 + 'モデリング上の判断**であって、バイナリがそう指示しているわけではない。',
         },
-    },
-    {
-        kind: 'series', symbol: 'KL_MD_W_GANG_DASHPOT', get address() { return addressOf('KL_MD_W_GANG_DASHPOT', 'y'); }, bank: 'master',
+    }),
+    series('KL_MD_W_GANG_DASHPOT', {
+        axis: 'y',
         category: 'inertia', label: 'DP GEAR FACTOR',
         indexLabel: 'gear',
         indexNames: ['idx0/OOR', '1st', '2nd', '3rd', '4th', '5th', '6th', 'Reverse'],
-        values: { get address() { return addressOf('KL_MD_W_GANG_DASHPOT', 'y'); }, n: 8, bits: 16, signed: false, units: '', scaling: divideBy(1024) },
+        values: { units: '' },
         description: {
             en: 'The same weighting on the tip-out (dashpot) side. Stock 1.00 / 0.60 / 0.84 / 0.91 / '
                 + '0.93 / 1.00 — first gear held down harder still than on the tip-in side. Also '
@@ -607,9 +587,8 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '書く前に KL_MD_LS_W_GANG の 2 つ目の消費者と切り捨ての警告を読むこと — '
                 + '**同じ 0xFFD8FA のラッチを通る**。',
         },
-    },
-    {
-        kind: 'map', symbol: 'KF_MD_LS_KOMF', get address() { return addressOf('KF_MD_LS_KOMF'); }, bank: 'master',
+    }),
+    map('KF_MD_LS_KOMF', {
         category: 'inertia', label: 'MD LS KOMF',
         description: {
             en: 'Permitted driver-torque change per 10 ms during tip-in, Comfort map. LARGER MEANS '
@@ -624,12 +603,11 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + '**マップ全体を慣性比でスケールしないこと**: ギア軸が無いので、'
                 + '一律に掛けると補正の要らないギアまで過補正になる。ログが指した個別セルだけを動かす。',
         },
-        x: { get address() { return addressOf('KF_MD_LS_KOMF', 'x'); }, n: 6, bits: 16, signed: false, units: 'Nm', label: 'MD LS KF', scaling: divideBy(10) },
-        y: { get address() { return addressOf('KF_MD_LS_KOMF', 'y'); }, n: 6, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        values: { get address() { return addressOf('KF_MD_LS_KOMF', 'z'); }, rows: 6, cols: 6, bits: 16, signed: false, units: 'Nm/10ms', scaling: divideBy(10) },
-    },
-    {
-        kind: 'map', symbol: 'KF_MD_DASHPOT_FAKTOR', get address() { return addressOf('KF_MD_DASHPOT_FAKTOR'); }, bank: 'master',
+        x: { units: 'Nm', label: 'MD LS KF' },
+        y: { units: 'rpm', label: 'RPM' },
+        values: { units: 'Nm/10ms' },
+    }),
+    map('KF_MD_DASHPOT_FAKTOR', {
         category: 'inertia', label: 'DASHPOT FAKTOR',
         description: {
             en: 'Multiplier on the tip-out allowance, stock 0.20 to 1.00. LATCHED: sampled once '
@@ -641,8 +619,8 @@ export const INERTIA_ITEMS: EcuItemDef[] = [
                 + 'イベント中は凍結される。さらに参照軸が**生の要求値**（隣の KF_MD_DASHPOT はフィルタ後を使う）。'
                 + 'この 2 点が変更の効き方を変える。',
         },
-        x: { get address() { return addressOf('KF_MD_DASHPOT_FAKTOR', 'x'); }, n: 3, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { get address() { return addressOf('KF_MD_DASHPOT_FAKTOR', 'y'); }, n: 4, bits: 16, signed: false, units: 'Nm', label: 'MD FW', scaling: divideBy(10) },
-        values: { get address() { return addressOf('KF_MD_DASHPOT_FAKTOR', 'z'); }, rows: 4, cols: 3, bits: 16, signed: false, units: '', scaling: divideBy(1024) },
-    },
+        x: { units: 'rpm', label: 'RPM' },
+        y: { units: 'Nm', label: 'MD FW' },
+        values: { units: '' },
+    }),
 ];

@@ -38,10 +38,10 @@
 import type { CalEdit } from '@/lib/calibration/edits';
 import type { CalibrationApplyReport } from '@/lib/calibration/apply';
 import type { VanosRfSeed } from '@/lib/ve-calculator/composeVeGrid';
-import { readVanosMap, vanosMapTarget, type CamName } from './vanosMaps';
+import { readVanosMap, roPct, vanosMapTarget, type CamName } from './vanosMaps';
 import { ONE_OPENING, mapRoAt, readRoFactor } from './opening';
 import { isStorable } from './camCommand';
-import { addressOf } from '@/lib/material/addresses';
+import { addressOf, scalingOf } from '@/lib/material/addresses';
 
 export type ChangeTable = 'KF_EVAN1_SOLL' | 'KF_AVAN1_SOLL' | 'kf_rf_soll';
 
@@ -167,11 +167,13 @@ function readTableRaw(image: Uint8Array, g: TableGeom): number[] {
     return Array.from({ length: n }, (_, i) => (g.cell === 1 ? s8(image[g.data + i]) : u16(image, g.data + 2 * i)));
 }
 
-/** kf_rf_soll as physical values (x/1000), rows × cols. */
+const rf = () => scalingOf('kf_rf_soll', 'z');
+
+/** kf_rf_soll as physical values, rows × cols. */
 export function readRfGrid(image: Uint8Array): number[][] {
     const g = CHANGE_TABLES.kf_rf_soll;
     const raw = readTableRaw(image, g);
-    return Array.from({ length: g.rows }, (_, r) => raw.slice(r * g.cols, (r + 1) * g.cols).map(v => v / 1000));
+    return Array.from({ length: g.rows }, (_, r) => raw.slice(r * g.cols, (r + 1) * g.cols).map(rf().toPhysical));
 }
 
 function readAxisRaw(image: Uint8Array, address: number, n: number): number[] {
@@ -192,7 +194,7 @@ export function rebuildOnAxes(image: Uint8Array, cam: CamName, x: number[], y: n
     const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
     const out: number[] = [];
     for (let r = 0; r < g.rows; r++) {
-        for (let c = 0; c < g.cols; c++) out.push(Math.round(vanosMapTarget(map, x[c], (y[r] * 100) / 32768)));
+        for (let c = 0; c < g.cols; c++) out.push(Math.round(vanosMapTarget(map, x[c], roPct(y[r]))));
     }
     return out;
 }
@@ -206,7 +208,7 @@ function shiftOf(base: Uint8Array, cam: CamName, x: number[], y: number[], rebui
     const before = readVanosMap(base, cam);
     if (!before) return [];
     const after = {
-        cam, rpm: x, load: y.map(v => (v * 100) / 32768),
+        cam, rpm: x, load: y.map(roPct),
         values: Array.from({ length: y.length }, (_, r) => rebuilt.slice(r * x.length, (r + 1) * x.length)),
     };
     const rpms = [...new Set([...before.rpm, ...after.rpm])].sort((a, b) => a - b);
@@ -316,11 +318,11 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
         seen.add(key);
         if (c.row < 0 || c.row >= g.rows || c.col < 0 || c.col >= g.cols) { refused.push({ what, why: 'outside the table' }); continue; }
         if (!Number.isFinite(c.ratio) || c.ratio <= 0.5 || c.ratio >= 1.5) { refused.push({ what, why: `ratio ${c.ratio} is not a believable air change` }); continue; }
-        const before = Math.round(grid[c.row][c.col] * 1000);
-        const after = Math.round(grid[c.row][c.col] * c.ratio * 1000);
+        const before = Math.round(rf().toRaw(grid[c.row][c.col]));
+        const after = Math.round(rf().toRaw(grid[c.row][c.col] * c.ratio));
         if (after > 4000) { refused.push({ what, why: 'above what the table can hold (4.000)' }); continue; }
         if (after === before) continue;
-        seedCells.push({ row: c.row, col: c.col, value: after / 1000 });
+        seedCells.push({ row: c.row, col: c.col, value: rf().toPhysical(after) });
         cells.push({ table: 'kf_rf_soll', row: c.row, col: c.col, address: g.data + 2 * (c.row * g.cols + c.col), before, after, why: c.why });
     }
 
@@ -341,7 +343,7 @@ export function planChange(base: Uint8Array, input: ChangeInput): ChangePlan {
 /** The points half-way from a VANOS cell to each neighbouring breakpoint, on the axes the plan writes. */
 function halfWay(base: Uint8Array, g: TableGeom, a: AxisInput | undefined, row: number, col: number): CheckPoint[] {
     const rpm = a?.x ?? readAxisRaw(base, g.x, g.cols);
-    const ro = (a?.y ?? readAxisRaw(base, g.y, g.rows)).map(v => (v * 100) / 32768);
+    const ro = (a?.y ?? readAxisRaw(base, g.y, g.rows)).map(roPct);
     const out: CheckPoint[] = [];
     for (const n of [col - 1, col + 1]) if (n >= 0 && n < rpm.length) out.push({ rpm: Math.round((rpm[col] + rpm[n]) / 2), ro: Math.round(ro[row] * 10) / 10, share: 0.5 });
     for (const n of [row - 1, row + 1]) if (n >= 0 && n < ro.length) out.push({ rpm: rpm[col], ro: Math.round(((ro[row] + ro[n]) / 2) * 10) / 10, share: 0.5 });
@@ -426,7 +428,7 @@ export function restorePlan(current: Uint8Array, target: Uint8Array, why: string
         if (v === now[i]) return;
         const row = Math.floor(i / g.cols);
         const col = i % g.cols;
-        seed.push({ row, col, value: v / 1000 });
+        seed.push({ row, col, value: rf().toPhysical(v) });
         plan.cells.push({ table: 'kf_rf_soll', row, col, address: g.data + 2 * i, before: now[i], after: v, why });
     });
     // kf_rf_soll's breakpoints are not rebuilt by this path; a target with other ones is refused whole.
@@ -448,7 +450,7 @@ export function readRfAxes(image: Uint8Array): { rpm: number[]; ro: number[] } {
     const g = CHANGE_TABLES.kf_rf_soll;
     return {
         rpm: Array.from({ length: g.cols }, (_, i) => u16(image, g.x + 2 * i)),
-        ro: Array.from({ length: g.rows }, (_, i) => (u16(image, g.y + 2 * i) * 100) / 32768),
+        ro: Array.from({ length: g.rows }, (_, i) => roPct(u16(image, g.y + 2 * i))),
     };
 }
 
@@ -459,7 +461,7 @@ export function readVanosAxes(image: Uint8Array, cam: CamName): VanosAxes {
     const g = CHANGE_TABLES[cam === 'intake' ? 'KF_EVAN1_SOLL' : 'KF_AVAN1_SOLL'];
     return {
         rpm: Array.from({ length: g.cols }, (_, i) => u16(image, g.x + 2 * i)),
-        ro: Array.from({ length: g.rows }, (_, i) => (u16(image, g.y + 2 * i) * 100) / 32768),
+        ro: Array.from({ length: g.rows }, (_, i) => roPct(u16(image, g.y + 2 * i))),
     };
 }
 
@@ -626,6 +628,6 @@ export function axesFor(image: Uint8Array, cam: CamName, axes: AxisInput[] = [])
     const own = readVanosAxes(image, cam);
     const a = axes.find(x => x.cam === cam);
     if (!a) return own;
-    return { rpm: a.x ?? own.rpm, ro: a.y ? a.y.map(v => (v * 100) / 32768) : own.ro };
+    return { rpm: a.x ?? own.rpm, ro: a.y ? a.y.map(roPct) : own.ro };
 }
 

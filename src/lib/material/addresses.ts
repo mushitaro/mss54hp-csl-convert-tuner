@@ -1,11 +1,14 @@
 import type { Graph } from '@/lib/calibration-graph/types';
+import type { EcuScaling, EcuWidth } from '@/lib/ecu-items/types';
+import { scalingFor } from '@/lib/calibration/xdfMath';
 import { DefinitionsMissing } from './missing';
 import { INCLUDED_ADDRESSES } from './includedAddresses';
 
 /**
- * Where each calibration item sits, looked up by the name the DME's own documents use.
+ * Where each calibration item sits and how its bytes read, looked up by the name the DME's own
+ * documents use.
  *
- * The code names an item and never writes its address. The number comes from the definitions this
+ * The code names an item and never writes its address or its scaling. Both come from the definitions this
  * device holds, so a build can leave them out, and another calibration needs another table rather
  * than another copy of the code.
  *
@@ -14,23 +17,41 @@ import { INCLUDED_ADDRESSES } from './includedAddresses';
  */
 
 export type Axis = 'x' | 'y' | 'z';
+/** One run of numbers. A table's `at` has only the address: which axis is meant decides the rest. */
+export interface ItemRun { addr: number; bits?: EcuWidth; signed?: boolean; math?: string; n?: number; rows?: number; cols?: number }
 /** `at` is where the item begins: its first axis, or the value itself. */
-export type ItemAddresses = Partial<Record<Axis | 'at', number>>;
+export type ItemAddresses = Partial<Record<Axis | 'at', ItemRun>>;
 export type AddressTable = Record<string, ItemAddresses>;
 
+const scalings = new Map<string, EcuScaling>();
 let table = new Map<string, ItemAddresses>(Object.entries(INCLUDED_ADDRESSES));
 
 /** The name without the note some titles carry: "kf_rf_soll (CSL Alpha-N)" is kf_rf_soll. */
 const bare = (title: string) => title.split(' (')[0].trim();
 
+type Described = { addr?: number; bits?: number; signed?: boolean; math?: string; n?: number; rows?: number; cols?: number };
+function runFrom(d: Described): ItemRun | undefined {
+    if (d.addr === undefined) return undefined;
+    const run: ItemRun = { addr: d.addr };
+    if (d.bits !== 8 && d.bits !== 16) return run;
+    run.bits = d.bits;
+    if (d.signed) run.signed = true;
+    run.math = d.math ?? 'X';
+    if (d.rows && d.cols) { run.rows = d.rows; run.cols = d.cols; }
+    else if (d.n ?? d.cols) run.n = d.n ?? d.cols;
+    return run;
+}
+
 export function addressesFromGraph(graph: Graph): AddressTable {
     const out: AddressTable = {};
     for (const node of graph.nodes) {
-        if (node.t !== 'param' || node.addr === undefined) continue;
-        const item: ItemAddresses = { at: node.addr };
+        if (node.t !== 'param') continue;
+        const at = runFrom(node.axes ? { addr: node.addr } : node);
+        if (!at) continue;
+        const item: ItemAddresses = { at };
         for (const axis of ['x', 'y', 'z'] as const) {
-            const address = node.axes?.[axis]?.addr;
-            if (address !== undefined) item[axis] = address;
+            const run = node.axes?.[axis] && runFrom(node.axes[axis]!);
+            if (run) item[axis] = run;
         }
         out[bare(node.name)] = item;
     }
@@ -39,6 +60,7 @@ export function addressesFromGraph(graph: Graph): AddressTable {
 
 export function setAddresses(addresses: AddressTable): void {
     table = new Map(Object.entries(addresses));
+    scalings.clear();
 }
 
 export const haveAddresses = () => table.size > 0;
@@ -47,11 +69,25 @@ export const haveAddresses = () => table.size > 0;
  * Throws rather than answering with a default. A wrong address still reads as a plausible number,
  * and the next step is a flash.
  */
-export function addressOf(name: string, axis: Axis | 'at' = 'at'): number {
+export function runOf(name: string, axis: Axis | 'at' = 'at'): ItemRun {
     if (table.size === 0) throw new DefinitionsMissing();
-    const address = table.get(name)?.[axis];
-    if (address === undefined) throw new Error(`The definitions have no address for ${name}${axis === 'at' ? '' : ` (${axis})`}.`);
-    return address;
+    const run = table.get(name)?.[axis];
+    if (run === undefined) throw new Error(`The definitions have no address for ${name}${axis === 'at' ? '' : ` (${axis})`}.`);
+    return run;
+}
+
+export const addressOf = (name: string, axis: Axis | 'at' = 'at'): number => runOf(name, axis).addr;
+
+/** How the item's raw numbers read, and back. Never a default: an unread scaling is an error. */
+export function scalingOf(name: string, axis: Axis | 'at' = 'at'): EcuScaling {
+    const key = `${name} ${axis}`;
+    const kept = scalings.get(key);
+    if (kept) return kept;
+    const { bits, signed, math } = runOf(name, axis);
+    const scaling = bits && math ? scalingFor(math, bits, signed ?? false) : null;
+    if (!scaling) throw new Error(`The definitions have no usable scaling for ${key}.`);
+    scalings.set(key, scaling);
+    return scaling;
 }
 
 /** For text on the screen: "0x9E10". */

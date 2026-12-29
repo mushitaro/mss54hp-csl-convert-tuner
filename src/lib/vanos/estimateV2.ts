@@ -29,6 +29,7 @@ import type { CamAlonePoint, NotPossibleReason, TodaysChecks } from './checks';
 import type { StepRatio } from './stepResult';
 import type { FollowCell, FollowSpec } from './follow';
 import { mapRoAt, openingsOf, type RoFactor } from './opening';
+import { roRaw } from './vanosMaps';
 
 export const ESTIMATE_V2_SCHEMA_ID = 'vanos-estimate/2';
 
@@ -208,9 +209,6 @@ export function axisChanges(est: VanosEstimateV2): boolean {
 export function estimateMayWrite(est: VanosEstimateV2): boolean {
     return est.writable;
 }
-
-/** AQ_REL % as the map stores it (u16, 32768 = 100 %). */
-const roRaw = (ro: number) => Math.round((ro * 32768) / 100);
 
 /**
  * The breakpoints the proposal puts each map on, as CHANGE takes them (raw u16 as stored), with a

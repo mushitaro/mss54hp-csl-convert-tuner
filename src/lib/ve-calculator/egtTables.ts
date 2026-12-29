@@ -3,6 +3,7 @@ import { findEcuItem } from '@/lib/ecu-items/catalog';
 import type { EcuItemDef, EcuMapDef, EcuCurveDef, EcuConstantDef } from '@/lib/ecu-items/types';
 import { RF_KORR_GATE_FLOOR } from '@/config/constants';
 import { readLambdaRampParams, type LambdaRampParams } from './rampState';
+import { scalingOf } from '@/lib/material/addresses';
 
 /**
  * The DME tables behind the EGT fuel correction, decoded out of a loaded binary.
@@ -259,13 +260,13 @@ export class RfKorrLatch {
  * and a threshold test would call a hand-built verify table "held" because it happened to be high.
  * Only this app writes 2000 x 6, so only that pattern is the patch.
  *
- * Read off the decoded values (raw / 1000, which round-trips exactly) rather than the bytes, so it
+ * Read off the decoded values (which round-trip exactly) rather than the bytes, so it
  * answers for whatever tables a caller holds — including the as-run ones a page builds.
  */
 export function isRfKorrFloorHeld(t: EgtTables): boolean {
     const held = RF_KORR_GATE_FLOOR.HELD_RAW;
     return t.rfKorrMin.values.length === RF_KORR_GATE_FLOOR.POINTS
-        && t.rfKorrMin.values.every(v => Math.round(v * 1000) === held);
+        && t.rfKorrMin.values.every(v => Math.round(scalingOf('kl_rf_korr_rf_min', 'y').toRaw(v)) === held);
 }
 
 /**
@@ -280,7 +281,7 @@ export function withStockRfKorrFloor(t: EgtTables): EgtTables {
         ...t,
         rfKorrMin: {
             rpm: [...t.rfKorrMin.rpm],
-            values: RF_KORR_GATE_FLOOR.STOCK_RAW.map(v => v / 1000),
+            values: RF_KORR_GATE_FLOOR.STOCK_RAW.map(scalingOf('kl_rf_korr_rf_min', 'y').toPhysical),
         },
     };
 }

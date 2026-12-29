@@ -29,12 +29,12 @@
  */
 
 import type { TestCell } from './estimateV2';
-import { addressOf } from '@/lib/material/addresses';
+import { addressOf, scalingOf } from '@/lib/material/addresses';
 
 /** `kl_aq_rel_rf_fakt`: rpm breakpoints and the divisor at each. */
 export interface RoFactor { rpm: number[]; values: number[] }
 
-/** 0401 master: 12 rpm breakpoints (u16) and 12 values (u16 / 32768), as the catalog has it
+/** 0401 master: 12 rpm breakpoints and 12 values, both u16, as the catalog has it
  *  (ecu-items/catalog/egt.ts `kl_aq_rel_rf_fakt`). */
 export const RO_FACTOR_LAYOUT = { get x() { return addressOf('kl_aq_rel_rf_fakt', 'x'); }, get values() { return addressOf('kl_aq_rel_rf_fakt', 'y'); }, n: 12 } as const;
 
@@ -44,8 +44,9 @@ const u16 = (b: Uint8Array, a: number) => (b[a] << 8) | b[a + 1];
 export function readRoFactor(image: Uint8Array): RoFactor | null {
     if (image.length !== 65536) return null;
     const L = RO_FACTOR_LAYOUT;
+    const { toPhysical } = scalingOf('kl_aq_rel_rf_fakt', 'y');
     const rpm = Array.from({ length: L.n }, (_, i) => u16(image, L.x + 2 * i));
-    const values = Array.from({ length: L.n }, (_, i) => u16(image, L.values + 2 * i) / 32768);
+    const values = Array.from({ length: L.n }, (_, i) => toPhysical(u16(image, L.values + 2 * i)));
     if (!rpm.every((v, i) => i === 0 || v > rpm[i - 1])) return null;
     if (!values.every(v => v > 0 && v <= 1.99)) return null;
     return { rpm, values };

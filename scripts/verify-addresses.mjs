@@ -17,7 +17,7 @@ let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + (d ?? ''))); if (!c) fails++; };
 
 const all = addressesFromGraph(JSON.parse(readFileSync('public/data/calibration-graph.json', 'utf8')));
-const nameAt = new Map(Object.entries(all).flatMap(([name, a]) => Object.values(a).map(v => [v, name])));
+const nameAt = new Map(Object.entries(all).flatMap(([name, a]) => Object.values(a).map(v => [v.addr, name])));
 
 const outArg = process.argv.indexOf('--out');
 if (outArg > 0) {
@@ -32,7 +32,7 @@ if (outArg > 0) {
                 if (/\w/.test(text[i - 1] ?? '') || /\w/.test(text[i + name.length] ?? '')) continue;
                 const near = text.slice(i, i + name.length + 160);
                 const numbers = new Set((near.match(/0x[0-9a-f]+|\b\d+\b/gi) ?? []).map(Number));
-                if (Object.values(a).some(v => v > 0xff && numbers.has(v))) found.push(`${f}: ${name}`);
+                if (Object.values(a).some(v => v.addr > 0xff && numbers.has(v.addr))) found.push(`${f}: ${name}`);
             }
         }
     }
@@ -46,6 +46,7 @@ const OTHERWISE = {
     'lib/calibration/catalog.ts': ['0x8000'],             // where the master's half begins
     'lib/material/graphFromXdf.ts': ['0x8000'],
     'lib/ecu-items/codec.ts': ['0x4000', '0x8000', '0xC000'], // the ends of the checksum slots; the master's half
+    'lib/ecu-items/catalog/item.ts': ['0x8000'],
     'lib/dme-link/fastEntry.ts': ['0x4000', '0x6000'],    // a flash sector
     'lib/mate/ftdiChip.ts': ['0x4000'],                   // the divisor's fraction bits
     'lib/db/exportSession.ts': ['0x8000'],                // a chunk size
@@ -88,7 +89,7 @@ const { CHANGE_TABLES } = await import('../src/lib/vanos/change.ts');
 await import('../src/lib/bridge/tools.ts');
 check('with none, the modules still load and a lookup says so', throws(() => ECU_ITEMS[0].address)?.name === 'DefinitionsMissing');
 setAddresses(all);
-check('...and once set, they answer', ECU_ITEMS.every(d => Number.isInteger(d.address)) && CHANGE_TABLES.kf_rf_soll.data === all.kf_rf_soll.z);
+check('...and once set, they answer', ECU_ITEMS.every(d => Number.isInteger(d.address)) && CHANGE_TABLES.kf_rf_soll.data === all.kf_rf_soll.z.addr);
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

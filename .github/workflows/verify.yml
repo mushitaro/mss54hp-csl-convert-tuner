@@ -1,0 +1,34 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: ["preview"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "verify-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Check the public tree
+        run: node scripts/check-public-tree.mjs
+      - run: npx tsc --noEmit
+      - name: No calibration address is written in the source
+        run: npm run verify:addresses
+      # Ends with the two checks of the export: no item's address beside its name, and no name,
+      # address, equation or description of the whole definition in any file.
+      - name: Build without the calibration definition, and check nothing of it is in there
+        run: npm run build:external

@@ -55,8 +55,6 @@ export const APP_CONFIG = {
         // against this 100 degC leaves no temperature at which anything can learn. Reading both
         // is what lets `trimNeutrality` say "frozen" from the bytes instead of from a toggle.
         get ADDRESS_TEMP_LIMIT_MAX() { return addressOf('K_LAA_TMOT_MAX'); },
-        /** Both are stored as `x - 48` degC. */
-        TEMP_LIMIT_OFFSET_C: 48,
 
         VE_TABLE: {
             get ADDRESS_X_AXIS() { return addressOf('kf_rf_soll', 'x'); }, // RPM Axis

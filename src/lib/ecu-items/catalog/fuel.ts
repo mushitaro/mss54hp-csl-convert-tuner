@@ -1,6 +1,5 @@
 import type { EcuItemDef } from '../types';
-import { IDENTITY, divideBy, multiplyBy } from '../codec';
-import { addressOf } from '@/lib/material/addresses';
+import { constant, curve, map } from './item';
 
 /**
  * Tank ventilation (Tankentlüftung) — the evaporative purge path.
@@ -17,10 +16,9 @@ import { addressOf } from '@/lib/material/addresses';
  * `m_calc` (decomp/master/0216e2.txt), so `rf` moves too. See docs/ecu-logic/60-tuning-logic.md.
  */
 export const FUEL_ITEMS: EcuItemDef[] = [
-    {
-        kind: 'constant', symbol: 'K_TE_TVTE_GA', get address() { return addressOf('K_TE_TVTE_GA'); }, bank: 'slave',
+    constant('K_TE_TVTE_GA', {
         category: 'fuel', label: 'TANK VENT GAIN',
-        bits: 8, signed: false, units: '', scaling: divideBy(128),
+        units: '',
         description: {
             en: 'Gain on the tank-vent valve duty. Stock 0x80 = 1.0. Setting it to 0 holds the valve '
                 + 'shut — verified at instruction level, not inferred: tetv_calc (slave 0x26ED6) is the '
@@ -43,9 +41,8 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + 'Session #902 では 657 秒間 TEFC_LL_ST は 0 のままだった。'
                 + '**チューニング専用** — キャニスタがパージされなくなり、DTC 24 は「開かないバルブ」の符号。',
         },
-    },
-    {
-        kind: 'map', symbol: 'KF_TE_N_RF_TVTE', get address() { return addressOf('KF_TE_N_RF_TVTE', 'z'); }, bank: 'slave',
+    }),
+    map('KF_TE_N_RF_TVTE', {
         category: 'fuel', label: 'TANK VENT DUTY',
         description: {
             en: 'Purge duty against rpm and relative filling — the ceiling, not the value. The DME '
@@ -58,15 +55,14 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + 'パージ窓のスケジューラ係数なので、実測デューティはこの形をなぞって下側に出る。'
                 + '純正は 2500 rpm 以上・中負荷で 94〜99.6 % — チューニングで見たい領域そのもの。',
         },
-        x: { get address() { return addressOf('KF_TE_N_RF_TVTE', 'x'); }, n: 10, bits: 16, signed: false, units: 'rpm', label: 'N', scaling: IDENTITY },
-        y: { get address() { return addressOf('KF_TE_N_RF_TVTE', 'y'); }, n: 9, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
+        x: { units: 'rpm', label: 'N' },
+        y: { units: '', label: 'RF' },
         // (x*100)/256 in the XDF, i.e. a byte spanning 0-99.6 %.
-        values: { get address() { return addressOf('KF_TE_N_RF_TVTE', 'z'); }, rows: 9, cols: 10, bits: 8, signed: false, units: '%', scaling: divideBy(2.56) },
-    },
-    {
-        kind: 'constant', symbol: 'k_te_tetv_reference_flow', get address() { return addressOf('k_te_tetv_reference_flow'); }, bank: 'master',
+        values: { units: '%' },
+    }),
+    constant('k_te_tetv_reference_flow', {
         category: 'fuel', label: 'TANK VENT FLOW',
-        bits: 16, signed: false, units: 'mg/min', scaling: IDENTITY,
+        units: 'mg/min',
         description: {
             en: 'Reference flow through the tank-vent valve when fully open. Stock 800 mg/min. This is '
                 + 'the number m_calc scales by TETV to estimate how much air the purge path is '
@@ -76,7 +72,7 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + 'パージ経路の空気量を推定し、シリンダ充填から差し引く — パージが rf_p_saug、'
                 + 'ひいては RF に届く経路がこれ。',
         },
-    },
+    }),
 
     // --- the injection factor that makes a trim at the lowest filling mean something else -------
     //
@@ -90,8 +86,7 @@ export const FUEL_ITEMS: EcuItemDef[] = [
     // the -1 the enrichment reading requires. The factor is small-pulse injector compensation, so
     // the correction is `trim x rf_korr` and this table is READ but not multiplied in. See
     // alphaNTable.ts for the full retraction and verify:ti-factor for the measurement.
-    {
-        kind: 'map', symbol: 'KF_TI_N_RF', get address() { return addressOf('KF_TI_N_RF'); }, bank: 'slave',
+    map('KF_TI_N_RF', {
         category: 'fuel', label: 'TI LOAD FACTOR',
         description: {
             en: 'Multiplicative injection factor against rpm and relative filling. Every row at '
@@ -106,12 +101,11 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + '低負荷トリムから補正を導くものは必ずこの表を読んで両者を切り分けること。'
                 + '読めない場合は 1.0 で代替せず拒否する。',
         },
-        x: { get address() { return addressOf('KF_TI_N_RF', 'x'); }, n: 18, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { get address() { return addressOf('KF_TI_N_RF', 'y'); }, n: 12, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
-        values: { get address() { return addressOf('KF_TI_N_RF', 'z'); }, rows: 12, cols: 18, bits: 8, signed: false, units: '', scaling: divideBy(128) },
-    },
-    {
-        kind: 'map', symbol: 'KF_TI_N_RF_VL', get address() { return addressOf('KF_TI_N_RF_VL'); }, bank: 'slave',
+        x: { units: 'rpm', label: 'RPM' },
+        y: { units: '', label: 'RF' },
+        values: { units: '' },
+    }),
+    map('KF_TI_N_RF_VL', {
         category: 'fuel', label: 'TI LOAD FACTOR VL',
         description: {
             en: 'The full-load branch of the same factor. Worth surfacing for a reason beyond its own '
@@ -125,12 +119,11 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + '「スケーリングを XDF と未照合」というコメントが付いていたが、'
                 + 'u8 / x/128 / 3x18 で setWOTMap の想定と一致することをここで確認した。',
         },
-        x: { get address() { return addressOf('KF_TI_N_RF_VL', 'x'); }, n: 18, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { get address() { return addressOf('KF_TI_N_RF_VL', 'y'); }, n: 3, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
-        values: { get address() { return addressOf('KF_TI_N_RF_VL', 'z'); }, rows: 3, cols: 18, bits: 8, signed: false, units: '', scaling: divideBy(128) },
-    },
-    {
-        kind: 'curve', symbol: 'KL_TI_N_ZWD_LL', get address() { return addressOf('KL_TI_N_ZWD_LL'); }, bank: 'slave',
+        x: { units: 'rpm', label: 'RPM' },
+        y: { units: '', label: 'RF' },
+        values: { units: '' },
+    }),
+    curve('KL_TI_N_ZWD_LL', {
         category: 'fuel', label: 'TI IDLE FACTOR',
         description: {
             en: 'THE UNRESOLVED BRANCH. ti_load_factor selects between KF_TI_N_RF, KF_TI_N_RF_VL and '
@@ -146,13 +139,12 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + '値を見えるようにするために出している。どちらの枝が走るかが実車で決まるまで、'
                 + '低開度行から何も導出してはいけない。',
         },
-        x: { get address() { return addressOf('KL_TI_N_ZWD_LL', 'x'); }, n: 6, bits: 8, signed: false, units: 'rpm', label: 'N40', scaling: multiplyBy(40) },
-        values: { get address() { return addressOf('KL_TI_N_ZWD_LL', 'y'); }, n: 6, bits: 8, signed: false, units: '', scaling: divideBy(128) },
-    },
-    {
-        kind: 'constant', symbol: 'K_LA_TI_MIN', get address() { return addressOf('K_LA_TI_MIN'); }, bank: 'slave',
+        x: { units: 'rpm', label: 'N40' },
+        values: { units: '' },
+    }),
+    constant('K_LA_TI_MIN', {
         category: 'fuel', label: 'LAMBDA TI MIN',
-        bits: 16, signed: false, units: 'ms', scaling: divideBy(1000),
+        units: 'ms',
         description: {
             en: 'Injection time below which the DME opens the lambda loop (FR 5.01, and 30-idle-'
                 + 'control.md §7 condition 5). Stock 1.05 ms. It bites precisely in the low-opening '
@@ -163,5 +155,5 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + '補正を導出する低開度行でまさに効き、しかも ti1..ti6 は既に取得している'
                 + 'block 19 の 90 バイトの中にあるので測定コストはゼロ。',
         },
-    },
+    }),
 ];

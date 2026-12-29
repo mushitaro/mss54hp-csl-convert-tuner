@@ -99,11 +99,9 @@ export interface EcuMapDef extends EcuItemBase {
  * that reads it (gear number, cylinder number, a state enum). Modelling one as the other would
  * mean pointing an axis at bytes that are not an axis.
  *
- * This exists because the XDF does not define everything the calibration contains. The two gear
- * weighting tables behind the tip-in and dashpot slew limiters are the case in point: 8 x 16-bit
- * at master 0x927C and 0x929E, recovered from the disassembly, absent from the XDF. See
- * `CSL_0401_Binary_Disassembly_Notes/docs/finding_xdf_undefined_calibration.md` — it is a category
- * of finding, not a one-off, so it gets a representation rather than a workaround.
+ * This exists for the two gear weighting tables behind the tip-in and dashpot slew limiters, whose
+ * stored axis only counts the gears, and for the gearbox ratios, which the definitions hold as one
+ * constant per gear.
  */
 export interface EcuSeriesDef extends EcuItemBase {
     kind: 'series';

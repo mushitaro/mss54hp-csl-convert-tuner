@@ -29,7 +29,7 @@ import { buildCatalog } from '../src/lib/calibration/catalog.ts';
 import {
     readRingTables, kiAt, aqAbsLlsAt, aqAbsLlsInv, aqRelRfAt, rfSollAt, rfSollInv,
     ringRf, ringElasticity, phaseMargin, solveLlsTv, mlFromAqRel, dutyFromAqRel, withEdits,
-    RING_GAIN_DEFAULTS, NOTES_ANCHOR, ringDrift, LLS_TV_STEP_PCT,
+    RING_GAIN_DEFAULTS, NOTES_ANCHOR, ringDrift, llsTvStepPct,
 } from '../src/lib/lls/ringGain.ts';
 import { interp2d } from '../src/lib/idle/idleTables.ts';
 import {
@@ -698,11 +698,11 @@ console.log('\n[a VE write invalidates KF_LLS_TV, and the app has to say so]');
         again.converged && again.staleCells === 0, JSON.stringify(again));
 
     // Compared on the storage grid, because a difference that cannot be written is not a difference.
-    check('one raw count is 0.02 %', LLS_TV_STEP_PCT === 0.02, String(LLS_TV_STEP_PCT));
+    check('one raw count is 0.02 %', llsTvStepPct() === 0.02, String(llsTvStepPct()));
     // The real case, not a synthetic one: a WRITE stores the quantised value, so the next solve's
     // float output and the stored count never match exactly. Drift must be read off the bytes that
     // would change, or every image would report itself stale forever the moment it was written.
-    const q = (v) => Math.round(v / LLS_TV_STEP_PCT) * LLS_TV_STEP_PCT;
+    const q = (v) => Math.round(v / llsTvStepPct()) * llsTvStepPct();
     const asWritten = withEdits(T, solveLlsTv(T, NOTES_ANCHOR).map(e => ({ ...e, afterPct: q(e.afterPct) })));
     const afterWrite = ringDrift(asWritten, NOTES_ANCHOR);
     check('a table stored at the 0.02 % grid reads as converged, not as forever-stale',

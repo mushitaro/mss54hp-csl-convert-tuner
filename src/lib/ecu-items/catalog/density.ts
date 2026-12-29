@@ -1,6 +1,6 @@
 import type { EcuItemDef } from '../types';
-import { affine, divideBy, minus } from '../codec';
-import { addressOf } from '@/lib/material/addresses';
+import { affine } from '../codec';
+import { curve } from './item';
 
 /**
  * `RF_PT_KORR` — the two curves that scale the Alpha-N table for the air of the day.
@@ -42,8 +42,7 @@ import { addressOf } from '@/lib/material/addresses';
  * load-dependent version; see the charge-temperature normaliser.
  */
 export const DENSITY_ITEMS: EcuItemDef[] = [
-    {
-        kind: 'curve', symbol: 'KL_RF_TAN_KORR', get address() { return addressOf('KL_RF_TAN_KORR'); }, bank: 'master',
+    curve('KL_RF_TAN_KORR', {
         category: 'load', label: 'RF TAN KORR',
         description: {
             en: 'Intake-air-temperature scaling on the Alpha-N target, applied on every segment and '
@@ -56,11 +55,10 @@ export const DENSITY_ITEMS: EcuItemDef[] = [
                 + '理想気体の 1/T よりはるかに平坦（実効指数 約 0.2）。TAN が熱を持つマニホールド内に'
                 + 'あることと、本来は負荷で変わる感度を 1 本のカーブで平均しているため。',
         },
-        x: { get address() { return addressOf('KL_RF_TAN_KORR', 'x'); }, n: 8, bits: 16, signed: false, units: '°C', label: 'TAN', scaling: minus(48) },
-        values: { get address() { return addressOf('KL_RF_TAN_KORR', 'y'); }, n: 8, bits: 16, signed: false, units: '', scaling: divideBy(4096) },
-    },
-    {
-        kind: 'curve', symbol: 'KL_RF_P_UMG_KORR', get address() { return addressOf('KL_RF_P_UMG_KORR'); }, bank: 'master',
+        x: { units: '°C', label: 'TAN' },
+        values: { units: '' },
+    }),
+    curve('KL_RF_P_UMG_KORR', {
         category: 'load', label: 'RF P_UMG KORR',
         description: {
             en: 'Ambient-pressure scaling on the Alpha-N target. Exactly 1.0000 at 960.5 mbar, and '
@@ -72,12 +70,13 @@ export const DENSITY_ITEMS: EcuItemDef[] = [
                 + 'VE 測定から標高が約分で消えるのはこのためで、アプリ側で気圧項を足さない理由でもある。',
         },
         x: {
-            get address() { return addressOf('KL_RF_P_UMG_KORR', 'x'); }, n: 8, bits: 16, signed: false, units: 'mbar', label: 'P_UMG',
-            // The raw index is the P_UMG byte, and `p_umg_calc` defines that byte as
-            // `(P_UMG_FILTER - 0x3E50) / 0x60`. At 1/32 mbar per filter count that is
-            // `mbar = raw * 3 + 498.5`, which puts the 1.0000 node at 154 -> 960.5 mbar.
-            scaling: affine(3, 498.5),
+            units: 'mbar', label: 'P_UMG',
+            // Ours, not the definitions', which round the offset to 500. The raw index is the P_UMG
+            // byte, and `p_umg_calc` defines that byte as `(P_UMG_FILTER - 0x3E50) / 0x60`. At 1/32
+            // mbar per filter count that is `mbar = raw * 3 + 498.5`, which puts the 1.0000 node at
+            // 154 -> 960.5 mbar.
+            reads: { scaling: affine(3, 498.5) },
         },
-        values: { get address() { return addressOf('KL_RF_P_UMG_KORR', 'y'); }, n: 8, bits: 16, signed: false, units: '', scaling: divideBy(4096) },
-    },
+        values: { units: '' },
+    }),
 ];

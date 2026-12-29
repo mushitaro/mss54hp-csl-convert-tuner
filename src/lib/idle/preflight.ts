@@ -29,6 +29,7 @@
 import type { IdleSample } from '@/lib/dme-link/types';
 import { followedIntakeCamTargetDegKw } from '@/lib/dme-link/ramMap';
 import type { IdleTables } from './idleTables';
+import { scalingOf } from '@/lib/material/addresses';
 
 export type PreflightStatus = 'ok' | 'fail' | 'unknown';
 
@@ -87,11 +88,11 @@ export interface PreflightVerdict {
 /**
  * The first breakpoint of `KL_MD_RES_LRW` (master 0x97D8), in degrees of steering wheel angle.
  *
- * Not an inference: raw 11886 with the curve's own `x * 0.04375` scaling, re-read from the car's
+ * Not an inference: raw 11886 with the curve's own scaling, re-read from the car's
  * image and byte-identical to the reference one. Below it `klu_wint` returns y[0] = 0 and the
  * steering torque reserve is zero, which is what keeps MD_LLR_TZ cleared at idle.
  */
-export const LWS_RESERVE_BREAKPOINT_DEG = 11886 * 0.04375;
+export const lwsReserveBreakpointDeg = () => scalingOf('KL_MD_RES_LRW', 'x').toPhysical(11886);
 
 /**
  * How far the intake cam may sit from its commanded stop before the reading is called a failure,
@@ -248,9 +249,9 @@ export function evaluateIdlePreflight(
         },
         {
             id: 'LWS_LRW',
-            status: judge(lws, lws !== null && Math.abs(lws) < LWS_RESERVE_BREAKPOINT_DEG),
+            status: judge(lws, lws !== null && Math.abs(lws) < lwsReserveBreakpointDeg()),
             value: lws, against: null,
-            rule: `|x| < ${LWS_RESERVE_BREAKPOINT_DEG.toFixed(1)}`, unit: 'deg',
+            rule: `|x| < ${lwsReserveBreakpointDeg().toFixed(1)}`, unit: 'deg',
             consequence: {
                 ja: 'ステアリング角。符号付きで直進が 0 —— can_rx_1f5 0x03C82E の符号絶対値変換から '
                     + 'code-confirmed であり、故障時にも 0 が書かれる（0x03C884）。'
