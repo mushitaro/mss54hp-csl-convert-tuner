@@ -2,9 +2,10 @@
   "//": "Written by scripts/verify-mate-sync.mjs --update. Change the other repository, not the copy.",
   "mate": {
     "repository": "https://github.com/mushitaro/mate-tsunagi",
-    "commit": "f1e0853a34a762f2435efaf6511186701807f404",
+    "commit": "51b70ce3a6941bfe32502d193a6114ece0ab8415",
     "files": {
       "LICENSE": "5581ed4fbc7fefd4a7e1e2f302405c217a6d6d5c445592daa9e797561272baa4",
+      "PROVENANCE.md": "fca15e0fd2d6d802bae8f6930dce2ddd45fb91704d1d938341e45dffd2c6f1f6",
       "browserSerial.ts": "41268bba45ee9b1aee44771739581515fe34f2f69d5dc69256524cedd64166bb",
       "browserUsb.ts": "98ca0a42e3b0147b68f329706c5a9c60337f31a17aa9ac4f46e1e80fbbff5ab8",
       "chooseCable.ts": "64f8bf2a4fe485318a9443b85f2f8b38dcee7a45bccacd0559a14d8171934b33",

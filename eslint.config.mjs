@@ -7,6 +7,9 @@ const eslintConfig = defineConfig([
   ...nextTs,
   // Override default ignores of eslint-config-next.
   globalIgnores([
+    // Copies of other repositories (scripts/verify-mate-sync.mjs). What they get wrong is put right there.
+    "src/lib/mate/**",
+    "src/lib/ds2-next/**",
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

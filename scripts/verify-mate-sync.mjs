@@ -15,10 +15,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const lib = fileURLToPath(new URL('../src/lib/', import.meta.url));
-/** What an app needs. The records of sources name files of a private repository and stay there; so do the tests. */
+/** What an app needs. The tests stay there, and so does the record of sources of ds2-next, which names private files. */
 const COPIES = [
     { name: 'mate', repository: 'https://github.com/mushitaro/mate-tsunagi', knownBy: 'src/webSerialCable.ts',
-        taken: { LICENSE: 'LICENSE', src: '.' } },
+        taken: { LICENSE: 'LICENSE', 'PROVENANCE.md': 'PROVENANCE.md', src: '.' } },
     { name: 'ds2-next', repository: 'https://github.com/mushitaro/E46M3-Monitoring-data', knownBy: 'ds2-next/src/index.ts',
         taken: { 'ds2-next/src': '.' } },
 ];
