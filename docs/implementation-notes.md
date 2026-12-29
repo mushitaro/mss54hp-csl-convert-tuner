@@ -1530,6 +1530,31 @@ offers no Retry at all, since retrying is the one action that makes the loss per
 > is still the previous one at that moment. This was a real bug caught in testing: the dialog landed
 > in the generic failure phase and offered Retry — precisely the wrong button.
 
+**When the VIN itself is gone (2026-12-29).** The list used to be filtered by the VIN the DME reported
+at connect. A DME that lost its sector reports none, so the one car that needed its backup was offered
+an empty list. `serviceRecovery.ts` now decides, from the 16 KB still in the DME and each stored image:
+
+- a VIN still legible in either processor's block is compared, and a different one is refused;
+- with no VIN left, the other blocks that survived (ZIF, DIF, BRIF, the counter) are compared byte by
+  byte, and a contradiction is refused;
+- with nothing left to compare, the owner types the last 7 characters of the VIN. That is asked for
+  every time the VIN is unreadable, whatever else agrees.
+
+PRACTICE backups never reach a real DME, nor the reverse. The dialog shows the evidence and selects nothing.
+
+**The loss is remembered until it is disproved (2026-12-29).** Between FAST READ's erase and its verified
+restore, `serviceInfoSuspect` is set on the link and `mss54hp:service-info-unverified` in localStorage,
+so neither a page reload nor a new connection forgets it. WRITE and the counter reset refuse while it
+stands. It is cleared only by a byte-for-byte comparison or by a verified restore.
+
+**A cancel is not a loss, and a loss is not a cancel (2026-12-29).** Cancel Read is not looked at between
+the erase and the verified restore; it takes effect afterwards, with the sector already back. The hook
+tells the two apart by type (`isCancelledCause`, `isServiceInfoUnverifiedCause`), not by searching the
+message for "cancel": the failure text contained the word, so the warning was swallowed.
+
+`npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
+a DME that really erases. **None of it has been tried on a car.**
+
 `MockDmeLink.simulateInterruptedReset()` arms a one-shot failure just after the simulated erase, so
 the whole loop can be rehearsed offline. Nothing in the UI calls it; it exists for tests.
 

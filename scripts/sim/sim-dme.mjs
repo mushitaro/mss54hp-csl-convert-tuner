@@ -1,0 +1,173 @@
+/**
+ * A simulated MSS54HP behind a ByteTransport, for driving the REAL WebSerialDmeLink offline.
+ *
+ * It simulates the device, not the link: flash that erases to 0xFF and can only clear bits when
+ * programmed, a programming session that only an erase opens, and a baud switch that only a session
+ * accepts. That is what makes the link's read-back checks a real round trip here rather than a
+ * comparison of a value with itself.
+ *
+ * Every byte in it is synthetic. The VINs are made up, and no image of a real DME is involved.
+ *
+ * What it does NOT know, and must not be read as evidence of: what a real DME does after its cable
+ * or its supply goes away part-way. `cutAt` only stops answering; the flash keeps what it had.
+ */
+import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/lib/dme-link/ds2.ts';
+
+const ADDRESS = 0x12;
+export const AIF_POINTER = 0x001D50;
+const ZIF_POINTER = 0x010000;
+
+/** One 46-byte AIF record with an ASCII VIN, which `parseAifEntries` reads back as-is. */
+export function aifEntry(vin13, dataStand = [0x0E, 0xA6, 0x00, 0x00, 0x41]) {
+    const e = new Uint8Array(46).fill(0x20);
+    e.set(new TextEncoder().encode(vin13.padEnd(13, ' ').slice(0, 13)), 0);
+    e.set(dataStand, 17);
+    return e;
+}
+
+/** A healthy 16 KB service-block pair, master first: identity in the master, a counter in both. */
+export function healthyPair(vin13, { used = 5, records = 1, filler = 0x11 } = {}) {
+    const pair = new Uint8Array(16384).fill(0xFF);
+    pair.fill(filler, 0x100, 0x180);                       // stands in for DIF/BRIF records
+    for (const base of [0, 8192]) {
+        pair.fill(0x00, base + 0x800, base + 0x800 + used * 4);
+        pair.set([0x00, 0x01, 0x23, 0x45], base + 0x884);  // the boot vector's place
+    }
+    for (let i = 0; i < records; i++) pair.set(aifEntry(vin13), AIF_POINTER + i * 46);
+    return pair;
+}
+
+export class SimDme {
+    /** `hooks.onRequest({ n, kind, address, erased })` runs before each telegram is answered. */
+    constructor(pair, hooks = {}, { eraseBoth = true } = {}) {
+        this.eraseBoth = eraseBoth;
+        this.master = pair.slice(0, 8192);
+        this.slave = pair.slice(8192);
+        this.hooks = hooks;
+        this.telegrams = [];
+        this.erased = false;
+        this.session = false;
+        this.cut = false;
+        this.refuseNext = false;                           // answer one telegram with a refusal
+        this.dmeBaud = 9600;
+        this.hostBaud = 9600;
+        this.rx = [];
+        this.isOpen = false;
+    }
+
+    // --- ByteTransport -------------------------------------------------------------------------
+    setTiming() { }
+    async open() { this.isOpen = true; this.hostBaud = 9600; this.rx = []; }
+    async close() { this.isOpen = false; }
+    async reopen(baud) { this.hostBaud = baud; }
+    reopenIsInPlace() { return true; }
+    purge() { this.rx = []; }
+    bufferedLength() { return this.rx.length; }
+    hasReadError() { return false; }
+    peekReadError() { return null; }
+    async recoverRead() { this.rx = []; }
+    async readExact(length) {
+        if (this.rx.length < length) {
+            throw new Error(`Timed out waiting for ${length} byte(s) (received ${this.rx.length})`);
+        }
+        return Uint8Array.from(this.rx.splice(0, length));
+    }
+    async write(bytes) {
+        if (this.cut) return;                              // nobody is listening, and no echo either
+        const control = bytes[2];
+        const p = bytes.subarray(3, bytes.length - 1);
+        const address = p.length >= 4 ? (p[1] << 16) | (p[2] << 8) | p[3] : null;
+        const kind = control === Ds2Control.READ_MEMORY ? 'read'
+            : control !== Ds2Control.WRITE_MEMORY ? `0x${control.toString(16)}`
+                : { 2: 'program', 6: 'erase', 14: 'recycle', 15: 'finish' }[p[0]] ?? `write-seg${p[0]}`;
+        this.telegrams.push({ kind, address, baud: this.hostBaud });
+        this.hooks.onRequest?.({ n: this.telegrams.length, kind, address, erased: this.erased });
+        if (this.cut || this.hostBaud !== this.dmeBaud) return;
+        this.rx.push(...bytes);                            // the K-line echo
+        if (this.refuseNext) {
+            this.refuseNext = false;
+            this.rx.push(...buildDs2Frame(ADDRESS, Ds2Status.REJECTED));
+            return;
+        }
+        this.rx.push(...this.answer(control, p, address));
+    }
+
+    // --- the device ----------------------------------------------------------------------------
+    sector(address) {
+        if (address >= 0 && address < 8192) return [this.master, address];
+        if (address >= 0x800000 && address < 0x800000 + 8192) return [this.slave, address - 0x800000];
+        return null;
+    }
+    byteAt(address) {
+        const s = this.sector(address);
+        if (s) return s[0][s[1]];
+        if (address >= ZIF_POINTER && address < ZIF_POINTER + 78) return 0x30;
+        return address & 0xFF;                             // data area: anything stable
+    }
+    answer(control, p, address) {
+        const ok = (payload = []) => buildDs2Frame(ADDRESS, Ds2Status.ACKNOWLEDGE, Uint8Array.from(payload));
+        const refuse = () => buildDs2Frame(ADDRESS, Ds2Status.REJECTED);
+        switch (control) {
+            case Ds2Control.REQUEST_LOGIN_SEED: return ok([0]);   // "already unlocked"
+            case Ds2Control.READ_SYSTEM_ADDRESSES: {
+                const table = new Array(22 * 3).fill(0);
+                const put = (i, a) => table.splice(i * 3, 3, (a >> 16) & 255, (a >> 8) & 255, a & 255);
+                put(19, ZIF_POINTER); put(20, AIF_POINTER);
+                return ok(table);
+            }
+            case Ds2Control.QUERY_ENCODING_CHECKSUM: return ok([0]);
+            case Ds2Control.READ_MEMORY:
+                return ok(Array.from({ length: p[4] }, (_, i) => this.byteAt(address + i)));
+            case Ds2Control.REQUEST_BAUD_SWITCH: {
+                const baud = (p[0] << 16) | (p[1] << 8) | p[2];
+                if (baud !== 9600 && !this.session) return refuse();
+                // Answered at the old rate; both ends move afterwards.
+                queueMicrotask(() => { this.dmeBaud = baud; });
+                return ok();
+            }
+            case Ds2Control.WRITE_MEMORY: return this.program(p, address, ok, refuse);
+            default: return ok();                          // keep-alive, reboot
+        }
+    }
+    program(p, address, ok, refuse) {
+        const segment = p[0];
+        const verdict = (next, count, verify) =>
+            ok([segment, (next >> 16) & 255, (next >> 8) & 255, next & 255, count, verify]);
+        if (segment === 6) {
+            const s = this.sector(address);
+            if (!s) return refuse();
+            // One erase at the master's address clears both processors. The counter reset sends just
+            // that one and then sets slave counter bytes from 0x00 back to 0xFF, which only an erase
+            // can do, and it verifies on a real car. `eraseBoth: false` is the other possibility.
+            s[0].fill(0xFF);
+            if (address === 0 && this.eraseBoth) this.slave.fill(0xFF);
+            this.erased = true;
+            this.session = true;
+            return verdict(address, 0, 1);
+        }
+        if (segment === 2) {
+            const [mem, at] = this.sector(address) ?? [null, 0];
+            if (!mem) return refuse();
+            const data = p.subarray(5);
+            let verify = 1;
+            data.forEach((b, i) => {
+                mem[at + i] &= b;                          // NOR: programming only clears bits
+                if (mem[at + i] !== b) verify = 3;
+            });
+            return verdict(address + data.length, data.length, verify);
+        }
+        return ok();                                       // recycle / finish
+    }
+    pair() {
+        const out = new Uint8Array(16384);
+        out.set(this.master, 0);
+        out.set(this.slave, 8192);
+        return out;
+    }
+}
+
+/** Runs the link's settling delays 200 times faster. The device here has no line to settle. */
+export function fastTimers() {
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => real(fn, (ms ?? 0) / 200, ...rest);
+}

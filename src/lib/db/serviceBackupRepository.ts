@@ -23,6 +23,7 @@
 
 import { computeNonErasedSpans, type SeedMap } from '@/lib/dme-link/fastEntry';
 import { ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH } from '@/lib/dme-link/flashCounter';
+import { backupHoldsVin, blocksIntact } from '@/lib/dme-link/serviceRecovery';
 
 export const BACKUP_DB_NAME = 'mss54hp-tuner-backups';
 export const BACKUP_DB_VERSION = 1;
@@ -154,11 +155,46 @@ export async function listRestorableBackups(
         const all = await runTransaction<ServiceBackupRecord[]>(db, 'readonly', store => store.getAll());
         return all
             .filter(r => r.vin === vin && Boolean(r.mock) === mock)
+            // A backup of an already-damaged sector is filed under the right VIN and is the newest,
+            // so it would be both the first thing offered and the FAST READ seed.
+            .filter(r => mock || backupHoldsVin(new Uint8Array(r.buffer), vin))
             .map(({ at, vin, mock, buffer }) => ({ at, vin, mock, size: buffer.byteLength }))
             .sort((a, b) => b.at - a.at);
     } finally {
         db.close();
     }
+}
+
+/**
+ * Every stored backup of this origin, newest first, whatever VIN it carries.
+ *
+ * For the DME that reports no VIN, where `listRestorableBackups` rightly answers nothing. These are
+ * NOT restorable as they stand: each goes through `refuseRestore` (serviceRecovery.ts) before it is
+ * offered and again before it is written.
+ */
+export async function loadAllServiceBackups(mock: boolean): Promise<ServiceBackupRecord[]> {
+    const db = await openBackupDb();
+    try {
+        const all = await runTransaction<ServiceBackupRecord[]>(db, 'readonly', store => store.getAll());
+        return all.filter(r => Boolean(r.mock) === mock).sort((a, b) => b.at - a.at);
+    } finally {
+        db.close();
+    }
+}
+
+/**
+ * Keeps the bytes FAST READ is about to erase, and returns the `at` of the record that holds them.
+ *
+ * Compared with the newest backup of the same VIN first: the sector only changes when the DME is
+ * programmed, and a new 16 KB record per read would bury the ones that differ.
+ */
+export async function keepBeforeErase(vin: string, pair: ArrayBuffer): Promise<number> {
+    const [newest] = await listRestorableBackups(vin, false);
+    const held = newest && await loadServiceBackup(newest.at);
+    if (held && blocksIntact(new Uint8Array(held.buffer), new Uint8Array(pair))) return held.at;
+    const at = Date.now();
+    await saveServiceBackup({ at, vin, mock: false, buffer: pair });
+    return at;
 }
 
 export async function loadServiceBackup(at: number): Promise<ServiceBackupRecord | null> {

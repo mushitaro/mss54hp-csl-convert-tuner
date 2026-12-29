@@ -862,7 +862,14 @@ export interface DmeLink {
      * erase and nothing to gain, and a mock that pretended otherwise would be teaching a procedure
      * that does not exist.
      */
-    setFastRead?(seed: SeedMap | null): void;
+    setFastRead?(seed: SeedMap | null, guard?: FastReadGuard): void;
+    /**
+     * Tells the link that this DME's vehicle information was erased and never seen back. While set,
+     * the link refuses a flash write, a counter reset and another fast entry — each of them erases,
+     * and the last two would carry the loss forward as if it were the truth. A verified
+     * `restoreServiceBlock` clears it.
+     */
+    setServiceInfoSuspect?(suspect: boolean): void;
     /** What one live sample is made of — see lib/log-engine/logProfile.ts. Optional so a mock link
      *  that only ever produces one shape of sample need not implement it. */
     setLiveExchanges?(exchanges: readonly LogExchange[]): void;
@@ -947,10 +954,35 @@ export interface ServiceBlockErasedCause {
     processor: string;
 }
 
+/** The operator pressed Cancel. Data rather than a word in the message: the sentence used to be
+ *  searched for "cancel", so a failure that merely QUOTED a cancel was filed as a clean return. */
+export interface CancelledCause { kind: 'cancelled' }
+
+export function isCancelledCause(cause: unknown): cause is CancelledCause {
+    return typeof cause === 'object' && cause !== null && (cause as CancelledCause).kind === 'cancelled';
+}
+
+/** The vehicle information was erased and could not be proven to be back. Names a remedy: the
+ *  recovery in the FLASH dialog, and nothing that erases until it has been through there. */
+export interface ServiceInfoUnverifiedCause { kind: 'serviceInfoUnverified'; underlying?: unknown }
+
+export function isServiceInfoUnverifiedCause(cause: unknown): cause is ServiceInfoUnverifiedCause {
+    return typeof cause === 'object' && cause !== null
+        && (cause as ServiceInfoUnverifiedCause).kind === 'serviceInfoUnverified';
+}
+
+/** What FAST READ has to do around its erase. Both belong to the caller, because both are storage. */
+export interface FastReadGuard {
+    /** The bytes about to be erased, read live. Must keep them, or throw: a throw means no erase. */
+    beforeErase(serviceBlockPair: ArrayBuffer): Promise<void>;
+    /** Everything erased has been written back and read back equal. */
+    afterVerified(): void;
+}
+
 export function isServiceBlockErasedCause(cause: unknown): cause is ServiceBlockErasedCause {
     return typeof cause === 'object' && cause !== null && (cause as ServiceBlockErasedCause).kind === 'serviceBlockErased';
 }
 
 /** What kind of failure the link could name, when it could name one. The echo-mismatch verdicts
  *  describe a cause; 'serviceBlockErased' names a remedy. */
-export type DmeErrorKind = 'electrical' | 'desync' | 'unclassified' | 'serviceBlockErased';
+export type DmeErrorKind = 'electrical' | 'desync' | 'unclassified' | 'serviceBlockErased' | 'serviceInfoUnverified';
