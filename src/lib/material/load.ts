@@ -1,8 +1,8 @@
 import type { Graph } from '@/lib/calibration-graph/types';
 import type { DecompCorpus } from '@/lib/calibration-graph/decomp';
 import { DefinitionsMissing } from './missing';
-import { readOwnFile } from './ownFile';
-import { readDefinition } from './store';
+import { readMaterial, type MaterialOrigin, type MaterialSource } from './port';
+import { readDefinition, type DefinitionKey } from './store';
 
 /**
  * Where this build's calibration definitions come from.
@@ -23,19 +23,28 @@ export async function fetchIncluded<T>(name: 'graph' | 'decomp'): Promise<T> {
     return res.json() as Promise<T>;
 }
 
-/** The account's copy first: it also has the code references, which an XDF does not. */
-export async function loadGraph(included = DEFINITIONS_INCLUDED): Promise<Graph> {
-    if (included) return fetchIncluded<Graph>('graph');
-    const own = await readDefinition('own:graph');
-    if (own) return own.value as Graph;
-    const file = await readOwnFile();
-    if (file) return file;
-    throw new DefinitionsMissing();
+/** What this device keeps: brought from the account (ownDevices.ts), or read from this person's file. */
+const kept = <T>(from: MaterialOrigin, key: DefinitionKey): MaterialSource<T> => ({
+    from,
+    async read() {
+        const found = await readDefinition(key);
+        return found && { value: found.value as T, edition: found.version };
+    },
+});
+const catalog = <T>(name: 'graph' | 'decomp'): MaterialSource<T> => ({
+    from: 'included',
+    read: async () => ({ value: await fetchIncluded<T>(name), edition: 'catalog' }),
+});
+
+async function first<T>(sources: MaterialSource<T>[]): Promise<T> {
+    const found = await readMaterial(sources);
+    if (found.is === 'ready') return found.value;
+    throw found.is === 'failed' ? found.error : new DefinitionsMissing();
 }
 
-export async function loadDecomp(included = DEFINITIONS_INCLUDED): Promise<DecompCorpus> {
-    if (included) return fetchIncluded<DecompCorpus>('decomp');
-    const own = await readDefinition('own:decomp');
-    if (own) return own.value as DecompCorpus;
-    throw new DefinitionsMissing();
-}
+/** The account's copy first: it also has the code references, which an XDF does not. */
+export const loadGraph = (included = DEFINITIONS_INCLUDED): Promise<Graph> =>
+    first(included ? [catalog('graph')] : [kept('account', 'own:graph'), kept('file', 'xdf')]);
+
+export const loadDecomp = (included = DEFINITIONS_INCLUDED): Promise<DecompCorpus> =>
+    first(included ? [catalog('decomp')] : [kept('account', 'own:decomp')]);

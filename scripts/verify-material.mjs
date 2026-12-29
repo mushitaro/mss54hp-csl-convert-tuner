@@ -170,6 +170,11 @@ console.log('\n[one account, several devices]');
     check('it opens with no signal', isDeepStrictEqual(await loadGraph(false), included));
     check('...and the check says unreachable, losing nothing', await syncOwnDevices(false) === 'unreachable' && phone.defs.size === 1);
     offline = false;
+    phone.defs.set('xdf', { key: 'xdf', version: 'test', sha256: '', savedAt: 0, value: 'own file' });
+    check('the account\'s copy comes before a file set here', isDeepStrictEqual(await loadGraph(false), included));
+    device = { ...phone, defs: new Map([...phone.defs].filter(([k]) => k === 'xdf')) };
+    check('...and the file opens on a device with no account copy', await loadGraph(false) === 'own file');
+    device = phone; phone.defs.delete('xdf');
     check('both devices hold the same bytes', phone.defs.get('own:graph').sha256 === desk.defs.get('own:graph').sha256);
     const before = requests.length;
     check('a device that is current downloads nothing', await syncOwnDevices(false) === 'current'
