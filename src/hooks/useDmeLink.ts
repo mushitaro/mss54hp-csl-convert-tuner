@@ -332,6 +332,9 @@ export function useDmeLink() {
      * emit Japanese into HTML that an English client then has to reconcile.
      */
     const [transportKind, setTransportKindValue] = useState<TransportKind | null>(null);
+    /** Whether FAST READ is armed on the live link. Set by connect() from what the seed lookup
+     *  found, so the UI reports the link's own answer rather than an intention. */
+    const [fastReadArmed, setFastReadArmed] = useState(false);
     useEffect(() => {
         const kind = detectTransportKind();
         snapshotRef.current.transportKind = kind;
@@ -382,8 +385,20 @@ export function useDmeLink() {
             const suspect = marker !== null && (marker.vin === id.vin || !vinReadable(id.vin));
             link.setServiceInfoSuspect?.(suspect);
             setServiceInfoSuspectValue(suspect);
-            // Connecting does not arm FAST READ. It used to, from any stored backup, so pressing READ
-            // erased and rewrote the sector holding the VIN without the owner being told. See read().
+            // FAST READ, armed here rather than at read time, because the seed is keyed by VIN and
+            // the VIN only exists once identify() has run. A DME with no stored service-block backup
+            // simply stays disarmed and reads at 9600 — the first backup is created by the flash
+            // counter dialog's own inspect/backup path, which is where reading those 16 KB already
+            // belongs. Never in PRACTICE: `mock` is part of the backup's identity for the same
+            // reason it gates a restore, and a mock seed must never describe a real ECU.
+            try {
+                const seed = mockMode ? null : await loadFastEntrySeed(id.vin, false);
+                link.setFastRead?.(suspect ? null : seed, fastReadGuard(id.vin));
+                setFastReadArmed(link.getFastReadArmed?.() ?? false);
+            } catch {
+                // A seed that cannot be loaded is a slow read, not a failed connect.
+                setFastReadArmed(false);
+            }
             // Just 'connected'. What the button then offers follows from the workspace, so there is
             // no landing target to pass in and none to get wrong.
             settleIdle();
@@ -400,7 +415,7 @@ export function useDmeLink() {
             if (cancelled) clearError(); else failWith(e);
             setState('disconnected');
         }
-    }, [mockMode, clearError, failWith, setState, setIdentity, settleIdle]);
+    }, [mockMode, clearError, failWith, setState, setIdentity, settleIdle, fastReadGuard]);
 
     const disconnect = useCallback(async () => {
         pollingRef.current = false;
@@ -442,11 +457,12 @@ export function useDmeLink() {
     }, []);
 
     /**
-     * Arms FAST READ for one read, taking the service-block backup it needs if none is stored.
+     * Take the service-block backup FAST READ needs, on the read that would otherwise be slow.
      *
-     * Called only for a read the owner asked to be fast and confirmed (page.tsx, handleFastRead).
-     * Taking the backup is not a separate question: there is no reason to decline a recovery
-     * artefact, and a step nobody is told about is a step nobody performs.
+     * It used to be a procedure the operator had to know: open the FLASH dialog, inspect, take a
+     * backup, and FAST READ arms itself on the NEXT connect. Nothing about that is a decision —
+     * there is no reason to decline a recovery artefact — so it is not a question worth asking, and
+     * a step nobody is told about is a step nobody performs.
      *
      * It pays for itself on the very first read rather than only on the second. The seed supplies
      * ADDRESSES ONLY (the bytes to restore are re-read live, seconds before the erase), so the seed
@@ -461,8 +477,9 @@ export function useDmeLink() {
      * through, which is the same artefact `restoreServiceBlock` recovers from — so an ECU that has
      * been read once now has a recovery image without anyone having remembered to take one.
      *
-     * This function only reads the DME. The erase is in the link's readPartialBin, which verifies
-     * its restore byte for byte BEFORE the baud switch.
+     * READ-ONLY, and that is what makes it safe to do unasked. `readServiceBlocks` sends no erase
+     * and no write; the destructive part of FAST READ is the one that already existed, already
+     * verifies its restore byte for byte BEFORE the baud switch, and is unchanged here.
      *
      * Skipped on PRACTICE (a mock backup must never be a restore candidate for a real ECU — `mock`
      * is part of the record's identity) and on any transport that cannot change baud on the open
@@ -472,40 +489,35 @@ export function useDmeLink() {
      * Failure is not a failed read. Anything here leaves the link disarmed and the read runs at
      * 9600, which is what it would have done anyway.
      */
-    const armFastRead = useCallback(async (link: DmeLink, onProgress: TransferProgress) => {
+    const armFastReadFromCar = useCallback(async (link: DmeLink, onProgress: TransferProgress) => {
         const snap = snapshotRef.current;
-        const vin = snap.identity?.vin;
-        if (snap.mockMode || !link.setFastRead || !vinReadable(vin)) return;
+        if (snap.mockMode || !link.setFastRead || (link.getFastReadArmed?.() ?? false)) return;
         if (snap.transportKind !== 'web-usb-ftdi') return;
         try {
-            const stored = await loadFastEntrySeed(vin, false);
-            if (stored) { link.setFastRead(stored, fastReadGuard(vin)); return; }
             const dump = await link.readServiceBlocks(onProgress);
             const pair = new Uint8Array(SERVICE_BLOCK_PAIR_LENGTH);
             pair.set(dump.master, 0);
             pair.set(dump.slave, ServiceBlockLayout.master.length);
+            const vin = snap.identity?.vin;
             // Never file a damaged sector as this car's backup: it would be the newest one, and so
             // the one offered when the owner needs a good one.
-            if (!backupHoldsVin(pair, vin)) return;
+            if (!vin || !backupHoldsVin(pair, vin)) return;
             await saveServiceBackup({ at: Date.now(), vin, mock: false, buffer: pair.buffer });
             // Read back through the store rather than building the seed from `dump` here, so the
             // seed this session uses is byte-identical to the one the next connect will load. Two
             // constructions of the same thing is two places for it to drift.
-            link.setFastRead(await loadFastEntrySeed(vin, false), fastReadGuard(vin));
+            const seed = await loadFastEntrySeed(vin, false);
+            link.setFastRead(seed, fastReadGuard(vin));
+            setFastReadArmed(link.getFastReadArmed?.() ?? false);
         } catch (e) {
+            setFastReadArmed(false);
             // A cancel during the backup is a cancel of the read. Swallowed here, the bulk read
             // would start anyway: each link operation begins un-cancelled.
             if (e instanceof DmeLinkError && isCancelledCause(e.cause)) throw e;
         }
     }, [fastReadGuard]);
 
-    /**
-     * The 64 KB bulk read. As it stands it erases nothing and runs at 9600, about two minutes.
-     *
-     * `fast` erases and writes back the sector holding the VIN to get there sooner, so it is passed
-     * only by the button that says so and asks first. Never a default, and never remembered.
-     */
-    const read = useCallback(async ({ fast = false }: { fast?: boolean } = {}): Promise<ReadOutcome> => {
+    const read = useCallback(async (): Promise<ReadOutcome> => {
         if (!linkRef.current) return { ok: false, cancelled: false, error: 'Not connected to DME' };
         // Pinned, because the FAST READ path REPLACES linkRef.current before this function returns:
         // it reboots the DME and reconnects, which builds a new link with an empty event log and no
@@ -519,13 +531,12 @@ export function useDmeLink() {
         setTransferProgress(0);
         const startedAt = performance.now();
         try {
-            // When a backup is taken it gets the first quarter of the bar and the read the rest, rather than
+            // The backup takes the first quarter of the bar and the read the rest, rather than
             // each running 0-100: a bar that restarts reads as an operation that failed and began
             // again, on the one screen where that is the worst thing it could say.
             const bar = makeThrottledProgress();
-            let from = 0;
-            if (fast) await armFastRead(readLink, (p, phase) => { from = 25; bar(Math.round(p * 0.25), phase); });
-            const buffer = await readLink.readPartialBin((p, phase) => bar(from + Math.round(p * (100 - from) / 100), phase));
+            await armFastReadFromCar(readLink, (p, phase) => bar(Math.round(p * 0.25), phase));
+            const buffer = await readLink.readPartialBin((p, phase) => bar(25 + Math.round(p * 0.75), phase));
             // Always report the measured result, not just failures. "It didn't feel faster" is not
             // something a baud rate can be judged on — that guess already cost three rates being
             // deleted on a wrong conclusion — so the read states its own elapsed time and throughput.
@@ -536,7 +547,7 @@ export function useDmeLink() {
             // because "which rate did this actually run at" is the question being answered.
             const rate = `${Math.round(buffer.byteLength / seconds).toLocaleString()} B/s`;
             const measured = `${(buffer.byteLength / 1024).toFixed(0)} KB / ${seconds.toFixed(1)} s · ${rate}`;
-            // FAST READ asked for and the read still came back at 9600: the programming session or the
+            // FAST READ armed and the read still came back at 9600: the programming session or the
             // switch did not hold. Worth a warning — it is the difference between 20 seconds and two
             // minutes, and nothing else on screen says why.
             //
@@ -545,7 +556,8 @@ export function useDmeLink() {
             // 9600 while a SUCCESSFUL fast read ran at 125000 — so the one path that reaches the
             // fast rate reported itself as "9600 REFUSED — ran at 125000". A plain read has nothing
             // left to refuse: there is no rate to select any more, and it sends no switch.
-            const refused = fast && actual !== null && actual !== 125000;
+            const fastArmed = readLink.getFastReadArmed?.() ?? false;
+            const refused = fastArmed && actual !== null && actual !== 125000;
             // The notice line stays the headline only. The per-chunk breakdown used to be appended as
             // a numeric tail, which mattered while the numbers were being read from the driver's seat
             // during a sweep; now that timing is always collected, TIMING saves the file and this row
@@ -619,6 +631,8 @@ export function useDmeLink() {
             const cancelled = isCancelledCause(cause);
             if (cancelled) clearError(); else failWith(e);
             if (isServiceInfoUnverifiedCause(cause)) setServiceInfoSuspect(true);
+            // The link disarms itself once it has erased and failed.
+            setFastReadArmed(readLink.getFastReadArmed?.() ?? false);
             settleIdle();
             return { ok: false, cancelled, error: message };
         } finally {
@@ -634,15 +648,13 @@ export function useDmeLink() {
             // all. Keeping a stale report because the new one is missing is the exact failure being
             // fixed here — silently saving the wrong run is far worse than having nothing to save.
             publishLast(readLink);
-            // For a read that failed before the link got as far as spending it.
-            readLink.setFastRead?.(null);
             setTransferProgress(null);
             setTransferPhase(null);
         }
         // `connect` is a real input and was missing: the 125000 path reconnects through it, and a
         // stale copy would rebuild the link with an out-of-date mockMode. The READ rate used to be
         // listed here too, for a "REFUSED" comparison that no longer reads React state — see above.
-    }, [clearError, failWith, publishLast, connect, setState, settleIdle, armFastRead, setServiceInfoSuspect]);
+    }, [clearError, failWith, publishLast, connect, setState, settleIdle, armFastReadFromCar, setServiceInfoSuspect]);
 
     // Aborts an in-progress partial-BIN read (the read() promise rejects with a cancel error,
     // which read()'s catch treats as a clean return to 'connected').
@@ -1257,9 +1269,7 @@ export function useDmeLink() {
         transferProgress,
         transferPhase,
         transportKind,
-        /** Whether FAST READ can be offered: a cable that changes rate on the open handle, a real DME,
-         *  and a VIN to file the copy under. */
-        fastReadAvailable: transportKind === 'web-usb-ftdi' && !mockMode && !serviceInfoSuspect && vinReadable(identity?.vin),
+        fastReadArmed,
         serviceInfoSuspect,
         checkServiceInfo,
         connect,

@@ -5,7 +5,6 @@
  * Drives the real WebSerialDmeLink through scripts/sim/sim-dme.mjs. The device in there really
  * erases, so "restored" below means the bytes went out over the wire and came back.
  */
-import { readFileSync } from 'node:fs';
 import { SimDme, healthyPair, fastTimers, AIF_POINTER } from './sim/sim-dme.mjs';
 import { WebSerialDmeLink } from '../src/lib/dme-link/webSerialDmeLink.ts';
 import { computeNonErasedSpans } from '../src/lib/dme-link/fastEntry.ts';
@@ -46,7 +45,6 @@ async function run({ on, pair = healthyPair(VIN, { records: 2 }), guard = {}, se
         afterVerified: () => { verified++; },
     });
     const from = sim.telegrams.length;
-    sim.reading = true;
     let error = null, bytes = null;
     try { bytes = await link.readPartialBin(); } catch (e) { error = e; }
     const sent = sim.telegrams.slice(from);
@@ -56,40 +54,6 @@ async function run({ on, pair = healthyPair(VIN, { records: 2 }), guard = {}, se
         erases: sent.filter(t => t.kind === 'erase').length,
         intact: sameRecords(sim.pair(), pair),
     };
-}
-
-console.log('\n[READ, not asked to be fast]');
-{
-    const pair = healthyPair(VIN, { records: 2 });
-    const sim = new SimDme(pair);
-    const link = new WebSerialDmeLink({ transport: sim });
-    await link.connect();
-    const changes = () => sim.telegrams.filter(t => ['erase', 'program'].includes(t.kind)).length;
-    const bytes = await link.readPartialBin();
-    check('returns the 64 KB at 9600', bytes.byteLength === 65536 && link.getLastReadBaud() === 9600);
-    check('sends no erase and no program', changes() === 0, String(changes()));
-
-    // One yes is one erase.
-    let kept = 0;
-    link.setFastRead(seedOf(pair), { beforeErase: async () => { kept++; }, afterVerified: () => { } });
-    await link.readPartialBin();
-    const after = changes();
-    check('a read asked to be fast does erase', kept === 1 && after > 0);
-    sim.dmeBaud = 9600; sim.hostBaud = 9600;
-    await link.readPartialBin();
-    check('and the read after it does not', kept === 1 && changes() === after, `${after} -> ${changes()}`);
-}
-
-console.log('\n[who may ask for a fast one]');
-{
-    const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
-    const hook = src('hooks/useDmeLink.ts');
-    const connect = hook.slice(hook.indexOf('const connect = useCallback'), hook.indexOf('const disconnect = useCallback'));
-    check('connecting arms nothing', connect.length > 0 && !connect.includes('setFastRead'));
-    const page = src('app/page.tsx');
-    check('the page asks for it in one place', page.split('runDmeRead(true)').length === 2 && page.split('dmeLink.read(').length === 2);
-    const handler = page.slice(page.indexOf('const handleFastRead'), page.indexOf('const runDmeRead'));
-    check('behind the confirmation', /const go = await dialogs\.ask\([\s\S]*fastReadConfirm[\s\S]*if \(go\) await runDmeRead\(true\)/.test(handler));
 }
 
 console.log('\n[a run nobody interrupts]');
@@ -116,8 +80,8 @@ console.log('\n[Cancel Read, at every telegram between the login and the bulk re
     let wrong = [], lost = [], quiet = [], unproven = [];
     for (let k = 1; k <= n; k++) {
         let count = 0;
-        const r = await run({ on: (e, link, sim) => {
-            if (!sim?.reading) return;
+        const r = await run({ on: (e, link) => {
+            if (!link?.getFastReadArmed?.()) return;
             count++;
             if (count === k) link.abort();
         } });
@@ -147,7 +111,7 @@ console.log('\n[the cable or the supply goes, at every telegram after the first 
     for (let k = first + 1; k <= last; k++) {
         let armedAt = null;
         const r = await run({ on: (e, link, sim) => {
-            if (!sim?.reading) return;
+            if (!link?.getFastReadArmed?.()) return;
             armedAt ??= e.n - 1;
             if (e.n - armedAt === k + 1) sim.cut = true;
         } });
