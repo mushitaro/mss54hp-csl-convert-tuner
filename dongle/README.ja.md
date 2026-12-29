@@ -106,8 +106,8 @@ L9637D の 1 番ピンの向きを、付ける前に確かめます。C3 は 7 �
 
 | TUNER の文 | 意味 |
 |---|---|
-| `Login: MSS54 did not answer` | **合格。** 送ったものが K-line を通って戻り、DME の返事だけが無い |
-| `Login: The wire did not return what was sent. …` | 送ったものが戻ってこない。R2 と TX、R1 と K、RX の配線を見る |
+| `Timed out waiting for 2 byte(s) (received 0)` | **合格。** 送ったものが K-line を通って戻り、DME の返事だけが無い |
+| `Timed out waiting for 8 byte(s) (received 0)` | 送ったものが戻ってこない。R2 と TX、R1 と K、RX の配線を見る |
 | `BreakError` や `FramingError` | K か RX が低いまま。R1、CR4 の短絡、U1 の向きを見る |
 | `The dongle did not accept this phone` | ペアリングがまだ。下の手順で |
 

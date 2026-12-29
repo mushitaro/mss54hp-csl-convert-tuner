@@ -553,7 +553,7 @@ skill が警告している **stmts=0 の罠**そのもの。
 | 何 | どこ |
 |---|---|
 | RAM アドレス表・窓・プローブ | `src/lib/dme-link/ramMap.ts` |
-| ブロック 83 の古い記録の型（読み出しは外した。保存済みのセッションを開くために残す） | `src/lib/dme-link/types.ts`（`EgasMeasurement`） |
+| ブロック 83 の定義（フリーズフレーム読み出し用に残置） | `src/lib/dme-link/liveValueBlocks.ts`（`EGAS_MEASUREMENT_BLOCK`） |
 | 慣性ログのサンプル型 | `src/lib/dme-link/types.ts`（`InertiaSample` — VE ログとも旧 `EgasMeasurement` とも別の型） |
 | ライブ RAM の読み・プローブ | `src/lib/dme-link/webSerialDmeLink.ts`（`readRam` / `probeRam` / `pollInertiaSample`） |
 | 勾配 | `src/lib/inertia/gradient.ts`（`n` の中心差分のみ。打ち切り補正・飽和判定は削除済み） |

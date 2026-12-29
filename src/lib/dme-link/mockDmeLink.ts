@@ -1,5 +1,5 @@
 import {
-    DmeLink, DmeIdentity, LiveMeasurement, InertiaSample, RamProbeResult, RamProbeWindow,
+    DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, RamProbeResult, RamProbeWindow,
     TransferProgress, DmeLinkError, CancelledCause, ServiceBlockErasedCause,
     ServiceBlockDump, WriteOptions, WriteVerification, IdleSample,
 } from './types';
@@ -188,7 +188,7 @@ export class MockDmeLink implements DmeLink {
     private drive = new MockDrive();
     private driveReady = false;
     /**
-     * The stationary-neutral inertia bench, answering `pollInertiaSample`.
+     * The stationary-neutral inertia bench, answering `pollEgasMeasurement`.
      *
      * Separate from `drive` because it models something `drive` does not: rotational dynamics. The
      * drive cycle is a scripted rpm/load trace with no relationship between torque and speed
@@ -492,6 +492,26 @@ export class MockDmeLink implements DmeLink {
         // rehearsed offline: flash in PRACTICE, and a session built on the pre-flash BASE is
         // correctly refused afterwards, exactly as it would be on the car.
         return readStoredChecksums(new Uint8Array(this.buffer!));
+    }
+
+    /**
+     * The latched EGAS freeze-frame — and on this simulated DME it is what a healthy car returns:
+     * all zeros, because nothing has faulted.
+     *
+     * Modelled honestly rather than filled with telemetry. A mock that streamed live-looking values
+     * out of selection 83 is precisely how the real block's behaviour stayed hidden through an
+     * entire build; PRACTICE mode has to reproduce the DME's silence, not paper over it.
+     */
+    async readEgasFreezeFrame(): Promise<EgasMeasurement> {
+        this.assertConnected();
+        await delay(20);
+        if (this.measurementStartTime === 0) this.measurementStartTime = performance.now();
+        return {
+            time: (performance.now() - this.measurementStartTime) / 1000,
+            engineState: 0, wdk1: 0, n40: 0, dN40: 0, dPwg: 0, dWdk: 0, rf: 0,
+            mdIndWunsch: 0, mdIndNe: 0, mdIndOptKorr: 0, vAntrieb: 0,
+            mdDynSt: 0, gang: 0, sKrafts: 0, saWeSt: 0,
+        };
     }
 
     async pollInertiaSample(): Promise<InertiaSample> {

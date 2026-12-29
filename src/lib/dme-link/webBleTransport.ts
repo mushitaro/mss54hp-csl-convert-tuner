@@ -54,9 +54,6 @@ class BleLineError extends Error {
 }
 
 export class WebBleTransport extends BufferedByteTransport implements ByteTransport {
-    /** One connection interval as iOS commonly sets it. Estimated: no dongle has been timed yet. */
-    readonly deliveryMs = 30;
-
     private device: BluetoothDevice | null = null;
     private writer: BluetoothRemoteGATTCharacteristic | null = null;
     private notifier: BluetoothRemoteGATTCharacteristic | null = null;

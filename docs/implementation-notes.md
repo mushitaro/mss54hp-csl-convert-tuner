@@ -85,7 +85,8 @@ src/lib/dme-link/
   types.ts              DmeLink interface, TransferPhase/TransferProgress, DmeLinkError
   ds2.ts                DS2 framing, XOR checksum, seed/key, memory payloads,
                         write-response parsing, baud specs, MSS54HP address layout
-  identity.ts           The data number of a user-info entry, as shown
+  identity.ts           System address table, AIF entries, VIN (packed 6-bit), ZIF program number,
+                        MSS54/MSS54HP variant detection
   blockDecoder.ts       Field formats shared by the live-value and adaptation block tables
   liveValueBlocks.ts    Live measurement block field layouts + decoding (selections 3 / 19 / 83)
   adaptationBlocks.ts   Adaptation block layouts, cleared-value expectations, clear masks
@@ -94,18 +95,16 @@ src/lib/dme-link/
   flashCounter.ts       Service-block layout, counter analysis, reset image, warning levels
   fastEntry.ts          FAST READ preservation plan (what must survive the sector erase)
   serviceBlockReport.ts Service-block dump analysis, for inspection rather than repair
-  aifSlots.ts           The user-info entries of a dump or a backup, a damaged one told from a blank one
-  serviceRecovery.ts    Which stored backup may go back into which DME
   verifyPolicy.ts       Which write-verify mode this ECU has earned
   transferTiming.ts     Per-exchange instrument: medians, per-exchange-kind breakdown, samples
   linkEventLog.ts       Phase-level narrative of the operation in flight
   byteTransport.ts      ByteTransport contract + platform detection + transport factory
-  cableTransport.ts     The two USB cables: src/lib/mate behind the ByteTransport contract (§14)
-  bufferedByteTransport.ts  Receive buffer, parked waiter, readExact, for the BLE dongle
+  bufferedByteTransport.ts  Shared receive buffer, parked waiter, readExact (both backends)
+  webSerialTransport.ts navigator.serial wrapper — desktop backend
+  webUsbFtdiTransport.ts    FTDI vendor protocol over WebUSB — Android backend (§14)
   webBleTransport.ts    BLE dongle over Web Bluetooth — iPhone backend, and its lock on erasing (§16)
   bleDongle.ts          The dongle's wire format, pure (the other end is dongle/firmware/lib/dongle_core)
   webSerialDmeLink.ts   Real DME implementation (login, read, write, live polling, fast entry)
-  dmeReader.ts          Every request that only asks: Mate's link and the ds2-next telegrams (§3)
   mockDmeLink.ts        Offline simulator — mirrors the real flow incl. phases, no cable needed
   mockDrive.ts          The simulated drive the mock's telemetry comes from
 src/lib/log-engine/
@@ -186,26 +185,11 @@ just open the port and exchange frames.
 
 Re-login before read and before write — the session can lapse (implemented in both paths).
 
-### Two ways to the DME
-
-Since 2026-12-29 everything that only asks goes through `dmeReader.ts`: the link of Mate
-(`src/lib/mate`: time, order, repeats, clearing the line) and the telegrams of `src/lib/ds2-next`. Its gate
-lets seven commands out, `06 0A 0B 0D 90 9E 9F`. Simulated only; no car has been read with it yet.
-
-WRITE, the flash-counter reset, the service-block restore, FAST READ, the cam command and the adaptation
-clear use the exchange in `webSerialDmeLink.ts` as before, and so do the reads inside a write, because that
-order of telegrams is what has worked on the car. After one of these the reader is made anew and logs in.
-The files that still hold ported code are listed, and kept from spreading, by `npm run verify:ported`.
-
-Every whole answer is followed by a short listen, so that stray bytes are noticed: 23 ms a round trip on a
-cable. A 64 KiB read is 538 round trips, so it takes about 12 s longer than before.
-
 ### Timeouts in use
 
 | Operation | Timeout |
 |---|---|
-| Response to a read | 500 ms, and an answer up to 2 s is still taken |
-| Response to the login and the checksums | 2 s |
+| Normal response (read/login/identity) | 2 s |
 | Write chunk response | **15 s** (flash programming is slow to reply at 9600) |
 | Erase | 65 s |
 
@@ -445,13 +429,13 @@ cannot proceed without one, not for the tune write.)
    | 23–25 | program number |
    | 44 | mileage (× 600 km) |
 
-4. **VIN decoding** (bytes 0–12 = 104 bits): **packed 6-bit**. Skip the first 2 bits, then read
-   **17 characters × 6 bits**, MSB-first across byte boundaries, indexing `"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"`.
+4. **VIN decoding** (bytes 0–12 = 104 bits): if all 13 bytes are printable ASCII, treat as ASCII.
+   Otherwise it's **packed 6-bit**: skip the first 2 bits, then read **17 characters × 6 bits**,
+   MSB-first across byte boundaries, indexing `"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"`.
    *(Round-trip tested on a real 17-character VIN — not reproduced here: it encodes and decodes back identically.)*
 
 5. **ZIF**: BMW program number = bytes **57–63** (7-byte ASCII, repeated 3× for redundancy).
-   The first 8 characters (maker's mark and project) go into the event log: `21132200` is an MSS54,
-   `21132300` and `21132500` are an MSS54HP.
+   Variant detection = first 8 raw bytes as ASCII: `21132200` → MSS54, `21132300`/`21132500` → MSS54HP.
 
 ---
 
@@ -513,8 +497,8 @@ and cruise ~1, which is what the load axis is in.
 
 **Not telemetry.** The buffer at `0xFFDA48` is filled on the first EGAS event and latched; every
 later event only increments byte 0. On a healthy car it reads 52 zero bytes for as long as you care
-to poll it. Nothing reads it any more: the inertia run reads block 3 plus a RAM chunk instead. The
-`EgasMeasurement` type in types.ts stays so that old sessions still open.
+to poll it. Read by `readEgasFreezeFrame` as a diagnostic, and by nothing else — the inertia run
+reads block 3 plus a RAM chunk instead. See `EgasMeasurement` in types.ts.
 
 ### RAM reads (control 0x06) as a live channel
 
@@ -1155,7 +1139,7 @@ collection armed only between a read's start and end so it is inert on the flash
   the COM port**, which breaks INPA / Tool32 / ISTA until it is swapped back. The cable has to keep
   working for everything else, so desktop keeps Web Serial.
 
-  **None of that reasoning reaches Android**, and that is where it now runs (`cableTransport.ts`).
+  **None of that reasoning reaches Android**, and that is where it now runs (`webUsbFtdiTransport.ts`).
   There is no `ftdibus.sys` to displace, no COM port to lose, and no INPA/Tool32/ISTA sharing the
   cable. It is also not a preference there but the only option: **Chrome for Android 138+ does expose
   `navigator.serial`, but it enumerates only Bluetooth RFCOMM serial-port emulation** — a USB K+DCAN
@@ -1218,12 +1202,6 @@ So even the first read is faster, and a DME that has been read once has the imag
 `restoreServiceBlock` recovers from without anyone having had to remember to make one. Skipped in
 PRACTICE, and on any transport that cannot change baud on the open handle — there the 31 s would arm
 nothing.
-
-**READ erasing and restoring the sector is the design, not a side effect (operator, 2026-12-29).** It was
-built for the speed, and a slower READ is not an acceptable trade for not erasing. What guards it is in
-the sequence itself — the restore proven before the switch, the cancel that waits for it, the copy kept
-before the erase, the warning when the result could not be confirmed (§ below on the service block) — and
-none of those may cost READ time or add a question to it.
 
 ---
 
@@ -1531,8 +1509,7 @@ which destroys every saved session, and because a reset can happen with no sessi
 **The same store is what arms FAST READ**, and since 2026-08-31 the first bulk read fills it by
 itself — see §9's *REOPENED AND ANSWERED*. So a DME that has been read once already has this
 recovery image before anyone opens this dialog. That is a side effect of a speed-up, and it is the
-more valuable half of it. Before it erases, FAST READ also saves the bytes it has just read, so there is
-always a copy as recent as the erase.
+more valuable half of it.
 
 **It does not trigger a file download.** In this app, writing to the DME and producing a file are
 separate, separately-chosen actions: WRITE never emits a file, and every download hangs off a control
@@ -1559,6 +1536,14 @@ offers no Retry at all, since retrying is the one action that makes the loss per
 > is still the previous one at that moment. This was a real bug caught in testing: the dialog landed
 > in the generic failure phase and offered Retry — precisely the wrong button.
 
+**What guards FAST READ, and what the guard may cost (2026-12-29).** Erasing and restoring the sector in
+order to read fast is the design, not a defect: see §9's *REOPENED AND ANSWERED*. The three paragraphs below
+are what stands behind it when a run is cut short. They may not slow it down (the operator's decision), and
+they do not: a fast READ is the same 591 telegrams, byte for byte, as before them, a 9600 READ the same 539,
+and an uninterrupted READ shows no new question. The one cost is keeping the bytes in this browser before the
+erase, measured at 10-24 ms with up to ten backups stored and 0.1 s with fifty (Chromium, CPU slowed 6x).
+`verify:fast-read-safety` pins both counts.
+
 **When the VIN itself is gone (2026-12-29).** The list used to be filtered by the VIN the DME reported
 at connect. A DME that lost its sector reports none, so the one car that needed its backup was offered
 an empty list. `serviceRecovery.ts` now decides, from the 16 KB still in the DME and each stored image:
@@ -1580,9 +1565,6 @@ stands. It is cleared only by a byte-for-byte comparison or by a verified restor
 the erase and the verified restore; it takes effect afterwards, with the sector already back. The hook
 tells the two apart by type (`isCancelledCause`, `isServiceInfoUnverifiedCause`), not by searching the
 message for "cancel": the failure text contained the word, so the warning was swallowed.
-
-The link has a second way to cancel, an `AbortSignal` that ends a read in the middle. It waits for the same
-moment as the latch (`endUncancellable`), so no read of the comparison can be cut off by it.
 
 `npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
 a DME that really erases. **None of it has been tried on a car.**
@@ -1644,13 +1626,12 @@ The Windows objection in §"Out of scope" is untouched and still governs desktop
 
 ### Structure
 
-The cable itself is **Mate** (`mushitaro/mate-tsunagi`), since 2026-12-29: `src/lib/mate` is a copy of
-its `src/`, checked by hash (`npm run mate:verify`). Change it there, then
-`node scripts/verify-mate-sync.mjs --update <clone>`. It drives Web Serial and the FTDI chip and knows
-nothing of a DME. `cableTransport.ts` puts it behind `ByteTransport` as `WebSerialTransport` and
-`WebUsbFtdiTransport`, with the line settings, the message wording and the reopening without a picker.
-`WebSerialDmeLink` holds a `ByteTransport` and knows nothing about which backend it has. The BLE dongle
-(§16) is not in Mate yet and keeps `BufferedByteTransport`.
+`WebSerialTransport` and `WebUsbFtdiTransport` both implement `ByteTransport` and both extend
+`BufferedByteTransport`, which owns the receive buffer, the single parked waiter and `readExact` —
+lifted verbatim out of the Web Serial transport rather than copied, because those semantics are the
+subtlest thing in this layer and a second copy would drift. `WebSerialDmeLink` holds a
+`ByteTransport`; all 21 of its transport calls are unchanged, and the DS2 layer knows nothing about
+which backend it has.
 
 ### The constants, and why each is what it is
 
@@ -1662,9 +1643,11 @@ nothing of a DME. `cableTransport.ts` puts it behind `ByteTransport` as `WebSeri
 | `SET_LATENCY_TIMER` | 16 | The chip default, stated rather than inherited (Android has no Device Manager to inherit from). **Not lowered** — see the correction in §"The FTDI latency timer". |
 | `SIO_RESET` purge RX | 2 | libftdi ≤1.4 called this 1; libftdi 1.5 deprecated those names and ships `ftdi_tciflush()` using 2, because the old naming had RX and TX swapped. `/usb-check` step 6 tests both values empirically. |
 
-Mate computes the divisor and refuses a rate the chip cannot make exactly. A wrong divisor is a garbled
-write to an ECU, so `npm run verify:cable` checks the three values above on their way to the chip, and
-Mate's own tests check them too.
+A **three-entry lookup table, not a general converter**: `DS2_SELECTABLE_BAUDS` is exactly these
+three and §9 records why it will not grow. Three audited constants cannot be subtly wrong. The table
+is **recomputed and asserted at module load**, the same convention `ds2.ts` uses for its chunk sizes
+— with no test runner in this project that is the only mechanism that can fail a wrong constant in
+every environment, including production. A wrong divisor here is a garbled write to an ECU.
 
 Chip family is gated on `deviceVersionMajor ∈ {2,4,6}` (FT232AM/BM/R). The H parts and FT-X use a
 12 MHz base and a different index packing, so they are refused by name rather than silently
@@ -1702,8 +1685,7 @@ of the renderer. With WebUSB **our read loop is the only thing draining the FT23
 FIFO, on the same thread as React.** At 9600 that is ~267 ms of headroom; a long main-thread stall
 overruns the chip. The mitigation is that it is *detected* — it arrives as OE, latches a
 `BufferOverrunError`, and the existing retry machinery handles it — rather than silently corrupting
-a read. The loop also rests while the line settings change, for at most one 16 ms latency period, when
-nothing is on the wire. Exactly one transfer is kept in flight; queueing several is the usual throughput trick and
+a read. Exactly one transfer is kept in flight; queueing several is the usual throughput trick and
 they almost certainly complete in order, but "almost certainly" reorders a flash payload.
 
 ### Long writes on a phone
@@ -2009,5 +1991,5 @@ statement about this code and this board, not a preference.
 ### Driving it without an iPhone
 
 `?transport=webble` puts a desktop Chrome on the dongle, in the ACW build and on the dev server. The dongle hears
-its own frames, so with no car the login fails on the *answer* (`MSS54 did not answer`) when the board
-works and on the *echo* (`The wire did not return what was sent`) when it does not.
+its own frames, so with no car the login fails on the *answer* (`Timed out waiting for 2 byte(s)`) when the board
+works and on the *echo* (`8 byte(s)`) when it does not.

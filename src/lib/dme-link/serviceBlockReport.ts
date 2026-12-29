@@ -15,7 +15,7 @@
  */
 
 import { ServiceBlockLayout, FlashCounterRegion, analyzeFlashCounter, extractCounterFromServiceBlock } from './flashCounter';
-import { AIF_ENTRIES_BYTES, readAifSlots } from './aifSlots';
+import { parseAifEntries, AIF_TOTAL_LENGTH } from './identity';
 
 /** The system-address-table pointers, so the report can say where the DME itself puts each record. */
 export interface ServiceBlockPointers {
@@ -115,9 +115,9 @@ export function buildServiceBlockReport(
         const base = aifLocation === 'master' ? master.address : slave.address;
         const image = aifLocation === 'master' ? masterImage : slaveImage;
         const offset = pointers.aif - base;
-        if (offset + AIF_ENTRIES_BYTES <= image.length) {
-            aifSlots = readAifSlots(image.subarray(offset, offset + AIF_ENTRIES_BYTES)).map((slot, i) =>
-                ({ ...slot, index: i + 1, vin: slot.vin ?? (slot.blank ? '' : 'not readable') }));
+        if (offset + AIF_TOTAL_LENGTH <= image.length) {
+            aifSlots = parseAifEntries(image.subarray(offset, offset + AIF_TOTAL_LENGTH))
+                .map((e, i) => ({ index: i + 1, blank: e.isBlank, vin: e.vin, softwareNumber: e.softwareNumber }));
         }
     }
 

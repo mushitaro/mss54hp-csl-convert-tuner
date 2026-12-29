@@ -17,7 +17,7 @@
  * Pure: no storage, no link, no React. verify:service-recovery drives it directly.
  */
 import { SERVICE_BLOCK_PAIR_LENGTH, ServiceBlockLayout, extractCounterFromServiceBlock, analyzeFlashCounter } from './flashCounter';
-import { AIF_ENTRIES_BYTES, readAifSlots } from './aifSlots';
+import { parseAifEntries, AIF_TOTAL_LENGTH } from './identity';
 
 /** Last characters of the VIN the owner has to supply. Seven is the serial part, the one that
  *  differs between two cars of the same model and year. */
@@ -28,9 +28,15 @@ const HALF = ServiceBlockLayout.master.length;
 /** Erased and rewritten by the programming sequence itself, so it says nothing about identity. */
 const PREP_MARKER_LENGTH = 4;
 
-/** Whether this is a VIN rather than 'UNKNOWN' or nothing. */
+/**
+ * Whether the record decodes, rather than being 'UNKNOWN' or the '?'-ridden decode of a half-written one.
+ *
+ * Not a check that it is a well-formed VIN. Lost flash reads 0xFF, which always decodes to '?', so
+ * that is the whole test for damage — and a DME somebody gave a short or unusual VIN is intact and
+ * must stay as fast to read as any other.
+ */
 export function vinReadable(vin: string | null | undefined): vin is string {
-    return !!vin && /^[A-Z0-9]{13,17}$/.test(vin);
+    return !!vin && vin !== 'UNKNOWN' && !vin.includes('?');
 }
 
 /**
@@ -45,7 +51,7 @@ export function backupHoldsVin(pair: Uint8Array, vin: string | undefined): boole
     if (!vinReadable(vin) || pair.length !== SERVICE_BLOCK_PAIR_LENGTH) return false;
     for (let at = 0; at + AIF_RECORD_LENGTH <= pair.length; at++) {
         if (pair[at] === 0xFF) continue;
-        if (readAifSlots(pair.subarray(at, at + AIF_RECORD_LENGTH))[0].vin === vin) return true;
+        if (parseAifEntries(pair.subarray(at, at + AIF_RECORD_LENGTH))[0].vin === vin) return true;
     }
     return false;
 }
@@ -58,7 +64,7 @@ export function vinInBlocks(pair: Uint8Array, aifAddress: number | null): string
         : aifAddress >= slave.address && aifAddress < slave.address + HALF ? HALF + aifAddress - slave.address
             : null;
     if (at === null) return null;
-    const vin = readAifSlots(pair.subarray(at, at + AIF_ENTRIES_BYTES)).filter(e => !e.blank).at(-1)?.vin;
+    const vin = parseAifEntries(pair.subarray(at, at + AIF_TOTAL_LENGTH)).filter(e => !e.isBlank).at(-1)?.vin;
     return vinReadable(vin) ? vin : null;
 }
 
@@ -133,6 +139,8 @@ export function refuseRestore(target: RestoreTarget, source: RestoreSource, vinT
     }
     const pair = new Uint8Array(source.buffer);
     if (!backupHoldsVin(pair, source.vin)) return 'incomplete';
+    // Too short for the owner to prove it is this car's, so not offered.
+    if (source.vin!.length < VIN_TAIL_LENGTH) return 'incomplete';
     if (!target.blocks) return 'notRead';
     if (compareBlocks(target.blocks, pair, false).contradicting > 0) return 'otherContents';
     if (vinTail === null) return null;

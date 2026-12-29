@@ -48,7 +48,7 @@ const OTHERWISE = {
     'lib/ecu-items/codec.ts': ['0x4000', '0x8000', '0xC000'], // the ends of the checksum slots; the master's half
     'lib/ecu-items/catalog/item.ts': ['0x8000'],
     'lib/dme-link/fastEntry.ts': ['0x4000', '0x6000'],    // a flash sector
-    'lib/mate/ftdiChip.ts': ['0x4000'],                   // the divisor's fraction bits
+    'lib/dme-link/webUsbFtdiTransport.ts': ['0x4000', '0xC04E'], // the chip's break bit; the divisor for 38,400 baud
     'lib/db/exportSession.ts': ['0x8000'],                // a chunk size
     'lib/session-sync/client.ts': ['0x8000'],
     'lib/session-sync/owner-sync.ts': ['0x8000'],

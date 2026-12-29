@@ -1,5 +1,5 @@
 import {
-    DmeLink, DmeIdentity, LiveMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
+    DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
     TransferProgress, DmeLinkError, CancelledCause, FastReadGuard, ServiceBlockErasedCause, ServiceInfoUnverifiedCause,
     ServiceBlockDump, WriteOptions, WriteVerification,
 } from './types';
@@ -33,7 +33,6 @@ import {
 import { bytesToHex, watchKey } from '@/lib/log-engine/observe';
 import { ServiceBlockPointers } from './serviceBlockReport';
 import { ByteTransport, createDmeTransport, type TransportHazard } from './byteTransport';
-import { DmeReader, TRIES, wasDeclined } from './dmeReader';
 import {
     Ds2Frame, Ds2Control, Ds2ProgrammingControl, Ds2BaudRate, Ds2BaudRateSpec, Ds2SupportedBaud, ds2BaudSpecFor,
     Mss54HpDataTuneLayout, DS2_DEFAULT_ADDRESS,
@@ -42,14 +41,17 @@ import {
     buildReadMemoryPayload, buildWriteMemoryPayload, parseWriteResult, describeVerifyByte,
     TUNE_ADAPTATION_CLEAR, VANOS_ADAPTATION_CLEAR, buildClearAdaptationsPayload, classifyEchoMismatch, Ds2Status,
     programmingWriteTimeoutFor,
-    Ds2EncodingChecksum, parseEncodingChecksum, encodingChecksumFrom, faultedAreas, DATA_TUNE_CHECKSUM_BITS,
+    Ds2EncodingChecksum, parseEncodingChecksum, faultedAreas, DATA_TUNE_CHECKSUM_BITS,
     Ds2ReadBlockSize,
     buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
 } from './ds2';
-import { decodeDataStand } from './identity';
 import {
-    STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK,
-    decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock,
+    parseSystemAddressTable, findPointer, parseAifEntries, latestPopulatedAifEntry,
+    parseZifProgramNumber, detectVariantFromZif, AIF_TOTAL_LENGTH,
+} from './identity';
+import {
+    STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK, EGAS_MEASUREMENT_BLOCK,
+    decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock, decodeEgasMeasurementBlock,
     UB_PLAUSIBLE,
 } from './liveValueBlocks';
 import { FieldDef } from './blockDecoder';
@@ -83,6 +85,16 @@ function describeExchangeBytes(controlByte: number, payload: Uint8Array): string
     return `ctrl0x${controlByte.toString(16).padStart(2, '0')}`;
 }
 
+// DS2 system-address-table pointer indices (Ds2KnownSystemAddressLengths / IdentifyService)
+//
+// MAX_TELEGRAM (21) is the DME's own statement of the largest DS2 telegram it will accept. The
+// reference tool has a decoder for it ("{value[0]} byte max DS2 telegram length") and BMW's SGBD has
+// a job named BLOCKLAENGE_MAX, but the reference NEVER CALLS ITS OWN DECODER — it logs the pointer
+// address and stops. So the 122-byte chunk everyone uses has never been checked against the number
+// the ECU publishes. Treat what we read as an upper bound to probe toward, not as permission: nobody
+// has confirmed this interpretation on a car, which is exactly why we are reading it.
+const SYSTEM_ADDRESS_INDEX = { DIF: 15, ZIF_BACKUP: 16, BRIF: 18, ZIF: 19, AIF: 20, MAX_TELEGRAM: 21 } as const;
+const ZIF_LENGTH = 78;
 
 const RESPONSE_TIMEOUT_MS = 2000;
 // Flash write responses can take much longer than reads (the DME programs cells before replying);
@@ -124,6 +136,11 @@ const ADAPT_SETTLE_MS = 2000;
 // or partial response finish arriving so the purge that follows actually clears it.
 const ADAPT_RETRY_ATTEMPTS = 3;
 const ADAPT_RETRY_DELAY_MS = 300;
+// Attempts for the one exchange the whole datalog rides on (block 3). Deliberately small: a sample
+// must never block long enough to starve the poll cadence, and this is a mitigation for transient
+// glitches, not a cure for a bad line.
+const POLL_RETRY_ATTEMPTS = 2;
+
 /**
  * How many datalog exchanges the timing instrument sizes its lanes for.
  *
@@ -135,13 +152,13 @@ const ADAPT_RETRY_DELAY_MS = 300;
  */
 const LOG_TIMING_WINDOW_EXCHANGES = 256;
 /** DS2 selection -> payload bytes, for the blocks a log run can be made of. Sizing the timing
- *  window is the only thing that needs this, and it needs both in one place. */
+ *  window is the only thing that needs this, and it needs all three in one place. */
 const LIVE_BLOCK_LENGTHS: Record<number, number> = {
     [STANDARD_MEASUREMENT_BLOCK.selection]: STANDARD_MEASUREMENT_BLOCK.expectedLength,
     [OPERATING_MEASUREMENTS_BLOCK.selection]: OPERATING_MEASUREMENTS_BLOCK.expectedLength,
+    [EGAS_MEASUREMENT_BLOCK.selection]: EGAS_MEASUREMENT_BLOCK.expectedLength,
 };
-// Before an adaptation clear, and before reads that follow a failed write telegram, wait for the K-line to
-// fall silent so the echo read isn't
+// Before the first adaptation exchange, wait for the K-line to fall silent so the echo read isn't
 // racing a prior operation's still-arriving response. One quiet window this long with nothing new
 // received counts as silent; give up after this many rounds rather than blocking forever.
 const DRAIN_QUIET_MS = 150;
@@ -291,44 +308,8 @@ export class WebSerialDmeLink implements DmeLink {
         // one that arrives during an operation still latches and is still honoured, because this
         // runs before `fn` rather than during it.
         this.aborted = false;
-        this.cancel = new AbortController();
         this.uncancellable = false;
         try { return await fn(); } finally { this.gateHeld = false; }
-    }
-
-    /** Ends the reads in flight when Cancel Read is pressed. One per operation, like `aborted`. */
-    private cancel = new AbortController();
-
-    /**
-     * Where reads go (dmeReader.ts). Made anew after every connect, and after everything that changes the
-     * DME or its speed: what the last one knew about the session no longer holds then.
-     */
-    private reader: DmeReader | null = null;
-    /**
-     * An operation that writes, or that moves many KiB, has the line. Then its reads use the exchange below
-     * as well, exactly as they did on the car: the writing path is replaced as a whole, or not at all.
-     */
-    private changing = false;
-    /** The last telegram of the writing path did not come through, so bytes of it may still arrive. */
-    private lineUnsure = false;
-
-    private async reads(): Promise<DmeReader> {
-        if (this.lineUnsure) {
-            await this.drainUntilQuiet();
-            this.lineUnsure = false;
-        }
-        return this.reader ??= new DmeReader(this.transport, this.timing, (text) => this.events.push(text));
-    }
-
-    private dropReader(): void {
-        this.reader?.close();
-        this.reader = null;
-    }
-
-    private async whileChanging<T>(fn: () => Promise<T>): Promise<T> {
-        this.dropReader();
-        this.changing = true;
-        try { return await fn(); } finally { this.changing = false; }
     }
     /**
      * Baud rate to use for the bulk read. 9600 by default — proven, and it sends no switch at all.
@@ -376,8 +357,7 @@ export class WebSerialDmeLink implements DmeLink {
      */
     private fastEntrySeed: SeedMap | null = null;
     /** Whether to attempt the erase-and-restore entry on the next bulk read. Only ever true when a
-     *  seed exists AND the transport can change rate on the open handle — see setFastRead. Good for
-     *  one read: the hook arms it again, with a fresh guard, before every READ. */
+     *  seed exists AND the transport can change rate on the open handle — see setFastRead. */
     private fastReadArmed = false;
 
     /** Whether this session has EVER left 9600, which is what makes adaptations unavailable — the
@@ -499,22 +479,12 @@ export class WebSerialDmeLink implements DmeLink {
 
     abort(): void {
         this.aborted = true;
-        // `cancel` ends a read in the middle of it. While the sector is erased the reads are the ones that
-        // prove it is back, so there it waits, like `aborted`, for endUncancellable.
-        if (!this.uncancellable) this.cancel.abort();
-    }
-
-    /** The sector is dealt with. A cancel pressed meanwhile counts from here on. */
-    private endUncancellable(): void {
-        this.uncancellable = false;
-        if (this.aborted) this.cancel.abort();
     }
 
     async connect(): Promise<DmeIdentity> {
         await this.transport.open();
-        this.dropReader();
         try {
-            await (await this.reads()).login();
+            await this.login();
         } catch (e) {
             await this.transport.close();
             throw e;
@@ -525,7 +495,6 @@ export class WebSerialDmeLink implements DmeLink {
 
     async disconnect(): Promise<void> {
         this.connected = false;
-        this.dropReader();
         await this.transport.close();
     }
 
@@ -551,10 +520,9 @@ export class WebSerialDmeLink implements DmeLink {
                 throw new DmeLinkError('This transport cannot reopen its cable without the port picker.');
             }
             try {
-                this.dropReader();
                 await this.transport.close();
                 await this.transport.reopenGranted();
-                await (await this.reads()).login();
+                await this.login();
             } catch (e) {
                 await this.transport.close();
                 this.events.push(`LIVE reconnect failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -564,8 +532,8 @@ export class WebSerialDmeLink implements DmeLink {
             this.liveSampleIndex = 0;
             this.lambdaDriftRun = 0;
             this.lastSlowLane = {};
-            // The reopen put the FTDI latency timer back to its idle value (Mate does that on
-            // every connect); the run is still a run. Not awaited, as in beginLogTiming.
+            // The reopen put the FTDI latency timer back to its idle value (WebUsbFtdiTransport.open
+            // does that on every open); the run is still a run. Not awaited, as in beginLogTiming.
             void this.transport.setLatencyTimer?.('log');
             const id = await this.identify();
             this.events.pushTimed('LIVE reconnected', t0);
@@ -595,16 +563,13 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     /**
-     * Sends a request frame, reads back the mandatory K-line echo, then reads the real response. For the
-     * writing path, the cam command and the adaptation clear; everything that only asks goes through
-     * dmeReader.ts.
+     * Sends a request frame, reads back the mandatory K-line echo, then reads the real response.
      *
      * The timing calls here are the only ones on a path shared with the FLASH WRITE. Every one is
      * void, cannot throw, and is inert outside a bulk read (the instrument only collects between
      * begin() and finish()) — an instrument must never be able to change what a write does.
      */
     private async exchange(controlByte: number, payload: Uint8Array, timeoutMs = RESPONSE_TIMEOUT_MS): Promise<Ds2Frame> {
-        this.lineUnsure = true;
         this.timing.exchangeStart(performance.now());
         // Named from the bytes about to go out, so the label can never disagree with the wire. A
         // datalog's sample is three different shapes of exchange now and one median over all of
@@ -623,7 +588,7 @@ export class WebSerialDmeLink implements DmeLink {
             // line was pulled low mid-transmission" (electrical) by bit direction — see ds2.ts.
             //
             // Deliberately NO resync here. Recovery belongs to the layers that own retry
-            // (adaptationClearWithRetry, readMemoryChunkWithRetry); putting it in
+            // (adaptationExchangeWithRetry, the poll retry, readMemoryChunkWithRetry); putting it in
             // this primitive would also silently clear a latch mid-flash and let the erase-failure
             // fallback re-issue ERASE after what may have been a DME reset.
             const a = classifyEchoMismatch(request, echo);
@@ -661,9 +626,7 @@ export class WebSerialDmeLink implements DmeLink {
         // instead — mixing a failed exchange into the medians would blend a timeout into the
         // turnaround figure, which is the one number this whole instrument exists to isolate.
         this.timing.exchangeEnd(performance.now());
-        const frame = parseDs2Frame(full);
-        this.lineUnsure = false;
-        return frame;
+        return parseDs2Frame(full);
     }
 
     /**
@@ -739,7 +702,8 @@ export class WebSerialDmeLink implements DmeLink {
 
     /**
      * Reads VIN (from the AIF user-info block), software/program number (from ZIF), via the
-     * DME's system address table (control 0x0D). Falls back to 'UNKNOWN' per-field if a pointer is
+     * DME's system address table (control 0x0D) — confirmed byte-for-byte against the reference
+     * Mss54Ds2Tool source (see identity.ts). Falls back to 'UNKNOWN' per-field if a pointer is
      * unavailable or a read fails, rather than aborting the whole connection.
      *
      * The flash counter is read here too, but it needs no pointer: it sits at fixed addresses in
@@ -751,54 +715,60 @@ export class WebSerialDmeLink implements DmeLink {
             flashCounter: null, encodingChecksum: null,
         };
         try {
-            const reader = await this.reads();
-            const addresses = await reader.addresses();
-            const pointer = ({ address }: { address: number }) => (address === 0 || address === 0xFFFFFF ? null : address);
+            const tableFrame = await this.exchange(Ds2Control.READ_SYSTEM_ADDRESSES, new Uint8Array(0));
+            if (!isPositiveResponse(tableFrame)) return result;
+            const entries = parseSystemAddressTable(tableFrame.payload);
             // Kept for the service-block report. These pointers are the DME's own statement of where
             // it puts each record, which is the only authority on whether the AIF lives in master or
             // slave space — a question this code had been answering by assumption.
             this.pointers = {
-                dif: pointer(addresses.dataReference),
-                zifBackup: pointer(addresses.programIdBackup),
-                brif: pointer(addresses.hardwareReference),
-                zif: pointer(addresses.programReference),
-                aif: pointer(addresses.userInfo),
+                dif: findPointer(entries, SYSTEM_ADDRESS_INDEX.DIF),
+                zifBackup: findPointer(entries, SYSTEM_ADDRESS_INDEX.ZIF_BACKUP),
+                brif: findPointer(entries, SYSTEM_ADDRESS_INDEX.BRIF),
+                zif: findPointer(entries, SYSTEM_ADDRESS_INDEX.ZIF),
+                aif: findPointer(entries, SYSTEM_ADDRESS_INDEX.AIF),
             };
 
-            if (this.pointers.zif !== null) {
+            const zifAddress = findPointer(entries, SYSTEM_ADDRESS_INDEX.ZIF);
+            if (zifAddress !== null) {
                 try {
-                    const program = await reader.programReference(addresses);
-                    // The seven characters this app has always shown as the software number.
-                    const programNumber = program.bmwProgramVersion.text?.trim();
+                    const zifBytes = await this.readMemoryChunk(Mss54HpDataTuneLayout.readSegment, zifAddress, ZIF_LENGTH);
+                    const programNumber = parseZifProgramNumber(zifBytes);
                     if (programNumber) result.softwareVersion = programNumber;
-                    // Into the event log, so that a run whose bytes turn out not to fit can be explained
-                    // from the diagnostic record. Not a refusal: a DME this app has not met may be fine.
-                    this.events.push(`IDENT program reference: ${program.makerMark.text ?? '?'} ${program.project.text ?? '?'}`);
+                    // Which DME family this is, from bytes already in hand.
+                    //
+                    // `detectVariantFromZif` was written and then never called, which for a tool
+                    // that writes MSS54**HP** calibration data is the wrong function to leave
+                    // unwired. It costs nothing here — the ZIF has just been read for the software
+                    // number — and it goes into the event log, so a run whose bytes turn out not to
+                    // fit can be explained from the diagnostic record rather than guessed at.
+                    // Deliberately NOT a refusal: this is one 8-byte code against a table of three,
+                    // and blocking a connect on it would strand any DME the table does not name.
+                    const variant = detectVariantFromZif(zifBytes);
+                    this.events.push(`IDENT ZIF variant: ${variant}`);
                 } catch { /* leave UNKNOWN */ }
             }
 
-            // The DME's own statement of the longest telegram it accepts. Nobody has confirmed on a car what the
-            // number means, so it is reported and not used.
-            //
-            // It is a POINTER to the value, not the value — same shape as every other entry in
+            // Index 21 is a POINTER to the value, not the value — same shape as every other entry in
             // this table. So: resolve the pointer, then read one byte from it. Own try: this is a
             // diagnostic, and it must never be the reason identify degrades VIN/AIF to UNKNOWN.
-            const maxTelegramAddress = pointer(addresses.longestTelegram);
+            const maxTelegramAddress = findPointer(entries, SYSTEM_ADDRESS_INDEX.MAX_TELEGRAM);
             if (maxTelegramAddress !== null) {
                 try {
-                    const raw = await reader.memory(Mss54HpDataTuneLayout.readSegment, maxTelegramAddress, 1, TRIES.single);
+                    const raw = await this.readMemoryChunk(Mss54HpDataTuneLayout.readSegment, maxTelegramAddress, 1);
                     // 0 and 0xFF are "not populated", not "a zero-byte telegram limit".
                     if (raw.length === 1 && raw[0] !== 0 && raw[0] !== 0xFF) this.maxTelegramLength = raw[0];
                 } catch { /* leave null — "not read" is a different fact from "no limit published" */ }
             }
 
-            if (this.pointers.aif !== null) {
+            const aifAddress = findPointer(entries, SYSTEM_ADDRESS_INDEX.AIF);
+            if (aifAddress !== null) {
                 try {
-                    const info = await reader.userInfo(addresses);
-                    // An entry of nothing but zeros is one BMW's own job counts; it names no car.
-                    if (info.state === 'programmed' && info.current.bytes.some(b => b !== 0)) {
-                        result.vin = info.current.vin ?? 'UNKNOWN';
-                        result.aif = decodeDataStand(info.current.bytes.subarray(17, 22)) || 'UNKNOWN';
+                    const aifBytes = await this.readRange(aifAddress, AIF_TOTAL_LENGTH);
+                    const entry = latestPopulatedAifEntry(parseAifEntries(aifBytes));
+                    if (entry) {
+                        result.vin = entry.vin || 'UNKNOWN';
+                        result.aif = entry.softwareNumber || 'UNKNOWN';
                     }
                 } catch { /* leave UNKNOWN */ }
             }
@@ -838,7 +808,6 @@ export class WebSerialDmeLink implements DmeLink {
     /** The gate-free body. `identify()` and the write path both run inside the gate already, and a
      *  public method calling another public method here would deadlock on it. */
     private async queryEncodingChecksumInner(): Promise<Ds2EncodingChecksum> {
-        if (!this.changing) return encodingChecksumFrom(await (await this.reads()).checksums());
         const frame = await this.exchange(Ds2Control.QUERY_ENCODING_CHECKSUM, new Uint8Array(0));
         return parseEncodingChecksum(frame);
     }
@@ -863,9 +832,9 @@ export class WebSerialDmeLink implements DmeLink {
      * run on a DME whose state is unknown — which is exactly when it is worth running.
      */
     async readServiceBlocks(onProgress?: TransferProgress): Promise<ServiceBlockDump> {
-        // On the same exchange as READ, and for the same reason: the first READ on a DME waits for this.
-        return this.withGate(() => this.whileChanging(async () => {
+        return this.withGate(async () => {
             this.assertConnected();
+            await this.resyncTransport();
             const { master, slave } = ServiceBlockLayout;
             const total = master.length + slave.length;
             const masterImage = await this.readRange(master.address, master.length,
@@ -874,12 +843,13 @@ export class WebSerialDmeLink implements DmeLink {
                 (done) => onProgress?.(Math.round(((master.length + done) / total) * 100), 'reading'));
             onProgress?.(100, 'reading');
             return { master: masterImage, slave: slaveImage, pointers: this.pointers };
-        }));
+        });
     }
 
     async readFlashCounter(): Promise<FlashCounterInfo> {
         return this.withGate(async () => {
             this.assertConnected();
+            await this.resyncTransport();
             return this.readFlashCounterInner();
         });
     }
@@ -910,7 +880,7 @@ export class WebSerialDmeLink implements DmeLink {
                     // cannot clear a latched break, which is why all five attempts used to burn in
                     // zero time once the line had glitched.
                     //
-                    // Escalating, and longer after a break — the same rule adaptationClearWithRetry
+                    // Escalating, and longer after a break — the same rule adaptationExchangeWithRetry
                     // already follows, and for the same reason: re-acquiring the reader does not repair
                     // a disturbed line, only silence does. This path was the one that never learned it.
                     // A flat 300ms gave a failing chunk 1.2 s of total settling where the reference
@@ -1165,13 +1135,15 @@ export class WebSerialDmeLink implements DmeLink {
             finalizeSent = true;
         } catch (e) {
             if (!eraseStarted) {
-                this.endUncancellable();
+                this.uncancellable = false;
                 this.fastReadGuard?.afterVerified();
                 this.events.push(`FAST READ skipped before erase: ${(e as Error).message}`);
                 return false;
             }
             const recovered = await this.recoverFastEntry(live, restored, recycleOffSent, finalizeSent, e);
-            this.endUncancellable();
+            this.uncancellable = false;
+            // Not again on this connection, whichever way it went.
+            this.fastReadArmed = false;
             if (recovered) {
                 this.fastReadGuard?.afterVerified();
                 throw new DmeLinkError(
@@ -1188,7 +1160,7 @@ export class WebSerialDmeLink implements DmeLink {
                 + `Do not write to this DME until the service info has been inspected.`,
                 { kind: 'serviceInfoUnverified', underlying: e } satisfies ServiceInfoUnverifiedCause);
         }
-        this.endUncancellable();
+        this.uncancellable = false;
         this.fastReadGuard?.afterVerified();
         // A cancel pressed during the restore stops here, with the sector proven and the rate
         // unchanged.
@@ -1306,8 +1278,6 @@ export class WebSerialDmeLink implements DmeLink {
      * caller tells the user to reconnect.
      */
     async rebootDme(): Promise<boolean> {
-        // It forgets the login.
-        this.dropReader();
         try {
             await this.exchange(Ds2Control.REBOOT, new Uint8Array(0), WRITE_RESPONSE_TIMEOUT_MS);
             this.events.push('DS2 reboot sent');
@@ -1318,17 +1288,13 @@ export class WebSerialDmeLink implements DmeLink {
         }
     }
 
-    /** Many telegrams. Through the reader, or through the writing path's own exchange while it has the line. */
     private async readRange(address: number, length: number, onProgress?: (readSoFar: number, total: number) => void): Promise<Uint8Array> {
         const out = new Uint8Array(length);
         let done = 0;
         while (done < length) {
             this.throwIfCancelled();
             const count = Math.min(this.readChunkSize, length - done);
-            const segment = Mss54HpDataTuneLayout.readSegment;
-            const chunk = this.changing
-                ? await this.readMemoryChunkWithRetry(segment, address + done, count)
-                : await (await this.reads()).memory(segment, address + done, count, TRIES.image, this.cancel.signal);
+            const chunk = await this.readMemoryChunkWithRetry(Mss54HpDataTuneLayout.readSegment, address + done, count);
             out.set(chunk, done);
             done += count;
             onProgress?.(done, length);
@@ -1337,11 +1303,7 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     async readPartialBin(onProgress?: TransferProgress): Promise<ArrayBuffer> {
-        // On the exchange below whatever the speed. FAST READ needs it, because it erases and restores a
-        // sector. At 9600 it is for the time: the copy of Mate here asks for a chunk only after the cable
-        // has handed over the end of the last one, which cost 9 s over 64 KiB on the simulated cable
-        // (scripts/sim/read-time.mjs). A READ may not take longer than it did.
-        return this.withGate(() => this.whileChanging(() => this.readPartialBinInner(onProgress)));
+        return this.withGate(() => this.readPartialBinInner(onProgress));
     }
 
     private async readPartialBinInner(onProgress?: TransferProgress): Promise<ArrayBuffer> {
@@ -1363,8 +1325,6 @@ export class WebSerialDmeLink implements DmeLink {
         // reopen — the proven path), because a boost the hardware doesn't actually follow desyncs the
         // link for the rest of the session.
         this.lastSwitchOutcome = null;
-        const fastRequested = this.fastReadArmed;
-        this.fastReadArmed = false;
         // FAST READ first, because it is a different mechanism from the plain 0x91 below rather
         // than a faster version of it. The plain switch asks a DME in normal mode to change rate,
         // which is exactly what 38400 proved this ECU will accept and then not honour. This one
@@ -1373,7 +1333,7 @@ export class WebSerialDmeLink implements DmeLink {
         // there is no seed backup for this DME or the plan cannot be built.
         let boosted = false;
         let fastReadBaud = 0;
-        if (fastRequested && !this.serviceInfoSuspect) {
+        if (this.fastReadArmed && !this.serviceInfoSuspect) {
             boosted = await this.enterFastReadMode();
             // Recorded separately because the line further down derives lastReadBaud from
             // `this.readBaud`, which is the rate the SELECTOR asked for and is 9600 on this path —
@@ -1486,7 +1446,7 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     async writePartialBin(buffer: ArrayBuffer, options: WriteOptions, onProgress?: TransferProgress): Promise<WriteVerification> {
-        return this.withGate(() => this.whileChanging(() => this.writePartialBinInner(buffer, options, onProgress)));
+        return this.withGate(() => this.writePartialBinInner(buffer, options, onProgress));
     }
 
     private async writePartialBinInner(buffer: ArrayBuffer, options: WriteOptions, onProgress?: TransferProgress): Promise<WriteVerification> {
@@ -1819,7 +1779,7 @@ export class WebSerialDmeLink implements DmeLink {
         onProgress?: TransferProgress,
         boost = false,
     ): Promise<FlashCounterInfo> {
-        return this.withGate(() => this.whileChanging(() => this.resetFlashCounterInner(onBackup, onProgress, boost)));
+        return this.withGate(() => this.resetFlashCounterInner(onBackup, onProgress, boost));
     }
 
     /**
@@ -2092,7 +2052,7 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     async restoreServiceBlock(serviceBlockPair: ArrayBuffer, onProgress?: TransferProgress): Promise<FlashCounterInfo> {
-        return this.withGate(() => this.whileChanging(() => this.restoreServiceBlockInner(serviceBlockPair, onProgress)));
+        return this.withGate(() => this.restoreServiceBlockInner(serviceBlockPair, onProgress));
     }
 
     /**
@@ -2222,7 +2182,7 @@ export class WebSerialDmeLink implements DmeLink {
             weight += w;
             weighted += w * bytes;
         }
-        const payload = weight > 0 ? weighted / weight : STANDARD_MEASUREMENT_BLOCK.expectedLength;
+        const payload = weight > 0 ? weighted / weight : EGAS_MEASUREMENT_BLOCK.expectedLength;
 
         this.timing.clearReport();
         this.timing.begin(LOG_TIMING_WINDOW_EXCHANGES, {
@@ -2392,12 +2352,14 @@ export class WebSerialDmeLink implements DmeLink {
 
     private async readIdleTorqueFromRam(): Promise<number | undefined> {
         const { segment, address, count } = IDLE_TORQUE_RAM_READ;
-        const bytes = await (await this.reads()).memory(segment, address, count, TRIES.sample);
+        const bytes = await this.readMemoryChunk(segment, address, count);
         return decodeRamSignal(Mss54HpRamSignals.MD_LLRI, bytes, address) ?? undefined;
     }
 
     private async readIdleTorqueFromBlock19(): Promise<number | undefined> {
-        return decodeOperatingMeasurementsBlock(await this.readOperatingBlock()).mdLlri ?? undefined;
+        const frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([OPERATING_MEASUREMENTS_BLOCK.selection]));
+        if (!isPositiveResponse(frame)) return undefined;
+        return decodeOperatingMeasurementsBlock(frame.payload).mdLlri ?? undefined;
     }
 
     /** Sample counter for the idle run, so the slow and survey lanes know when they are due. */
@@ -2407,16 +2369,18 @@ export class WebSerialDmeLink implements DmeLink {
      *  caller is either a gate that takes three samples or a poll that gets another one in 200 ms. */
     private async readLambdaTrimFromRam(): Promise<number | undefined> {
         const { segment, address, count } = LAMBDA_TRIM_RAM_READ;
-        const bytes = await (await this.reads()).memory(segment, address, count, TRIES.sample);
+        const bytes = await this.readMemoryChunk(segment, address, count);
         return decodeRamSignal(Mss54HpRamSignals.LA_F_REGLER1, bytes, address) ?? undefined;
     }
 
     private async readLambdaTrimFromBlock19(): Promise<number | undefined> {
-        return decodeOperatingMeasurementsBlock(await this.readOperatingBlock()).stft1 ?? undefined;
+        const frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([OPERATING_MEASUREMENTS_BLOCK.selection]));
+        if (!isPositiveResponse(frame)) return undefined;
+        return decodeOperatingMeasurementsBlock(frame.payload).stft1 ?? undefined;
     }
 
-    private async readOperatingBlock(): Promise<Uint8Array> {
-        return (await this.reads()).block(OPERATING_MEASUREMENTS_BLOCK.selection, 'Operating measurement block read', TRIES.sample);
+    async readEgasFreezeFrame(): Promise<EgasMeasurement> {
+        return this.withGate(() => this.readEgasFreezeFrameInner());
     }
 
     async pollInertiaSample(): Promise<InertiaSample> {
@@ -2434,7 +2398,8 @@ export class WebSerialDmeLink implements DmeLink {
         }
         return this.withGate(async () => {
             this.assertConnected();
-            return (await this.reads()).memory(segment, address, count, TRIES.image, this.cancel.signal);
+            await this.resyncTransport();
+            return this.readMemoryChunkWithRetry(segment, address, count);
         });
     }
 
@@ -2458,10 +2423,12 @@ export class WebSerialDmeLink implements DmeLink {
                 windows.push({ ...base, supported: true, bytes: [...bytes], failure: null, detail: null });
             } catch (e) {
                 const message = e instanceof Error ? e.message : String(e);
-                // "The DME answered no" against "nothing usable came back": the distinction that changes what
-                // the operator should do.
-                const failure: RamProbeWindow['failure'] = wasDeclined(e) ? 'parameter-error'
-                    : e instanceof DmeLinkError && e.cause !== undefined ? 'transport' : 'rejected';
+                // `readMemoryChunk` phrases a non-ACK as "rejected by DME"; the underlying status is
+                // not carried up. That is enough to separate "the DME answered no" from "nothing
+                // answered", which is the distinction that changes what the operator should do.
+                const failure: RamProbeWindow['failure'] = /rejected by DME/i.test(message)
+                    ? 'parameter-error'
+                    : /timed out|timeout|not connected|port/i.test(message) ? 'transport' : 'rejected';
                 windows.push({ ...base, supported: false, bytes: null, failure, detail: message });
             }
         }
@@ -2483,6 +2450,38 @@ export class WebSerialDmeLink implements DmeLink {
                 master: await read(master.address),
             };
         });
+    }
+
+    /**
+     * One exchange, one block, no fallback. Reads the latched EGAS freeze-frame.
+     *
+     * Nothing here polls: the buffer at `0xFFDA48` is written once per fault and then latched, so
+     * calling this twice returns the same bytes. It is kept as a diagnostic read.
+     *
+     * The retry is the same bounded, resync-first retry block 3 gets, and is safe for the same
+     * reason: READ_IO_STATUS with a selection byte is an idempotent read.
+     */
+    private async readEgasFreezeFrameInner(): Promise<EgasMeasurement> {
+        this.assertConnected();
+        if (this.startTime === 0) this.startTime = performance.now();
+
+        let frame: Ds2Frame | null = null;
+        let lastError: unknown;
+        for (let attempt = 1; attempt <= POLL_RETRY_ATTEMPTS; attempt++) {
+            try {
+                await this.resyncTransport();
+                frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([EGAS_MEASUREMENT_BLOCK.selection]));
+                lastError = undefined;
+                break;
+            } catch (e) {
+                lastError = e;
+            }
+        }
+        if (!frame) throw lastError instanceof Error ? lastError : new DmeLinkError(String(lastError));
+        if (!isPositiveResponse(frame)) throw new DmeLinkError('EGAS block (selection 83) read rejected by DME');
+        // No length assertion beyond the decoder's own. An all-zero 52 bytes is the NORMAL answer on
+        // a car that has never faulted, and throwing on it would turn a healthy result into an error.
+        return { time: (performance.now() - this.startTime) / 1000, ...decodeEgasMeasurementBlock(frame.payload) };
     }
 
     /**
@@ -2917,7 +2916,12 @@ export class WebSerialDmeLink implements DmeLink {
                     const l2 = decodeRamSignal(Mss54HpRamSignals.LAA_F2, bytes, exchange.address);
                     if (l1 !== null) ltft1 = l1;
                     if (l2 !== null) ltft2 = l2;
-                } catch { /* same treatment as a missing block: the channel stays undefined */ }
+                } catch {
+                    // Same treatment as a missing block: leave the channel undefined, and resync so a
+                    // latched break is not reported as a healthy sample that guarantees the next one
+                    // dies. Guarded because resyncTransport can throw when the device is gone.
+                    try { await this.resyncTransport(); } catch { }
+                }
                 continue;
             }
 
@@ -2927,9 +2931,10 @@ export class WebSerialDmeLink implements DmeLink {
             }
 
             try {
-                const payload = await this.pollBlock(exchange.selection, `Block ${exchange.selection} read`);
+                const frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([exchange.selection]));
+                if (!isPositiveResponse(frame)) continue;
                 if (exchange.selection !== OPERATING_MEASUREMENTS_BLOCK.selection) continue;
-                const op = decodeOperatingMeasurementsBlock(payload);
+                const op = decodeOperatingMeasurementsBlock(frame.payload);
                 const block19Trim = op.stft1 ?? undefined;
                 slowLane = {
                     tankVent: op.tankVent ?? undefined,
@@ -2959,7 +2964,9 @@ export class WebSerialDmeLink implements DmeLink {
                     stft2 = op.stft2 ?? undefined;
                     if (stft1 !== undefined) { stftSource = 'block19'; stftAtS = (performance.now() - this.startTime) / 1000; }
                 }
-            } catch { /* the block's channels stay undefined for this sample */ }
+            } catch {
+                try { await this.resyncTransport(); } catch { }
+            }
         }
 
         if (!std) throw new DmeLinkError('Live sample has no standard measurement block (selection 3)');
@@ -3016,42 +3023,45 @@ export class WebSerialDmeLink implements DmeLink {
         };
     }
 
-    /** Block 3, repeated once: the sample depends on it. */
-    private async pollStandardBlock(): Promise<Uint8Array> {
-        return this.asSample(() => this.pollBlock(STANDARD_MEASUREMENT_BLOCK.selection, 'Standard measurement block read'));
-    }
-
-    private async pollBlock(selection: number, what: string): Promise<Uint8Array> {
-        const frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([selection]));
-        if (!isPositiveResponse(frame)) throw new DmeLinkError(`${what} rejected by DME`);
-        return frame.payload;
-    }
-
     /**
-     * A read of the poll loop, sent twice at most and without a pause between.
+     * Block 3, with the retry the sample depends on.
      *
-     * On the exchange above and not through the reader: the copy of Mate here listens for more bytes after
-     * every answer, and that made each sample 14 % longer on the simulated cable (scripts/sim/read-time.mjs).
-     * How often a run samples may not go down for it.
+     * The resync is conditional on the FIRST attempt and unconditional on a retry. It exists because
+     * this used to be the one user-initiated first exchange with no purge, so it inherited any desync
+     * an earlier failed operation left behind — reasoning about recovering from a mess, which holds
+     * on a retry. On the happy path there is nothing to purge (the previous sample consumed its whole
+     * response), and on WebUSB `purge()` is a USB control transfer paid several times a second for a
+     * buffer that is already empty. `bufferedLength() > 0 || hasReadError()` is the same test the
+     * read path uses, so a latched error or a stale tail still triggers it.
      */
-    private async asSample(read: () => Promise<Uint8Array>): Promise<Uint8Array> {
+    private async pollStandardBlock(): Promise<Uint8Array> {
+        let frame: Ds2Frame | null = null;
         let error: unknown;
-        for (let attempt = 1; attempt <= TRIES.sample; attempt++) {
+        for (let attempt = 1; attempt <= POLL_RETRY_ATTEMPTS; attempt++) {
             try {
                 if (attempt > 1 || this.transport.bufferedLength() > 0 || this.transport.hasReadError()) {
                     await this.resyncTransport();
                 }
-                return await read();
+                frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([STANDARD_MEASUREMENT_BLOCK.selection]));
+                error = undefined;
+                break;
             } catch (e) {
                 error = e;
             }
         }
-        throw error instanceof Error ? error : new DmeLinkError(String(error));
+        if (!frame) throw error instanceof Error ? error : new DmeLinkError(String(error));
+        if (!isPositiveResponse(frame)) throw new DmeLinkError('Standard measurement block read rejected by DME');
+        return frame.payload;
     }
 
     /**
-     * A RAM read sent twice at most. Not the budget of an image: that one is right for a chunk of 65 KB
-     * that must not be read from the start again, and holds up a loop that runs four times a second.
+     * A RAM read on the POLL budget: two attempts, no delay, resync only if the transport says so.
+     *
+     * Deliberately not `readMemoryChunkWithRetry`. That one is the bulk-read budget — five attempts
+     * with escalating 300-1600 ms settles, up to about four seconds — which is right for a chunk of
+     * a 65 KB image that must not be re-read from the start, and catastrophic inside a poll loop
+     * running four times a second. It also checks and honours the `aborted` latch, which belongs to
+     * Cancel Read and has nothing to do with a datalog.
      */
     private async pollRamChunk(read: { segment: number; address: number; count: number }): Promise<Uint8Array> {
         // The public readRam checks this; the poll path did not, so a list that reached here without
@@ -3060,7 +3070,18 @@ export class WebSerialDmeLink implements DmeLink {
         if (!isRamReadInRange(read.segment, read.address, read.count)) {
             throw new DmeLinkError(`RAM read 0x${read.address.toString(16)} +${read.count} is outside every declared window`);
         }
-        return this.asSample(() => this.readMemoryChunk(read.segment, read.address, read.count));
+        let error: unknown;
+        for (let attempt = 1; attempt <= POLL_RETRY_ATTEMPTS; attempt++) {
+            try {
+                if (attempt > 1 || this.transport.bufferedLength() > 0 || this.transport.hasReadError()) {
+                    await this.resyncTransport();
+                }
+                return await this.readMemoryChunk(read.segment, read.address, read.count);
+            } catch (e) {
+                error = e;
+            }
+        }
+        throw error instanceof Error ? error : new DmeLinkError(String(error));
     }
 
     private assertAdaptationsAvailable() {
@@ -3115,13 +3136,18 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     /**
-     * Sends the adaptation clear, resynchronizing the transport around failures.
+     * Runs one adaptation exchange, resynchronizing the transport around failures.
      *
-     * A timed-out or mismatched exchange can leave bytes behind that the next request would read as its
-     * echo. The pause before each repeat matters as much as the purge: it lets a late or partial response
-     * finish arriving, rather than purging into a buffer that is still filling.
+     * This is the fix for a real-vehicle bug: a failed reset left the next START TUNE unable to log
+     * until a reconnect. A timed-out or mismatched DS2 exchange can leave unread bytes buffered (the
+     * background pump keeps draining the port), and the next request then reads that stale tail and
+     * fails too. pollLiveMeasurement's first block is critical and doesn't purge, so it inherited the
+     * desync. Purging before every attempt — and once more before giving up — stops a failed
+     * adaptation op from desyncing everything after it. The pause before each retry matters as much
+     * as the purge: it lets a late or partial response finish arriving so the next purge clears it,
+     * rather than purging into a buffer that is still filling.
      */
-    private async adaptationClearWithRetry(
+    private async adaptationExchangeWithRetry(
         control: number, payload: Uint8Array, timeoutMs: number, describe: string,
     ): Promise<Ds2Frame> {
         let lastError: unknown;
@@ -3175,17 +3201,19 @@ export class WebSerialDmeLink implements DmeLink {
      *  a one-byte selection — just a different block. */
     private async readAdaptationBlock(block: { selection: number; fields: readonly FieldDef[] }): Promise<Uint8Array> {
         const describe = `Adaptation block 0x${block.selection.toString(16)} read`;
-        const payload = await (await this.reads()).block(block.selection, describe, TRIES.single);
+        const frame = await this.adaptationExchangeWithRetry(
+            Ds2Control.READ_IO_STATUS, new Uint8Array([block.selection]), RESPONSE_TIMEOUT_MS, describe,
+        );
         // A short payload that still checksums used to pass silently: decodeField bounds-checks and
         // returns null per field, so the dialog rendered a full table of dashes and called it a
         // reading. Name it instead — the bulk read already asserts its own length this way.
         const need = minPayloadLength(block.fields);
-        if (payload.length < need) {
+        if (frame.payload.length < need) {
             throw new DmeLinkError(
-                `${describe} returned ${payload.length} bytes, need at least ${need} to decode its fields`,
+                `${describe} returned ${frame.payload.length} bytes, need at least ${need} to decode its fields`,
             );
         }
-        return payload;
+        return frame.payload;
     }
 
     /**
@@ -3197,10 +3225,15 @@ export class WebSerialDmeLink implements DmeLink {
     async readAdaptations(): Promise<AdaptationSnapshot> {
         return this.withGate(async () => {
             this.assertAdaptationsAvailable();
+            await this.drainUntilQuiet();
             return this.readBothAdaptationBlocks();
         });
     }
 
+    /** The two reads without the drain in front, so clearTuneAdaptations can re-read after its settle
+     *  without paying for a second quiet window. It had been calling the public readAdaptations, which
+     *  drained again — a guaranteed-passing 150 ms round on a line that had just been silent for two
+     *  seconds by construction. */
     private async readBothAdaptationBlocks(): Promise<AdaptationSnapshot> {
         const std = await this.readAdaptationBlock(STANDARD_ADAPTATIONS_BLOCK);
         const obs = await this.readAdaptationBlock(OBSERVATION_ADAPTATIONS_BLOCK);
@@ -3243,7 +3276,7 @@ export class WebSerialDmeLink implements DmeLink {
         this.assertAdaptationsAvailable();
         await this.drainUntilQuiet();
         const { mask1, mask2 } = set;
-        await this.adaptationClearWithRetry(
+        await this.adaptationExchangeWithRetry(
             Ds2Control.CLEAR_ADAPTATIONS, buildClearAdaptationsPayload(mask1, mask2), ADAPT_CLEAR_TIMEOUT_MS,
             describe,
         );
@@ -3252,7 +3285,7 @@ export class WebSerialDmeLink implements DmeLink {
         // back the OLD values. Success is not evidence of commitment, and the one thing that could
         // test for it (comparing against AdaptationFieldDef.cleared) is explicitly ruled out there,
         // because two of the twelve rows clear to 1.0 rather than 0. So the floor stays; only the
-        // re-read after it is repeated, which the reader does.
+        // re-read after it is retried, which is what adaptationExchangeWithRetry already provides.
         await delay(ADAPT_SETTLE_MS);
         return this.readBothAdaptationBlocks();
     }
@@ -3280,7 +3313,10 @@ export class WebSerialDmeLink implements DmeLink {
     async endDiagnosticMode(): Promise<void> {
         return this.withGate(async () => {
             this.assertConnected();
-            await (await this.reads()).endDiagnosis();
+            const frame = await this.exchange(Ds2Control.END_DIAGNOSTIC_MODE, new Uint8Array(0));
+            if (!isPositiveResponse(frame)) {
+                throw new DmeLinkError(`DME refused to end the diagnostic mode (status 0x${frame.controlOrStatus.toString(16)})`);
+            }
         });
     }
 
@@ -3297,8 +3333,8 @@ export class WebSerialDmeLink implements DmeLink {
         // losing the race for the gate.
         try {
             return await this.withGate(async () => {
-                await (await this.reads()).keepAlive();
-                return true;
+                const frame = await this.exchange(Ds2Control.KEEP_ALIVE, new Uint8Array(0));
+                return isPositiveResponse(frame);
             });
         } catch {
             // Deliberately silent. The next real operation reports the link's actual state; raising

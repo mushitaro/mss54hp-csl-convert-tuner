@@ -5,7 +5,6 @@
  * Frame layout: [Address][Length][ControlOrStatus][Payload...][XOR checksum]
  * Length counts the whole frame (Address+Length+Control+Payload+Checksum), minimum 4 bytes.
  */
-import type { mss54 } from '../ds2-next/index.ts';
 
 export const DS2_DEFAULT_ADDRESS = 0x12; // 18 decimal, default MSS54 slave address
 
@@ -620,19 +619,6 @@ export function parseEncodingChecksum(frame: Ds2Frame): Ds2EncodingChecksum {
         lowByte,
         extraByte: frame.payload.length === 2 ? frame.payload[1] : null,
         areas: ENCODING_CHECKSUM_AREAS.map(a => ({ ...a, faulted: (lowByte & (1 << a.bit)) !== 0 })),
-    };
-}
-
-/** The same reading out of the new telegrams (src/lib/ds2-next), which name the areas and keep the byte. */
-export function encodingChecksumFrom(checksums: mss54.Checksums): Ds2EncodingChecksum {
-    const areaOf: Record<mss54.CheckedArea, number> = {
-        'master boot': 0, 'master program': 1, 'master data': 2, 'slave boot': 4, 'slave program': 5, 'slave data': 6,
-    };
-    const wrong = new Set(checksums.wrong.map(area => areaOf[area]));
-    return {
-        lowByte: checksums.raw,
-        extraByte: null,
-        areas: ENCODING_CHECKSUM_AREAS.map(a => ({ ...a, faulted: wrong.has(a.bit) })),
     };
 }
 

@@ -368,10 +368,7 @@ export interface LiveMeasurement {
  * never carried a trim.
  *
  * Every channel is `number | null` because `decodeField` returns null on a short block and null is
- * a different fact from zero.
- *
- * Nothing reads this block any more. The type stays because sessions recorded before the change
- * still hold arrays of it (`egas` in db/schema.ts), and those have to keep opening.
+ * a different fact from zero — see `decodeEgasMeasurementBlock`.
  */
 export interface EgasMeasurement {
     /** Seconds since this run started. Host clock, taken after the single exchange returns. Because
@@ -769,6 +766,14 @@ export interface DmeLink {
     queryEncodingChecksum(): Promise<Ds2EncodingChecksum>;
     pollLiveMeasurement(): Promise<LiveMeasurement>;
     /**
+     * Reads DS2 selection 83 (EGAS) — the latched fault freeze-frame. **Not a telemetry poll.**
+     *
+     * Kept, and kept named for what it is, because the block still answers the question it was
+     * designed for. It is no longer on the inertia path; `pollInertiaSample` is. See
+     * `EgasMeasurement` for why polling this in a loop returns the same bytes forever.
+     */
+    readEgasFreezeFrame(): Promise<EgasMeasurement>;
+    /**
      * One sample of the inertia run: selection 3 plus one control-0x06 read of live RAM.
      *
      * Both exchanges are required — there is no useful degraded sample, because a speed without a
@@ -1021,8 +1026,7 @@ export interface DmeLink {
     getWriteBaud?(): Ds2SupportedBaud;
 
     /**
-     * Arms FAST READ for the NEXT read only, with the seed map it needs, or disarms with `null`.
-     * READ arms it every time: this is how the app reads a DME, by design, and not an exception.
+     * Arms FAST READ with the seed map it needs, or disarms with `null`.
      *
      * FAST READ erases and restores the DME's Free Identifiers sector to reach a programming
      * session, where 125000 baud is a rate this ECU actually implements — turning a 123-second read

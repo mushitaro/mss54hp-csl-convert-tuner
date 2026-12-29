@@ -13,7 +13,7 @@ import {
 let fails = 0;
 const check = (n, c, d = '') => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };
 
-const MINE = 'TESTVIN0000000001', OTHER = 'TESTVIN0000000002';
+const MINE = 'TESTVIN000001', OTHER = 'TESTVIN000002';
 const rec = (vin, pair, extra = {}) => ({ at: 1, vin, mock: false, buffer: pair.slice().buffer, ...extra });
 const mine = healthyPair(MINE), other = healthyPair(OTHER, { filler: 0x22 });
 const blank = new Uint8Array(16384).fill(0xFF);

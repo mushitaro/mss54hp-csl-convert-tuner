@@ -35,10 +35,8 @@
  */
 
 import { ServiceBlockLayout } from './flashCounter';
+import { AIF_TOTAL_LENGTH } from './identity';
 import type { ServiceBlockPointers } from './serviceBlockReport';
-
-/** The whole user-info field, with what follows its 14 entries of 46 bytes. */
-const AIF_TOTAL_LENGTH = 660;
 
 /** The Free Identifiers sector in FULL-IMAGE coordinates, which is how the reference names its
  *  spans and how the forum posts describe them. DS2 addressing is a separate space — see

@@ -433,8 +433,7 @@ console.log('\n[the notice opens with who it is for; MOROMI is named only where 
         .filter((f) => /\.tsx?$/.test(f))
         .map((f) => ({ name: f.replaceAll('\\', '/'), text: onScreen(readFileSync(join(src.pathname.replace(/^\/(\w:)/, '$1'), f), 'utf8')) }));
     // The credits' supporters line ("most MOROMI first") thanks those who brewed it; it asks nothing.
-    // Mate (lib/mate) is a copy that shows nothing, and has a `.work(` of its own.
-    const naming = files.filter((f) => /MOROMI|\.work\(/.test(f.text) && f.name !== 'components/CreditsDialog.tsx' && !f.name.startsWith('lib/mate/')).map((f) => f.name).sort();
+    const naming = files.filter((f) => /MOROMI|\.work\(/.test(f.text) && f.name !== 'components/CreditsDialog.tsx').map((f) => f.name).sort();
     check('MOROMI is named in the family\'s sentences, the ACW switch\'s words, and nowhere else (the credits aside)',
         JSON.stringify(naming) === JSON.stringify(['lib/dialog-text.ts', 'lib/session-sync/acwCopy.ts']), naming.join(', '));
     const credits = files.find((f) => f.name === 'components/CreditsDialog.tsx').text.split('\n').filter((l) => /MOROMI/.test(l));

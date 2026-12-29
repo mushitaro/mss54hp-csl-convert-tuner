@@ -27,10 +27,6 @@ exact versions.
 | lucide-react | ISC |
 | Inter, JetBrains Mono (via `next/font`, self-hosted in the build) | SIL Open Font License 1.1 |
 
-`src/lib/mate/` is a copy of Mate (`@tsunagi/mate`), TSUNAGI///M's own cable package, MIT; its commit and
-file hashes are in `src/lib/mate.vendor.json`. `src/lib/ds2-next/` is a copy of TSUNAGI///M's own DS2
-telegrams; its commit and file hashes are in `src/lib/ds2-next.vendor.json`.
-
 The production app talks to the DME over Web Serial / WebUSB and makes one network request of its
 own: the update check, to its own origin. The **WORKS** build additionally sends sessions and
 diagnostic records to its own origin, behind the owner gate (see README, "The WORKS build").

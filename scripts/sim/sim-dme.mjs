@@ -17,26 +17,23 @@ const ADDRESS = 0x12;
 export const AIF_POINTER = 0x001D50;
 const ZIF_POINTER = 0x010000;
 
-const LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-
-/** One 46-byte AIF record. The VIN is 17 letters of six bits after two unused ones, as a DME holds it. */
-export function aifEntry(vin, dataStand = [0x0E, 0xA6, 0x00, 0x00, 0x41]) {
+/** One 46-byte AIF record with an ASCII VIN, which `parseAifEntries` reads back as-is. */
+export function aifEntry(vin13, dataStand = [0x0E, 0xA6, 0x00, 0x00, 0x41]) {
     const e = new Uint8Array(46).fill(0x20);
-    const bits = '00' + Array.from(vin, c => LETTERS.indexOf(c).toString(2).padStart(6, '0')).join('');
-    for (let i = 0; i < 13; i++) e[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+    e.set(new TextEncoder().encode(vin13.padEnd(13, ' ').slice(0, 13)), 0);
     e.set(dataStand, 17);
     return e;
 }
 
 /** A healthy 16 KB service-block pair, master first: identity in the master, a counter in both. */
-export function healthyPair(vin, { used = 5, records = 1, filler = 0x11 } = {}) {
+export function healthyPair(vin13, { used = 5, records = 1, filler = 0x11 } = {}) {
     const pair = new Uint8Array(16384).fill(0xFF);
     pair.fill(filler, 0x100, 0x180);                       // stands in for DIF/BRIF records
     for (const base of [0, 8192]) {
         pair.fill(0x00, base + 0x800, base + 0x800 + used * 4);
         pair.set([0x00, 0x01, 0x23, 0x45], base + 0x884);  // the boot vector's place
     }
-    for (let i = 0; i < records; i++) pair.set(aifEntry(vin), AIF_POINTER + i * 46);
+    for (let i = 0; i < records; i++) pair.set(aifEntry(vin13), AIF_POINTER + i * 46);
     return pair;
 }
 

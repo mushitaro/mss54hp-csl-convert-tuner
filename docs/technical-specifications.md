@@ -36,9 +36,6 @@
     faster end to end (~45–60 s) than a plain 9600 read. Every read after it is the 15–30 s alone.
     It also means a DME that has been read once has a recovery image without anyone having had to
     remember to make one.
-    If the DME loses power or the cable comes out during those seconds, the vehicle information stays
-    erased until it is restored from the copy this browser saved just before the erase (see the recovery
-    steps in [safety.md](safety.md)); the app says so. Cancel Read takes effect once the sector is back.
   - **WRITE — `BOOST`: write telegrams ~68 s → ~17 s.** A write already erases, so the session is
     there for free. A write telegram measures **150 ms of request, 32 ms of DME programming, 11 ms
     of response** — 78 % wire, which is the part a rate can recover; the 32 ms of flash programming

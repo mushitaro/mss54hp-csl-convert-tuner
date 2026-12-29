@@ -18,7 +18,7 @@ import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/lib/dme-link/ds2
 import { computeNonErasedSpans } from '../../src/lib/dme-link/fastEntry.ts';
 
 /**
- * What this very model gave for commit 21e99c1, the last one before the cable parts were replaced: seconds
+ * What this very model gave for commit 21e99c1, the ACW build this branch starts from: seconds
  * from READ to the tune in hand and the DME ready for a log, and forty samples of that log. Neither may get
  * slower than this.
  */
@@ -155,7 +155,7 @@ function cable(line, android) {
         : { userAgent: 'Windows', serial: { ...events, requestPort: async () => new Port(line), getPorts: async () => [] } });
 }
 
-const VIN = 'TESTVIN0000000001';
+const VIN = 'TESTVIN000001';
 async function whole({ android, stored }) {
     const pair = healthyPair(VIN, { records: 2 });
     const line = new Line(pair);
