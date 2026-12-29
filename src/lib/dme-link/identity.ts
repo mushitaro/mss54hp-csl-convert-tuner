@@ -1,33 +1,10 @@
 /**
  * DME identity (VIN / AIF / software version) parsing, ported from the reference Mss54Ds2Tool
- * source (Ds2SystemAddressTable.cs, DmeAifUserInfo.cs, DmeLogisticsInfoParser.cs,
+ * source (DmeAifUserInfo.cs, DmeLogisticsInfoParser.cs,
  * DmeVariantDetector.cs). All byte offsets below are confirmed against that source, not guessed.
  */
 
 const VIN_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-
-export interface SystemAddressEntry {
-    index: number;
-    address24: number; // (high<<16)|(mid<<8)|low
-}
-
-/** DS2 control 0x0D response payload is a flat array of 3-byte (high, mid, low) pointer entries. */
-export function parseSystemAddressTable(payload: Uint8Array): SystemAddressEntry[] {
-    const count = Math.floor(payload.length / 3);
-    const entries: SystemAddressEntry[] = [];
-    for (let i = 0; i < count; i++) {
-        const o = i * 3;
-        entries.push({ index: i, address24: (payload[o] << 16) | (payload[o + 1] << 8) | payload[o + 2] });
-    }
-    return entries;
-}
-
-export function findPointer(entries: SystemAddressEntry[], index: number): number | null {
-    const entry = entries.find(e => e.index === index);
-    if (!entry) return null;
-    if (entry.address24 === 0 || entry.address24 === 0xFFFFFF) return null; // unavailable
-    return entry.address24;
-}
 
 function readBitsBigEndian(bytes: Uint8Array, bitOffset: number, bitLength: number): number {
     let result = 0;
@@ -85,7 +62,7 @@ function decodeSixBitLetter(value: number): string {
 }
 
 /** AIF "data stand"/software-number field (5 bytes: 24-bit number + 2 packed 6-bit letters). */
-function decodeDataStand(bytes5: Uint8Array): string {
+export function decodeDataStand(bytes5: Uint8Array): string {
     const value = (bytes5[0] << 16) | (bytes5[1] << 8) | bytes5[2];
     const packed = ((bytes5[3] & 0xF) << 8) | bytes5[4];
     const letter1 = decodeSixBitLetter((packed >> 6) & 0x3F);
@@ -115,18 +92,6 @@ export function parseAifEntries(aifBytes: Uint8Array): AifEntry[] {
         });
     }
     return entries;
-}
-
-/** The last non-blank entry is the most recently programmed record. */
-export function latestPopulatedAifEntry(entries: AifEntry[]): AifEntry | null {
-    const populated = entries.filter(e => !e.isBlank);
-    return populated.length > 0 ? populated[populated.length - 1] : null;
-}
-
-/** ZIF (78 bytes): BMW program number lives at bytes 57-63 (7-byte ASCII), repeated 3x for redundancy. */
-export function parseZifProgramNumber(zifBytes: Uint8Array): string | null {
-    if (zifBytes.length < 64) return null;
-    return decodeAsciiDotSubstitute(zifBytes.subarray(57, 64));
 }
 
 /** BRIF/ZIF-derived variant detection: first 8 raw bytes of the ZIF block, exact match. */

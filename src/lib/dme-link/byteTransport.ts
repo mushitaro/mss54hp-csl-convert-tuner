@@ -88,6 +88,8 @@ export interface ByteTransport {
      * the rates of the DS2 table.
      */
     supportsBaud?(baudRate: number): boolean;
+    /** Longest time this link may hold bytes that have arrived, in ms. Absent on the cables: dmeReader.ts has theirs. */
+    readonly deliveryMs?: number;
 }
 
 /**

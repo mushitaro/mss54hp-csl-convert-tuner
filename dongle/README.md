@@ -106,8 +106,8 @@ is how:
 
 | TUNER says | Meaning |
 |---|---|
-| `Timed out waiting for 2 byte(s) (received 0)` | **Pass.** What was sent came back over the K-line, and only the DME's answer is missing |
-| `Timed out waiting for 8 byte(s) (received 0)` | What was sent does not come back. Check R2 and TX, R1 and K, and RX |
+| `Login: MSS54 did not answer` | **Pass.** What was sent came back over the K-line, and only the DME's answer is missing |
+| `Login: The wire did not return what was sent. …` | What was sent does not come back. Check R2 and TX, R1 and K, and RX |
 | `BreakError` or `FramingError` | K or RX is stuck low. Check R1, a short at CR4, and which way round U1 is |
 | `The dongle did not accept this phone` | Not paired yet: see below |
 

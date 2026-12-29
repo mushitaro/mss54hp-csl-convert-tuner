@@ -81,7 +81,7 @@ console.log('\n[the link, read as source]');
     check('the sample returns its watched bytes', /\.\.\.\(watched \? \{ watch: watched \} : \{\}\)/.test(poll));
     check('setLiveExchanges checks every RAM read against the windows and throws', /isRamReadInRange\(x\.segment, x\.address, x\.count\)/.test(setList) && /throw new DmeLinkError/.test(setList));
     const guard = chunk.indexOf('isRamReadInRange(read.segment, read.address, read.count)');
-    check('pollRamChunk checks the window before it touches the wire', guard > 0 && guard < chunk.indexOf('readMemoryChunk('), String(guard));
+    check('pollRamChunk checks the window before it touches the wire', guard > 0 && guard < chunk.indexOf('.memory('), String(guard));
     check('the mock refuses what the car refuses', /isRamReadInRange\(x\.segment, x\.address, x\.count\)/.test(mockSet) && /throw new DmeLinkError/.test(mockSet));
     // The drive path also passes the cam simulation (VANOS step 1) between the two; both still watch.
     check('the mock\'s samples go through withWatch on both paths', (mock.match(/this\.withWatch\((?:this\.withCams\()?this\.withIgnition\(/g) ?? []).length === 2);

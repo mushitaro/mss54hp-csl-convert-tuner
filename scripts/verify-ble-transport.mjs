@@ -232,6 +232,8 @@ function bench(options) {
     const dongle = new Dongle(car, options);
     const radio = phone(dongle);
     const transport = new app.WebBleTransport();
+    // This radio holds nothing back. The real figure is waited out after every one of thousands of answers.
+    transport.deliveryMs = 5;
     return { car, dongle, radio, transport, link: new app.WebSerialDmeLink({ transport }) };
 }
 
@@ -417,13 +419,13 @@ console.log('\nthe desk test the guide describes');
     const quiet = bench();
     quiet.car.answer = () => null;
     const heard = await threw(() => quiet.link.connect());
-    check('the board hears itself and no DME answers: "waiting for 2 byte(s)"',
-        /Timed out waiting for 2 byte\(s\) \(received 0\)/.test(heard?.message ?? ''), heard?.message);
+    check('the board hears itself and no DME answers: "MSS54 did not answer"',
+        /^Login: MSS54 did not answer$/.test(heard?.message ?? ''), heard?.message);
     const dead = bench();
     dead.car.transmit = function (bytes) { this.telegrams.push(bytes); };
     const deaf = await threw(() => dead.link.connect());
-    check('the board does not hear itself: "waiting for 8 byte(s)"',
-        /Timed out waiting for 8 byte\(s\) \(received 0\)/.test(deaf?.message ?? ''), deaf?.message);
+    check('the board does not hear itself: "The wire did not return what was sent"',
+        /^Login: The wire did not return what was sent\./.test(deaf?.message ?? ''), deaf?.message);
 }
 
 // ---- 4. what the dongle refuses ----------------------------------------------------------------

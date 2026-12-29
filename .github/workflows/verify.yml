@@ -26,6 +26,10 @@ jobs:
       - name: Check the public tree
         run: node scripts/check-public-tree.mjs
       - run: npx tsc --noEmit
+      - name: The copies of the shared parts are unchanged, and ported code stays where it is
+        run: npm run mate:verify && npm run verify:ported
+      - name: Reads, on a simulated DME
+        run: npm run verify:dme-reader && npm run verify:ble-transport
       - name: No calibration address is written in the source
         run: npm run verify:addresses
       # Ends with the two checks of the export: no item's address beside its name, and no name,

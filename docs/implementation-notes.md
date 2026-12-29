@@ -85,7 +85,7 @@ src/lib/dme-link/
   types.ts              DmeLink interface, TransferPhase/TransferProgress, DmeLinkError
   ds2.ts                DS2 framing, XOR checksum, seed/key, memory payloads,
                         write-response parsing, baud specs, MSS54HP address layout
-  identity.ts           System address table, AIF entries, VIN (packed 6-bit), ZIF program number,
+  identity.ts           AIF entries of a service-block dump,
                         MSS54/MSS54HP variant detection
   blockDecoder.ts       Field formats shared by the live-value and adaptation block tables
   liveValueBlocks.ts    Live measurement block field layouts + decoding (selections 3 / 19 / 83)
@@ -104,6 +104,7 @@ src/lib/dme-link/
   webBleTransport.ts    BLE dongle over Web Bluetooth — iPhone backend, and its lock on erasing (§16)
   bleDongle.ts          The dongle's wire format, pure (the other end is dongle/firmware/lib/dongle_core)
   webSerialDmeLink.ts   Real DME implementation (login, read, write, live polling, fast entry)
+  dmeReader.ts          Every request that only asks: Mate's link and the ds2-next telegrams (§3)
   mockDmeLink.ts        Offline simulator — mirrors the real flow incl. phases, no cable needed
   mockDrive.ts          The simulated drive the mock's telemetry comes from
 src/lib/log-engine/
@@ -184,11 +185,26 @@ just open the port and exchange frames.
 
 Re-login before read and before write — the session can lapse (implemented in both paths).
 
+### Two ways to the DME
+
+Since 2026-12-29 everything that only asks goes through `dmeReader.ts`: the link of Mate
+(`src/lib/mate`: time, order, repeats, clearing the line) and the telegrams of `src/lib/ds2-next`. Its gate
+lets seven commands out, `06 0A 0B 0D 90 9E 9F`. Simulated only; no car has been read with it yet.
+
+WRITE, the flash-counter reset, the service-block restore, FAST READ, the cam command and the adaptation
+clear use the exchange in `webSerialDmeLink.ts` as before, and so do the reads inside a write, because that
+order of telegrams is what has worked on the car. After one of these the reader is made anew and logs in.
+The files that still hold ported code are listed, and kept from spreading, by `npm run verify:ported`.
+
+Every whole answer is followed by a short listen, so that stray bytes are noticed: 23 ms a round trip on a
+cable. A 64 KiB read is 538 round trips, so it takes about 12 s longer than before.
+
 ### Timeouts in use
 
 | Operation | Timeout |
 |---|---|
-| Normal response (read/login/identity) | 2 s |
+| Response to a read | 500 ms, and an answer up to 2 s is still taken |
+| Response to the login and the checksums | 2 s |
 | Write chunk response | **15 s** (flash programming is slow to reply at 9600) |
 | Erase | 65 s |
 
@@ -428,9 +444,8 @@ cannot proceed without one, not for the tune write.)
    | 23–25 | program number |
    | 44 | mileage (× 600 km) |
 
-4. **VIN decoding** (bytes 0–12 = 104 bits): if all 13 bytes are printable ASCII, treat as ASCII.
-   Otherwise it's **packed 6-bit**: skip the first 2 bits, then read **17 characters × 6 bits**,
-   MSB-first across byte boundaries, indexing `"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"`.
+4. **VIN decoding** (bytes 0–12 = 104 bits): **packed 6-bit**. Skip the first 2 bits, then read
+   **17 characters × 6 bits**, MSB-first across byte boundaries, indexing `"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"`.
    *(Round-trip tested on a real 17-character VIN — not reproduced here: it encodes and decodes back identically.)*
 
 5. **ZIF**: BMW program number = bytes **57–63** (7-byte ASCII, repeated 3× for redundancy).
@@ -1957,5 +1972,5 @@ statement about this code and this board, not a preference.
 ### Driving it without an iPhone
 
 `?transport=webble` puts a desktop Chrome on the dongle, in the ACW build and on the dev server. The dongle hears
-its own frames, so with no car the login fails on the *answer* (`Timed out waiting for 2 byte(s)`) when the board
-works and on the *echo* (`8 byte(s)`) when it does not.
+its own frames, so with no car the login fails on the *answer* (`MSS54 did not answer`) when the board
+works and on the *echo* (`The wire did not return what was sent`) when it does not.
