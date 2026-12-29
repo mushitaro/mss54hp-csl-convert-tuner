@@ -325,7 +325,7 @@ export function useDmeLink() {
     /**
      * Which backend can reach a DME here — `null` until the browser has actually been asked.
      *
-     * This used to be `WebSerialTransport.isSupported()` evaluated during render, and that was
+     * This used to be a check for `navigator.serial` evaluated during render, and that was
      * wrong twice over. On Android it answers *true* while the port picker offers only Bluetooth
      * SPP, so a K+DCAN cable is unreachable behind a capability check that says it is fine. And
      * during the static prerender there is no `navigator.serial`, so it answered *false* and baked

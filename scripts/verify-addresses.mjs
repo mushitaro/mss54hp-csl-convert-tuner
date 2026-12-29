@@ -41,14 +41,14 @@ if (outArg > 0) {
 }
 
 const OTHERWISE = {
-    'app/usb-check/page.tsx': ['0xC04E'],                 // the FTDI divisor for 38,400 baud
+    'app/usb-check/page.tsx': ['0x4000', '0xC04E'],       // the FTDI chip's break bit; the divisor for 38,400 baud
     'lib/calibration-graph/metrics.ts': ['0xac00'],       // the first Hangul syllable
     'lib/calibration/catalog.ts': ['0x8000'],             // where the master's half begins
     'lib/material/graphFromXdf.ts': ['0x8000'],
     'lib/ecu-items/codec.ts': ['0x4000', '0x8000', '0xC000'], // the ends of the checksum slots; the master's half
     'lib/ecu-items/catalog/item.ts': ['0x8000'],
     'lib/dme-link/fastEntry.ts': ['0x4000', '0x6000'],    // a flash sector
-    'lib/dme-link/webUsbFtdiTransport.ts': ['0x4000', '0xC04E'], // the chip's break bit; the divisor for 38,400 baud
+    'lib/mate/ftdiChip.ts': ['0x4000'],                   // the chip's break bit
     'lib/db/exportSession.ts': ['0x8000'],                // a chunk size
     'lib/session-sync/client.ts': ['0x8000'],
     'lib/session-sync/owner-sync.ts': ['0x8000'],

@@ -98,11 +98,11 @@ src/lib/dme-link/
   verifyPolicy.ts       Which write-verify mode this ECU has earned
   transferTiming.ts     Per-exchange instrument: medians, per-exchange-kind breakdown, samples
   linkEventLog.ts       Phase-level narrative of the operation in flight
-  lateAnswer.ts         After a question without an answer: nothing late is taken for the next one (§3)
+  dmeLine.ts            One question to the DME through Mate's link: which kind, how often, what the failure says
+  dmePeer.ts            What Mate has to know about DS2 and this DME: frames, answers, waits, which reads may repeat
+  dmeCable.ts           The cables in one shape: Mate's Web Serial and WebUSB, and any ByteTransport
   byteTransport.ts      ByteTransport contract + platform detection + transport factory
-  bufferedByteTransport.ts  Shared receive buffer, parked waiter, readExact (both backends)
-  webSerialTransport.ts navigator.serial wrapper — desktop backend
-  webUsbFtdiTransport.ts    FTDI vendor protocol over WebUSB — Android backend (§14)
+  bufferedByteTransport.ts  Receive buffer, parked waiter, readExact of the BLE dongle and the simulated cables
   webBleTransport.ts    BLE dongle over Web Bluetooth — iPhone backend, and its lock on erasing (§16)
   bleDongle.ts          The dongle's wire format, pure (the other end is dongle/firmware/lib/dongle_core)
   webSerialDmeLink.ts   Real DME implementation (login, read, write, live polling, fast entry)
@@ -220,9 +220,9 @@ one. On the simulated DME, with one answer 50 ms to 8 s late:
 | Adaptations, read twice | 160 | 60 | 0 |
 | FAST READ, the bytes read before the erase and written back | 2,560 | 178 | 0 |
 
-`lateAnswer.ts` runs only after a question went without a usable answer. In front of the next question that brings
-data back it reads the flash counter's first bytes, with a length nobody else waits for; when that length arrives,
-nothing older is on its way. FAST READ also reads its spans again after any retry, and leaves the sector alone (and
+This runs only after a question went without a usable answer. In front of the next question that brings data back,
+Mate's link sends the marker of `dmePeer.ts`: the flash counter's first bytes, with a length nobody else waits for;
+when that length arrives, nothing older is on its way. FAST READ also reads its spans again after any retry, and leaves the sector alone (and
 reads at 9600) if the second pass is not clean either. Without a failure no telegram and no time changes.
 
 From the first write telegram to the end of the session nothing is added, because what the DME makes of an extra
@@ -1176,7 +1176,7 @@ collection armed only between a read's start and end so it is inert on the flash
   the COM port**, which breaks INPA / Tool32 / ISTA until it is swapped back. The cable has to keep
   working for everything else, so desktop keeps Web Serial.
 
-  **None of that reasoning reaches Android**, and that is where it now runs (`webUsbFtdiTransport.ts`).
+  **None of that reasoning reaches Android**, and that is where it now runs (`src/lib/mate/webUsbFtdiCable.ts`).
   There is no `ftdibus.sys` to displace, no COM port to lose, and no INPA/Tool32/ISTA sharing the
   cable. It is also not a preference there but the only option: **Chrome for Android 138+ does expose
   `navigator.serial`, but it enumerates only Bluetooth RFCOMM serial-port emulation** — a USB K+DCAN
@@ -1611,8 +1611,9 @@ message for "cancel": the failure text contained the word, so the warning was sw
 
 After `npm run build`, `DEFINITION_FILE=<the .xdf> node scripts/ui/recovery.mjs` works the app's own screens through a restore cut short
 and the recovery from it, over a fake FTDI cable. `scripts/ui/reopen.mjs` (command in its header) moves WOT TH
-and K HOLD over a finished log, saves, reopens and compares the downloads. Both need Playwright, so CI does not
-run them.
+and K HOLD over a finished log, saves, reopens and compares the downloads. `scripts/ui/car.mjs` goes from CONNECT through READ, a log, the
+adaptations and WRITE, with a cancelled read, a late answer, and the cable pulled out of a READ and of a WRITE.
+All need Playwright, so CI does not run them.
 `npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
 a DME that really erases. **None of it has been tried on a car.**
 
@@ -1673,12 +1674,12 @@ The Windows objection in §"Out of scope" is untouched and still governs desktop
 
 ### Structure
 
-`WebSerialTransport` and `WebUsbFtdiTransport` both implement `ByteTransport` and both extend
-`BufferedByteTransport`, which owns the receive buffer, the single parked waiter and `readExact` —
-lifted verbatim out of the Web Serial transport rather than copied, because those semantics are the
-subtlest thing in this layer and a second copy would drift. `WebSerialDmeLink` holds a
-`ByteTransport`; all 21 of its transport calls are unchanged, and the DS2 layer knows nothing about
-which backend it has.
+The cable and one exchange over it are Mate (`mushitaro/mate-tsunagi`), the part every
+TSUNAGI///M app shares, copied into `src/lib/mate` and compared with its hashes by `npm run verify:mate`.
+Do not edit the copy: change Mate, then `node scripts/verify-mate-sync.mjs --update <clone>`. Mate knows no
+car. What it has to know about the DME is handed to it by `dmePeer.ts`, and the telegrams are built and
+checked by `src/ported/ds2-tool`. `WebSerialDmeLink` keeps the order of what is asked, the erase and the
+write, the poll plan of a datalog and the reconnect of a run, and does not know which cable it has.
 
 ### The constants, and why each is what it is
 

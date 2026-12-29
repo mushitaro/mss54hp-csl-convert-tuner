@@ -34,6 +34,8 @@ jobs:
         run: npm run verify:late-answer
       - name: Ported code stays in its folder, with its credit
         run: npm run verify:ported
+      - name: The copy of Mate is Mate's
+        run: npm run verify:mate
       - name: No calibration address is written in the source
         run: npm run verify:addresses
       - name: A session reopens to the BIN it was saved with

@@ -34,8 +34,8 @@ above apply to those parts.
 | `src/lib/dme-link/serviceBlockReport.ts` | Where the records are |
 | `src/lib/dme-link/fastEntry.ts` | The refusals before the service block is erased |
 | `src/lib/dme-link/byteTransport.ts` | The shape of the calls a cable offers |
-| `src/lib/dme-link/webSerialTransport.ts` | The control lines and the buffer size |
-| `src/lib/dme-link/webUsbFtdiTransport.ts` | A baud change on the open handle |
+| `src/lib/dme-link/dmeCable.ts` | The control lines |
+| `src/lib/dme-link/dmePeer.ts` | Some retry counts |
 | `src/lib/dme-link/types.ts` | Types that carry the ported fields |
 | `src/lib/dme-link/ramMap.ts` | Agreement with its memory table, for some addresses |
 | `src/lib/field-registry/registry.ts` | The format of a live value's key |

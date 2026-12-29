@@ -18,8 +18,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { SimDme, healthyPair, virtualTime } from './sim-dme.mjs';
-import { buildDs2Frame, Ds2Control, Ds2Status, Mss54HpDataTuneLayout } from '../../src/ported/ds2-tool/ds2.ts';
+import { SimCar, healthyPair, virtualTime } from './sim-dme.mjs';
+import { Ds2Control, Mss54HpDataTuneLayout } from '../../src/ported/ds2-tool/ds2.ts';
 import { computeNonErasedSpans } from '../../src/lib/dme-link/fastEntry.ts';
 
 const tree = resolve(process.argv[2] ?? '.');
@@ -47,38 +47,6 @@ const pattern = (salt) => {
     return out;
 };
 const OLD = pattern(7), NEW = pattern(99);
-
-/** The DME itself: the simulated one, with a tune in it that can be erased and written. */
-class Car extends SimDme {
-    data = [OLD.slice(0, 32768), OLD.slice(32768)];
-    /** The address of a telegram that is acknowledged and not programmed. */
-    ignored = null;
-    sector(a) {
-        const i = DATA.findIndex(base => a >= base && a < base + 32768);
-        return i < 0 ? super.sector(a) : [this.data[i], a - DATA[i]];
-    }
-    byteAt(a) {
-        const s = this.sector(a);
-        return s ? s[0][s[1]] : (Math.imul(a, 2654435761) >>> 13) & 0xFF;
-    }
-    answer(control, p, address) {
-        const ok = (x) => buildDs2Frame(0x12, Ds2Status.ACKNOWLEDGE, Uint8Array.from(x));
-        if (control === Ds2Control.READ_IO_STATUS) {
-            return ok(Array.from({ length: { 3: 35, 19: 90, 83: 52 }[p[0]] ?? 120 }, (_, i) => (i * 11 + p[0]) & 127));
-        }
-        if (control === Ds2Control.WRITE_MEMORY && p[0] === 6 && address >= 0xA00000) {
-            for (const d of this.data) d.fill(0xFF);
-            this.erased = this.session = true;
-            return ok([...p.subarray(0, 4), 0, 1]);
-        }
-        if (control === Ds2Control.WRITE_MEMORY && (p[0] === 14 || p[0] === 15)) return ok([...p.subarray(0, 4), 0, 1]);
-        if (control === Ds2Control.WRITE_MEMORY && p[0] === 2 && address === this.ignored) {
-            const next = address + p.length - 5;
-            return ok([2, (next >> 16) & 255, (next >> 8) & 255, next & 255, p.length - 5, 1]);
-        }
-        return super.answer(control, p, address);
-    }
-}
 
 /** The wire: an echo, the thinking, the answer, each byte at its time. One answer comes late. */
 class Wire extends BufferedByteTransport {
@@ -123,8 +91,8 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 /** Counts the answers the link accepted for a question they do not belong to. */
 function watch(link, car, tally) {
     const real = link.exchange;
-    link.exchange = async function (control, payload, timeout) {
-        const frame = await real.call(this, control, payload, timeout);
+    link.exchange = async function (control, payload, ...rest) {
+        const frame = await real.call(this, control, payload, ...rest);
         if (control === Ds2Control.READ_MEMORY || control === Ds2Control.READ_IO_STATUS) {
             const address = payload.length >= 4 ? (payload[1] << 16) | (payload[2] << 8) | payload[3] : null;
             const right = car.answer(control, payload, address);
@@ -137,7 +105,7 @@ function watch(link, car, tally) {
 }
 
 async function connected(busy) {
-    const car = new Car(healthyPair('TESTVIN000001', { records: 2 }));
+    const car = new SimCar(healthyPair('TESTVIN000001', { records: 2 }), OLD);
     const wire = new Wire(car, busy);
     const link = new WebSerialDmeLink({ transport: wire });
     await link.connect();

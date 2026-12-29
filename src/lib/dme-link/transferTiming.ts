@@ -200,6 +200,9 @@ const SAMPLE_MID = 5;
 /** Cap on retained gaps per sampled chunk. A 251-byte response cannot exceed this. */
 const MAX_GAPS_PER_SAMPLE = 300;
 
+/** The part of it that a cable feeds: when bytes moved. */
+export type ByteTiming = Pick<TransferTiming, 'rx' | 'writeStart' | 'writeEnd' | 'parkStart' | 'parkEnd'>;
+
 /**
  * Median over the entries that were actually measurable.
  *

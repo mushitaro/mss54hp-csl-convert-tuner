@@ -1,5 +1,5 @@
 import { DmeLinkError } from './types';
-import type { TransferTiming } from './transferTiming';
+import type { ByteTiming } from './transferTiming';
 
 /**
  * The receive buffer, the parked waiter, and `readExact` — everything a byte transport does *after*
@@ -32,11 +32,11 @@ export abstract class BufferedByteTransport {
     private waiter: { need: number; wake: () => void } | null = null;
     /** Optional per-chunk instrument. Null (and every call site optional-chained) so the uninstrumented
      *  path costs one null check — see transferTiming.ts for why that matters here. */
-    protected timing: TransferTiming | null = null;
+    protected timing: ByteTiming | null = null;
 
     /** Attaches the read-timing instrument. The link owns exchange boundaries; the transport owns byte
      *  arrival, so both have to write into the same object. */
-    setTiming(timing: TransferTiming | null): void {
+    setTiming(timing: ByteTiming | null): void {
         this.timing = timing;
     }
 

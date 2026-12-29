@@ -29,6 +29,8 @@ const eslintConfig = defineConfig([
     // Local, git-ignored analysis scratch (old audits, captured fixtures). Not part of the
     // repository, so not part of its lint count either.
     "archive/**",
+    // A copy of mate-tsunagi, checked against its hashes by verify:mate. It is linted where it is written.
+    "src/lib/mate/**",
   ]),
 ]);
 
