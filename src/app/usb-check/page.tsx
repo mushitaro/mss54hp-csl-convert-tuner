@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import { FTDI_DATA_8E1_TX_BREAK } from '@/lib/dme-link/webUsbFtdiTransport';
 
 /**
  * A bench probe for the WebUSB/FTDI path — deliberately standalone.
@@ -24,6 +23,8 @@ import { FTDI_DATA_8E1_TX_BREAK } from '@/lib/dme-link/webUsbFtdiTransport';
  */
 
 const FTDI_VENDOR_ID = 0x0403;
+/** 8E1 (0x0208) plus bit 14, which holds the line in a break. Only this self-test sends it. */
+const FTDI_DATA_8E1_TX_BREAK = 0x4208;
 const SIO_RESET = 0x00;
 const SIO_SET_MODEM_CTRL = 0x01;
 const SIO_SET_FLOW_CTRL = 0x02;

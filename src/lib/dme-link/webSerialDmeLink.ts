@@ -499,8 +499,8 @@ export class WebSerialDmeLink implements DmeLink {
             this.liveSampleIndex = 0;
             this.lambdaDriftRun = 0;
             this.lastSlowLane = {};
-            // The reopen put the FTDI latency timer back to its idle value (WebUsbFtdiTransport.open
-            // does that on every open); the run is still a run. Not awaited, as in beginLogTiming.
+            // The reopen put the FTDI latency timer back to its idle value (Mate does that on
+            // every connect); the run is still a run. Not awaited, as in beginLogTiming.
             void this.transport.setLatencyTimer?.('log');
             const id = await this.identify();
             this.events.pushTimed('LIVE reconnected', t0);

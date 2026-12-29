@@ -99,9 +99,8 @@ src/lib/dme-link/
   transferTiming.ts     Per-exchange instrument: medians, per-exchange-kind breakdown, samples
   linkEventLog.ts       Phase-level narrative of the operation in flight
   byteTransport.ts      ByteTransport contract + platform detection + transport factory
-  bufferedByteTransport.ts  Shared receive buffer, parked waiter, readExact (both backends)
-  webSerialTransport.ts navigator.serial wrapper — desktop backend
-  webUsbFtdiTransport.ts    FTDI vendor protocol over WebUSB — Android backend (§14)
+  cableTransport.ts     The two USB cables: src/lib/mate behind the ByteTransport contract (§14)
+  bufferedByteTransport.ts  Receive buffer, parked waiter, readExact, for the BLE dongle
   webBleTransport.ts    BLE dongle over Web Bluetooth — iPhone backend, and its lock on erasing (§16)
   bleDongle.ts          The dongle's wire format, pure (the other end is dongle/firmware/lib/dongle_core)
   webSerialDmeLink.ts   Real DME implementation (login, read, write, live polling, fast entry)
@@ -1139,7 +1138,7 @@ collection armed only between a read's start and end so it is inert on the flash
   the COM port**, which breaks INPA / Tool32 / ISTA until it is swapped back. The cable has to keep
   working for everything else, so desktop keeps Web Serial.
 
-  **None of that reasoning reaches Android**, and that is where it now runs (`webUsbFtdiTransport.ts`).
+  **None of that reasoning reaches Android**, and that is where it now runs (`cableTransport.ts`).
   There is no `ftdibus.sys` to displace, no COM port to lose, and no INPA/Tool32/ISTA sharing the
   cable. It is also not a preference there but the only option: **Chrome for Android 138+ does expose
   `navigator.serial`, but it enumerates only Bluetooth RFCOMM serial-port emulation** — a USB K+DCAN
@@ -1593,12 +1592,13 @@ The Windows objection in §"Out of scope" is untouched and still governs desktop
 
 ### Structure
 
-`WebSerialTransport` and `WebUsbFtdiTransport` both implement `ByteTransport` and both extend
-`BufferedByteTransport`, which owns the receive buffer, the single parked waiter and `readExact` —
-lifted verbatim out of the Web Serial transport rather than copied, because those semantics are the
-subtlest thing in this layer and a second copy would drift. `WebSerialDmeLink` holds a
-`ByteTransport`; all 21 of its transport calls are unchanged, and the DS2 layer knows nothing about
-which backend it has.
+The cable itself is **Mate** (`mushitaro/mate-tsunagi`), since 2026-12-29: `src/lib/mate` is a copy of
+its `src/`, checked by hash (`npm run mate:verify`). Change it there, then
+`node scripts/verify-mate-sync.mjs --update <clone>`. It drives Web Serial and the FTDI chip and knows
+nothing of a DME. `cableTransport.ts` puts it behind `ByteTransport` as `WebSerialTransport` and
+`WebUsbFtdiTransport`, with the line settings, the message wording and the reopening without a picker.
+`WebSerialDmeLink` holds a `ByteTransport` and knows nothing about which backend it has. The BLE dongle
+(§16) is not in Mate yet and keeps `BufferedByteTransport`.
 
 ### The constants, and why each is what it is
 
@@ -1610,11 +1610,9 @@ which backend it has.
 | `SET_LATENCY_TIMER` | 16 | The chip default, stated rather than inherited (Android has no Device Manager to inherit from). **Not lowered** — see the correction in §"The FTDI latency timer". |
 | `SIO_RESET` purge RX | 2 | libftdi ≤1.4 called this 1; libftdi 1.5 deprecated those names and ships `ftdi_tciflush()` using 2, because the old naming had RX and TX swapped. `/usb-check` step 6 tests both values empirically. |
 
-A **three-entry lookup table, not a general converter**: `DS2_SELECTABLE_BAUDS` is exactly these
-three and §9 records why it will not grow. Three audited constants cannot be subtly wrong. The table
-is **recomputed and asserted at module load**, the same convention `ds2.ts` uses for its chunk sizes
-— with no test runner in this project that is the only mechanism that can fail a wrong constant in
-every environment, including production. A wrong divisor here is a garbled write to an ECU.
+Mate computes the divisor and refuses a rate the chip cannot make exactly. A wrong divisor is a garbled
+write to an ECU, so `npm run verify:cable` checks the three values above on their way to the chip, and
+Mate's own tests check them too.
 
 Chip family is gated on `deviceVersionMajor ∈ {2,4,6}` (FT232AM/BM/R). The H parts and FT-X use a
 12 MHz base and a different index packing, so they are refused by name rather than silently
@@ -1652,7 +1650,8 @@ of the renderer. With WebUSB **our read loop is the only thing draining the FT23
 FIFO, on the same thread as React.** At 9600 that is ~267 ms of headroom; a long main-thread stall
 overruns the chip. The mitigation is that it is *detected* — it arrives as OE, latches a
 `BufferOverrunError`, and the existing retry machinery handles it — rather than silently corrupting
-a read. Exactly one transfer is kept in flight; queueing several is the usual throughput trick and
+a read. The loop also rests while the line settings change, for at most one 16 ms latency period, when
+nothing is on the wire. Exactly one transfer is kept in flight; queueing several is the usual throughput trick and
 they almost certainly complete in order, but "almost certainly" reorders a flash payload.
 
 ### Long writes on a phone

@@ -1,7 +1,7 @@
 import { DmeLinkError } from './types';
 import type { TransferTiming } from './transferTiming';
-import { WebSerialTransport } from './webSerialTransport';
-import { WebUsbFtdiTransport } from './webUsbFtdiTransport';
+import { cableSupport } from '../mate/index.ts';
+import { WebSerialTransport, WebUsbFtdiTransport } from './cableTransport';
 import { WebBleTransport } from './webBleTransport';
 import { DEV_VARIANT_IS_PREVIEW, featureEnabled } from '../features';
 
@@ -15,15 +15,8 @@ import { DEV_VARIANT_IS_PREVIEW, featureEnabled } from '../features';
 export type TransportHazard = 'erase' | 'actuator';
 
 /**
- * The contract `webSerialTransport.ts` has always claimed to implement and never declared.
- *
- * Its header comment said it "mirrors the reference app's IByteTransport contract" while no such
- * TypeScript interface existed, so there was nothing stopping a second backend from drifting. There
- * is a second backend now — WebUSB, for Android — so the contract becomes real.
- *
- * Every member here is one the DS2 layer already calls. This is deliberately a description of the
- * existing surface, not a redesign of it: `WebSerialDmeLink` makes 21 transport calls and not one of
- * them changes.
+ * What the DS2 layer calls on a link, whichever one it holds: the two USB cables (cableTransport.ts)
+ * and the BLE dongle (webBleTransport.ts).
  */
 export interface ByteTransport {
     setTiming(timing: TransferTiming | null): void;
@@ -127,15 +120,9 @@ export function bleDongleOffered(): boolean {
 
 /**
  * True on Android, which is the one platform where capability detection cannot decide for us.
- *
- * `userAgentData.platform` is Chromium's own structured answer and is not subject to the UA-string
- * freezing games; the regex is the fallback for engines that do not expose it.
  */
 export function isAndroidPlatform(): boolean {
-    if (typeof navigator === 'undefined') return false;
-    const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
-    if (uaData?.platform) return uaData.platform === 'Android';
-    return /android/i.test(navigator.userAgent);
+    return cableSupport().android;
 }
 
 /**
@@ -162,15 +149,16 @@ export function detectTransportKind(): TransportKind {
     // "unsupported browser" notice into the exported HTML. Callers must resolve this after mount.
     if (typeof navigator === 'undefined' || typeof location === 'undefined') return 'none';
 
+    const support = cableSupport();
     const forced = new URLSearchParams(location.search).get('transport');
-    if (forced === 'webusb') return WebUsbFtdiTransport.isSupported() ? 'web-usb-ftdi' : 'none';
-    if (forced === 'webserial') return WebSerialTransport.isSupported() ? 'web-serial' : 'none';
+    if (forced === 'webusb') return support.webUsb ? 'web-usb-ftdi' : 'none';
+    if (forced === 'webserial') return support.webSerial ? 'web-serial' : 'none';
     const ble = WebBleTransport.isSupported() && bleDongleOffered();
     if (forced === 'webble') return ble ? 'web-ble' : 'none';
 
     if (isIosPlatform()) return ble ? 'web-ble' : 'none';
-    if (isAndroidPlatform()) return WebUsbFtdiTransport.isSupported() ? 'web-usb-ftdi' : 'none';
-    return WebSerialTransport.isSupported() ? 'web-serial' : 'none';
+    if (support.android) return support.webUsb ? 'web-usb-ftdi' : 'none';
+    return support.webSerial ? 'web-serial' : 'none';
 }
 
 /**

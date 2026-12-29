@@ -5,12 +5,10 @@ import type { TransferTiming } from './transferTiming';
  * The receive buffer, the parked waiter, and `readExact` — everything a byte transport does *after*
  * bytes have arrived, independent of how they arrived.
  *
- * This was lifted verbatim out of `WebSerialTransport` when the WebUSB backend was added, rather
- * than copied into it. The waiter semantics below are the most subtle thing in the transport layer
- * and the throughput investigation in §9 of the implementation notes turned on them; two copies
- * would drift, and the drift would show up as an intermittent framing fault in a car rather than as
- * a failing check on a desk. The same reasoning the link applies to its own recovery paths — a
- * repair must not be allowed to diverge from the thing it repairs — applies here.
+ * The BLE dongle's transport is built on this. The two USB cables were too, until they moved to Mate
+ * (cableTransport.ts), whose inbox does the same for them; the dongle follows when Mate carries BLE.
+ * The waiter semantics below are the most subtle thing in the transport layer, and the throughput
+ * investigation in §9 of the implementation notes turned on them.
  *
  * Subclasses own the wire: they call `receive()` as bytes land and `latch()` when the stream faults.
  */

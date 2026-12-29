@@ -78,6 +78,7 @@ console.log(`Publishing ${SOURCE} @ ${git(['log', '-1', '--format=%h %s'])}\n  -
 // 3 and 4. The gate is here and canonical; the tree is fit to be public.
 if (!existsSync('functions/_middleware.ts')) refuse('functions/_middleware.ts is missing — ACW would be served to anyone.');
 try { run('npm', ['run', '-s', 'gate:verify']); } catch { refuse('gate:verify failed.'); }
+try { run('npm', ['run', '-s', 'mate:verify']); } catch { refuse('mate:verify failed.'); }
 try { run('node', ['scripts/check-public-tree.mjs']); } catch { refuse('check-public-tree failed.'); }
 
 // 5. Published first.
