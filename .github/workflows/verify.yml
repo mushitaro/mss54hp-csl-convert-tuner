@@ -43,6 +43,8 @@ jobs:
       # main has neither the backend nor the release's lists, so these two are not there.
       - name: An account's own copy, and what a release leaves behind
         run: npm run --if-present verify:own-definitions && npm run --if-present verify:release-scope
+      - name: The CREDITS names go into the build just before the service worker's list
+        run: npm run verify:supporters
       # The same build deploy.yml publishes from main. It ends with the two checks of the export: no
       # item's address beside its name, and no name, address, equation or description of the whole
       # definition in any file.
