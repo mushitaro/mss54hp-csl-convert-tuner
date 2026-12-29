@@ -85,8 +85,7 @@ src/lib/dme-link/
   types.ts              DmeLink interface, TransferPhase/TransferProgress, DmeLinkError
   ds2.ts                DS2 framing, XOR checksum, seed/key, memory payloads,
                         write-response parsing, baud specs, MSS54HP address layout
-  identity.ts           AIF entries of a service-block dump,
-                        MSS54/MSS54HP variant detection
+  identity.ts           The data number of a user-info entry, as shown
   blockDecoder.ts       Field formats shared by the live-value and adaptation block tables
   liveValueBlocks.ts    Live measurement block field layouts + decoding (selections 3 / 19 / 83)
   adaptationBlocks.ts   Adaptation block layouts, cleared-value expectations, clear masks
@@ -449,7 +448,8 @@ cannot proceed without one, not for the tune write.)
    *(Round-trip tested on a real 17-character VIN — not reproduced here: it encodes and decodes back identically.)*
 
 5. **ZIF**: BMW program number = bytes **57–63** (7-byte ASCII, repeated 3× for redundancy).
-   Variant detection = first 8 raw bytes as ASCII: `21132200` → MSS54, `21132300`/`21132500` → MSS54HP.
+   The first 8 characters (maker's mark and project) go into the event log: `21132200` is an MSS54,
+   `21132300` and `21132500` are an MSS54HP.
 
 ---
 

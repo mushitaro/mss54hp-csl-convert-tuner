@@ -46,7 +46,7 @@ import {
     Ds2ReadBlockSize,
     buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
 } from './ds2';
-import { decodeDataStand, detectVariantFromZif } from './identity';
+import { decodeDataStand } from './identity';
 import {
     STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK, EGAS_MEASUREMENT_BLOCK,
     decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock, decodeEgasMeasurementBlock,
@@ -730,17 +730,9 @@ export class WebSerialDmeLink implements DmeLink {
                     // The seven characters this app has always shown as the software number.
                     const programNumber = program.bmwProgramVersion.text?.trim();
                     if (programNumber) result.softwareVersion = programNumber;
-                    // Which DME family this is, from bytes already in hand.
-                    //
-                    // `detectVariantFromZif` was written and then never called, which for a tool
-                    // that writes MSS54**HP** calibration data is the wrong function to leave
-                    // unwired. It costs nothing here — the ZIF has just been read for the software
-                    // number — and it goes into the event log, so a run whose bytes turn out not to
-                    // fit can be explained from the diagnostic record rather than guessed at.
-                    // Deliberately NOT a refusal: this is one 8-byte code against a table of three,
-                    // and blocking a connect on it would strand any DME the table does not name.
-                    const variant = detectVariantFromZif(program.bytes);
-                    this.events.push(`IDENT ZIF variant: ${variant}`);
+                    // Into the event log, so that a run whose bytes turn out not to fit can be explained
+                    // from the diagnostic record. Not a refusal: a DME this app has not met may be fine.
+                    this.events.push(`IDENT program reference: ${program.makerMark.text ?? '?'} ${program.project.text ?? '?'}`);
                 } catch { /* leave UNKNOWN */ }
             }
 

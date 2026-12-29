@@ -16,7 +16,7 @@ const PORTED = {
     'lib/dme-link/ds2.ts': 'frames, login and commands of the writing path; the cam command and the adaptation clear',
     'lib/dme-link/webSerialDmeLink.ts': 'the order of a write, of the flash-counter reset and of FAST READ',
     'lib/dme-link/flashCounter.ts': 'where the flash counter is and how it is reset',
-    'lib/dme-link/identity.ts': 'the letters after the data number, which DME family it is, and the entries in a service-block dump',
+    'lib/dme-link/identity.ts': 'the letters after the data number',
     'lib/dme-link/blockDecoder.ts': 'how a field of a live block is read',
     'lib/dme-link/liveValueBlocks.ts': 'which value is where in the live blocks',
     'lib/dme-link/adaptationBlocks.ts': 'which value is where in the adaptation blocks',

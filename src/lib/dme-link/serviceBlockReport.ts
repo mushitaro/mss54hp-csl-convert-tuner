@@ -15,7 +15,9 @@
  */
 
 import { ServiceBlockLayout, FlashCounterRegion, analyzeFlashCounter, extractCounterFromServiceBlock } from './flashCounter';
-import { parseAifEntries, AIF_TOTAL_LENGTH } from './identity';
+import { USER_INFO_ENTRY_BYTES, USER_INFO_MOST_ENTRIES } from '../ds2-next/ds2/user-info.ts';
+import { readUserInfoEntry } from '../ds2-next/mss54/user-info.ts';
+import { decodeDataStand } from './identity';
 
 /** The system-address-table pointers, so the report can say where the DME itself puts each record. */
 export interface ServiceBlockPointers {
@@ -100,6 +102,13 @@ function locate(address: number | null): ServiceBlockReport['aifLocation'] {
     return 'outside';
 }
 
+function aifSlot(index: number, bytes: Uint8Array): AifSlotReport {
+    const entry = bytes.every(b => b === 0) ? null : readUserInfoEntry(bytes);
+    return entry === null
+        ? { index, blank: true, vin: '', softwareNumber: '' }
+        : { index, blank: false, vin: entry.vin ?? 'not readable', softwareNumber: decodeDataStand(bytes.subarray(17, 22)) };
+}
+
 export function buildServiceBlockReport(
     masterImage: Uint8Array,
     slaveImage: Uint8Array,
@@ -115,9 +124,9 @@ export function buildServiceBlockReport(
         const base = aifLocation === 'master' ? master.address : slave.address;
         const image = aifLocation === 'master' ? masterImage : slaveImage;
         const offset = pointers.aif - base;
-        if (offset + AIF_TOTAL_LENGTH <= image.length) {
-            aifSlots = parseAifEntries(image.subarray(offset, offset + AIF_TOTAL_LENGTH))
-                .map((e, i) => ({ index: i + 1, blank: e.isBlank, vin: e.vin, softwareNumber: e.softwareNumber }));
+        if (offset + USER_INFO_ENTRY_BYTES * USER_INFO_MOST_ENTRIES <= image.length) {
+            aifSlots = Array.from({ length: USER_INFO_MOST_ENTRIES }, (_, i) =>
+                aifSlot(i + 1, image.slice(offset + i * USER_INFO_ENTRY_BYTES, offset + (i + 1) * USER_INFO_ENTRY_BYTES)));
         }
     }
 
