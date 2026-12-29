@@ -1,35 +1,34 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import {
-    DEFINITION_FILE_NAME, DEFINITION_SOURCE_URL, DefinitionFileError, setDefinitionFile, type DefinitionProblem,
+    DEFINITION_SOURCE_URL, DefinitionFileError, setDefinitionFile, type DefinitionProblem,
 } from '@/lib/material/ownFile';
 
 /**
- * What the app (DefinitionsGate) and CALIBRATION show when this device holds no definitions: what is missing, where its author
- * publishes it, and the one control that sets it.
+ * What DefinitionsGate and CALIBRATION show when this device holds no definitions: what is missing, and the two
+ * presses that set it, in order. Nothing else is said here.
  *
- * The link opens the author's page and nothing is fetched here (lib/material/ownFile.ts says why).
+ * The link opens the author's page for the file and nothing is fetched here (lib/material/ownFile.ts says why).
  */
 const TEXT = {
     ja: {
-        need: 'DME のデータを読み書きするには、CSL 0401 の定義ファイル（XDF v3.6）が要ります。このアプリには入っていません。',
-        get: 'karter16 さんのリポジトリを開く',
-        then: 'ダウンロードしたファイルを SET FILE で選びます。ファイルはこの端末の中だけで読み、どこにも送りません。',
+        need: 'DME のデータを読み書きするには、karter16 さんの定義ファイル（XDF v3.6）が要ります。セットは、この端末で一度だけです。',
+        get: 'GitHub で Download する',
         problems: {
-            'web-page': 'これは GitHub のページです。ページの「Download raw file」で、ファイルそのものを保存してください。',
+            'web-page': 'これは GitHub のページです。そのページの Download で保存したファイルを選んでください。',
             'other-edition': '対応しているのは v3.6 だけです。この版は番地を確かめていないので開きません。',
             'not-a-definition': '定義ファイル（XDF）ではありません。',
         } satisfies Record<DefinitionProblem, string>,
         failed: (m: string) => `この端末に保存できませんでした：${m}`,
     },
     en: {
-        need: 'Reading and writing the DME’s data takes the CSL 0401 definition file (XDF v3.6). This app does not include it.',
-        get: 'Open karter16’s repository',
-        then: 'Choose the downloaded file with SET FILE. It is read on this device only and sent nowhere.',
+        need: 'Reading and writing the DME’s data takes karter16’s definition file (XDF v3.6). You set it once on this device.',
+        get: 'Download it on GitHub',
         problems: {
-            'web-page': 'This is GitHub’s page for the file. Use “Download raw file” there to save the file itself.',
+            'web-page': 'This is GitHub’s page. Choose the file that Download on that page saves.',
             'other-edition': 'Only v3.6 is supported. The addresses in this edition have not been checked, so it is not opened.',
             'not-a-definition': 'This is not a definition file (XDF).',
         } satisfies Record<DefinitionProblem, string>,
@@ -60,18 +59,15 @@ export function DefinitionSetup({ onSet }: { onSet: () => void }) {
     return (
         <div className="h-full overflow-y-auto flex flex-col items-center justify-center gap-5 px-6 text-center">
             <p className="max-w-[420px] text-[11px] leading-relaxed text-slate-400">{t.need}</p>
-            <div className="flex flex-col items-center gap-1">
-                <a
-                    href={DEFINITION_SOURCE_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11px] text-blue-400 hover:text-blue-300 transition-colors"
-                >
-                    {t.get}
-                </a>
-                <span className="font-mono text-[10px] text-slate-500 break-all">{DEFINITION_FILE_NAME}</span>
-            </div>
-            <p className="max-w-[420px] text-[11px] leading-relaxed text-slate-400">{t.then}</p>
+            {/* The arrow is the one GitHub draws on its own Download, which a wide page shows without the word. */}
+            <a
+                href={DEFINITION_SOURCE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-[44px] px-4 inline-flex items-center gap-1.5 text-[11px] text-blue-400 hover:text-blue-300 transition-colors"
+            >
+                <Download className="w-3 h-3" aria-hidden="true" /> {t.get}
+            </a>
             <button
                 onClick={() => input.current?.click()}
                 disabled={busy}
