@@ -1585,7 +1585,13 @@ PRACTICE backups never reach a real DME, nor the reverse. The dialog shows the e
 **The loss is remembered until it is disproved (2026-12-29).** Between FAST READ's erase and its verified
 restore, `serviceInfoSuspect` is set on the link and `mss54hp:service-info-unverified` in localStorage,
 so neither a page reload nor a new connection forgets it. WRITE and the counter reset refuse while it
-stands. It is cleared only by a byte-for-byte comparison or by a verified restore.
+stands. It is cleared only by a byte-for-byte comparison or by a verified restore. One note is kept per car.
+
+**A backup is not whole because it names the car (2026-12-29).** A restore cut short can bring the VIN
+back and leave the records after it erased. While the note stands, READ therefore takes no backup and
+runs at 9600; and recovery refuses, in the list and again at the write, a backup of that car holding less
+than the one taken at the erase, which it offers first. With no note, a backup that lacks bytes another
+one of the same car holds says so, and nothing is preselected if that is the newest.
 
 **A cancel is not a loss, and a loss is not a cancel (2026-12-29).** Cancel Read is not looked at between
 the erase and the verified restore; it takes effect afterwards, with the sector already back. The hook

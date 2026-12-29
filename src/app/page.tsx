@@ -167,8 +167,9 @@ import { TuningSession, TuneSettings } from '@/lib/db/schema';
 import { AdaptationSnapshot, FlashCounterInfo } from '@/lib/dme-link/types';
 import { ServiceBlockLayout, classifyFlashCounter } from '@/ported/ds2-tool/flashCounter';
 import { TUNE_ADAPTATION_CLEAR, Ds2SupportedBaud } from '@/ported/ds2-tool/ds2';
+import { readServiceInfoMarkers } from '@/lib/dme-link/serviceInfoMarker';
 import { saveServiceBackup, loadAllServiceBackups, loadServiceBackup } from '@/lib/db/serviceBackupRepository';
-import { describeCandidate, refuseRestore, vinReadable, type RestoreTarget } from '@/lib/dme-link/serviceRecovery';
+import { offerBackups, refuseRestore, vinReadable, type RestoreTarget } from '@/lib/dme-link/serviceRecovery';
 import { discardLiveRun, findRecoverableRun, loadLiveRunPoints } from '@/lib/db/liveRunRepository';
 import { downloadBlob, fileSafe, MIME_BIN, MIME_CSV, MIME_JSON } from '@/lib/download';
 import { DIALOG_TEXT, detectDialogLang, dialogText } from '@/lib/dialog-text';
@@ -4577,10 +4578,14 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   };
 
   /** What a restore is judged against: the DME on the other end of the cable, as it answers now. */
-  const restoreTarget = (): RestoreTarget => {
+  const restoreTarget = async (): Promise<RestoreTarget> => {
     const link = dmeLink.readLinkState();
     const blocks = dmeLink.getServiceBlockBytes();
-    return { vin: link.identity?.vin, mock: link.mockMode, blocks: blocks && new Uint8Array(blocks) };
+    const erased = link.mockMode ? [] : await Promise.all(readServiceInfoMarkers().map(m => loadServiceBackup(m.at)));
+    return {
+      vin: link.identity?.vin, mock: link.mockMode, blocks: blocks && new Uint8Array(blocks),
+      erased: erased.filter(r => r !== null),
+    };
   };
 
   /**
@@ -4596,13 +4601,10 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       if (checked === null) return null;
       if (checked === 'intact') return { intact: true };
     }
-    const target = restoreTarget();
-    const stored = await loadAllServiceBackups(target.mock);
-    const usable = stored.filter(r => refuseRestore(target, r, null) === null);
+    const target = await restoreTarget();
     return {
       intact: false,
-      candidates: usable.map(r => describeCandidate(target, r)),
-      withheld: stored.length - usable.length,
+      ...offerBackups(target, await loadAllServiceBackups(target.mock)),
       needsVinTail: !vinReadable(target.vin),
     };
   };
@@ -4643,7 +4645,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // is the last line before 16 KB of identity data goes into an ECU, and the two must not be able
     // to disagree — a stale list, a reconnect to a different car, or a future caller that forgets to
     // filter would otherwise all end the same way.
-    const target = restoreTarget();
+    const target = await restoreTarget();
     const refusal = refuseRestore(target, record, vinTail);
     if (refusal === 'vinTail') return 'vinTail';
     if (refusal !== null) {
@@ -4655,7 +4657,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       }));
       return null;
     }
-    const info = await dmeLink.restoreServiceBlock(record.buffer);
+    const info = await dmeLink.restoreServiceBlock(record.buffer, record.vin);
     if (info) flashBackupRef.current = null;
     return info;
   };
