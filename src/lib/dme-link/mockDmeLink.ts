@@ -28,6 +28,7 @@ import { MockIdleBench,
 import { readIdleTables, llsTvAt } from '@/lib/idle/idleTables';
 import { MockInertiaBench } from '@/lib/inertia/bench';
 import { type LogExchange, LOG_PROFILES, sampleMs , IDLE_SLOW_LANE_EVERY, IDLE_SURVEY_LANE_EVERY, VANOS_CAM_READ_NAME } from '@/lib/log-engine/logProfile';
+import { addressOf } from '@/lib/material/addresses';
 import { bytesToHex, practiceWatchBytes, watchKey } from '@/lib/log-engine/observe';
 
 const PARTIAL_BIN_LENGTH = 65536;
@@ -161,7 +162,7 @@ function buildPlaceholderBin(): ArrayBuffer {
     const view = new DataView(buf.buffer);
     for (let row = 0; row < 24; row++) {
         for (let col = 0; col < 20; col++) {
-            const offset = 0xD356 + (row * 20 + col) * 2;
+            const offset = addressOf('kf_rf_soll', 'z') + (row * 20 + col) * 2;
             view.setUint16(offset, 500 + row * 10 + col, false);
         }
     }

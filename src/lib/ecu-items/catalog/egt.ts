@@ -1,5 +1,6 @@
 import type { EcuItemDef } from '../types';
 import { IDENTITY, divideBy, reciprocal } from '../codec';
+import { addressOf } from '@/lib/material/addresses';
 
 /**
  * Exhaust-gas-temperature items: the rf_korr density correction, the TABG acquisition chain, and
@@ -12,7 +13,7 @@ import { IDENTITY, divideBy, reciprocal } from '../codec';
 export const EGT_ITEMS: EcuItemDef[] = [
     // --- rf_korr: the correction that scales the Alpha-N output -------------------------------
     {
-        kind: 'map', symbol: 'KF_RF_KORR_DRREL', address: 0xE84A, bank: 'master',
+        kind: 'map', symbol: 'KF_RF_KORR_DRREL', get address() { return addressOf('KF_RF_KORR_DRREL'); }, bank: 'master',
         category: 'egt', label: 'RF KORR',
         description: {
             en: 'Dimensionless RF correction. Once load and road speed allow it, rf_korr is taken '
@@ -22,12 +23,12 @@ export const EGT_ITEMS: EcuItemDef[] = [
                 + '温度起因の密度変化に合わせて RF をスケーリングする。'
                 + '2350 rpm / Δ400 °C で最大 1.371。',
         },
-        x: { address: 0xE84A, n: 12, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { address: 0xE862, n: 6, bits: 16, signed: false, units: '°C', label: 'TABG Δ', scaling: IDENTITY },
-        values: { address: 0xE86E, rows: 6, cols: 12, bits: 16, signed: false, units: '', scaling: divideBy(1024) },
+        x: { get address() { return addressOf('KF_RF_KORR_DRREL', 'x'); }, n: 12, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        y: { get address() { return addressOf('KF_RF_KORR_DRREL', 'y'); }, n: 6, bits: 16, signed: false, units: '°C', label: 'TABG Δ', scaling: IDENTITY },
+        values: { get address() { return addressOf('KF_RF_KORR_DRREL', 'z'); }, rows: 6, cols: 12, bits: 16, signed: false, units: '', scaling: divideBy(1024) },
     },
     {
-        kind: 'map', symbol: 'kf_rf_tabg_modell', address: 0xE7B0, bank: 'master',
+        kind: 'map', symbol: 'kf_rf_tabg_modell', get address() { return addressOf('kf_rf_tabg_modell'); }, bank: 'master',
         category: 'egt', label: 'TABG MODEL',
         description: {
             en: 'Nominal exhaust temperature for a given rpm and filling — what BMW measured on the '
@@ -35,12 +36,12 @@ export const EGT_ITEMS: EcuItemDef[] = [
             ja: '回転数と充填率に対する公称排気温度（BMW がベンチで実測した値）。'
                 + 'これと実測 TABG の差が rf_korr の入力になる。',
         },
-        x: { address: 0xE7B0, n: 10, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { address: 0xE7C4, n: 6, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
-        values: { address: 0xE7D0, rows: 6, cols: 10, bits: 16, signed: false, units: '°C', scaling: divideBy(16) },
+        x: { get address() { return addressOf('kf_rf_tabg_modell', 'x'); }, n: 10, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        y: { get address() { return addressOf('kf_rf_tabg_modell', 'y'); }, n: 6, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
+        values: { get address() { return addressOf('kf_rf_tabg_modell', 'z'); }, rows: 6, cols: 10, bits: 16, signed: false, units: '°C', scaling: divideBy(16) },
     },
     {
-        kind: 'curve', symbol: 'kl_rf_korr_rf_min', address: 0xE900, bank: 'master',
+        kind: 'curve', symbol: 'kl_rf_korr_rf_min', get address() { return addressOf('kl_rf_korr_rf_min'); }, bank: 'master',
         category: 'egt', label: 'RF KORR MIN',
         description: {
             en: 'Filling floor, per rpm, above which rf_korr is allowed to engage. Stock: 0.70 at '
@@ -48,11 +49,11 @@ export const EGT_ITEMS: EcuItemDef[] = [
             ja: 'rf_korr の作動を許可する RF（充填率）下限を回転数ごとに与えるカーブ。'
                 + '純正は 1400 rpm:0.70 / 1600:0.55 / 中速域 0.65 / 4000:0.80。',
         },
-        x: { address: 0xE900, n: 6, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        values: { address: 0xE90C, n: 6, bits: 16, signed: false, units: '', scaling: divideBy(1000) },
+        x: { get address() { return addressOf('kl_rf_korr_rf_min', 'x'); }, n: 6, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        values: { get address() { return addressOf('kl_rf_korr_rf_min', 'y'); }, n: 6, bits: 16, signed: false, units: '', scaling: divideBy(1000) },
     },
     {
-        kind: 'constant', symbol: 'k_rf_korr_hys', address: 0xE918, bank: 'master',
+        kind: 'constant', symbol: 'k_rf_korr_hys', get address() { return addressOf('k_rf_korr_hys'); }, bank: 'master',
         category: 'egt', label: 'RF KORR HYS',
         bits: 16, signed: false, units: 'RF', scaling: divideBy(1000),
         description: {
@@ -62,7 +63,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'k_rf_korr_v_min', address: 0xE91A, bank: 'master',
+        kind: 'constant', symbol: 'k_rf_korr_v_min', get address() { return addressOf('k_rf_korr_v_min'); }, bank: 'master',
         category: 'egt', label: 'RF KORR V MIN',
         bits: 8, signed: false, units: 'km/h', scaling: IDENTITY,
         description: {
@@ -73,7 +74,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'curve', symbol: 'kl_aq_rel_rf_fakt', address: 0xE058, bank: 'master',
+        kind: 'curve', symbol: 'kl_aq_rel_rf_fakt', get address() { return addressOf('kl_aq_rel_rf_fakt'); }, bank: 'master',
         category: 'load', label: 'AQ_REL FACTOR',
         description: {
             en: 'The DME\'s own AQ_REL -> aq_rel_rf factor, applied as a DIVISOR, so a value below '
@@ -85,11 +86,11 @@ export const EGT_ITEMS: EcuItemDef[] = [
                 + '本アプリは Alpha-N テーブル設定（InterpolationTable）でこれを再現している。'
                 + '両者がずれていると負荷軸の参照すべてがずれ、rf_korr の分母になる rf_soll もずれる。要照合。',
         },
-        x: { address: 0xE058, n: 12, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        values: { address: 0xE070, n: 12, bits: 16, signed: false, units: '', scaling: divideBy(32768) },
+        x: { get address() { return addressOf('kl_aq_rel_rf_fakt', 'x'); }, n: 12, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        values: { get address() { return addressOf('kl_aq_rel_rf_fakt', 'y'); }, n: 12, bits: 16, signed: false, units: '', scaling: divideBy(32768) },
     },
     {
-        kind: 'constant', symbol: 'k_rf_cfg', address: 0xE5E4, bank: 'master',
+        kind: 'constant', symbol: 'k_rf_cfg', get address() { return addressOf('k_rf_cfg'); }, bank: 'master',
         category: 'load', label: 'RF CFG',
         bits: 8, signed: false, units: '', scaling: IDENTITY,
         description: {
@@ -103,7 +104,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
 
     // --- TABG acquisition ----------------------------------------------------------------------
     {
-        kind: 'constant', symbol: 'K_TABG_CFG', address: 0xC556, bank: 'master',
+        kind: 'constant', symbol: 'K_TABG_CFG', get address() { return addressOf('K_TABG_CFG'); }, bank: 'master',
         category: 'egt', label: 'TABG CFG',
         bits: 8, signed: false, units: '', scaling: IDENTITY,
         description: {
@@ -115,7 +116,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TABG_TAU', address: 0xC56A, bank: 'master',
+        kind: 'constant', symbol: 'K_TABG_TAU', get address() { return addressOf('K_TABG_TAU'); }, bank: 'master',
         category: 'egt', label: 'TABG TAU',
         bits: 8, signed: false, units: 's', scaling: reciprocal(25.6),
         description: {
@@ -124,7 +125,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TABG_DIAG_MIN', address: 0xC55E, bank: 'master',
+        kind: 'constant', symbol: 'K_TABG_DIAG_MIN', get address() { return addressOf('K_TABG_DIAG_MIN'); }, bank: 'master',
         category: 'egt', label: 'TABG DIAG MIN',
         bits: 16, signed: true, units: '°C', scaling: IDENTITY,
         description: {
@@ -133,7 +134,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TABG_DIAG_MAX', address: 0xC560, bank: 'master',
+        kind: 'constant', symbol: 'K_TABG_DIAG_MAX', get address() { return addressOf('K_TABG_DIAG_MAX'); }, bank: 'master',
         category: 'egt', label: 'TABG DIAG MAX',
         bits: 16, signed: true, units: '°C', scaling: IDENTITY,
         description: {
@@ -144,7 +145,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
 
     // --- TI_KATS: cat-protection enrichment (slave) ---------------------------------------------
     {
-        kind: 'constant', symbol: 'K_TI_KATS', address: 0x0072, bank: 'slave',
+        kind: 'constant', symbol: 'K_TI_KATS', get address() { return addressOf('K_TI_KATS'); }, bank: 'slave',
         category: 'egt', label: 'TI KATS GAIN',
         bits: 16, signed: false, units: '1/KW', scaling: divideBy(26214),
         description: {
@@ -155,7 +156,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TI_F_KATS_MAX', address: 0x0076, bank: 'slave',
+        kind: 'constant', symbol: 'K_TI_F_KATS_MAX', get address() { return addressOf('K_TI_F_KATS_MAX'); }, bank: 'slave',
         category: 'egt', label: 'TI KATS MAX',
         bits: 16, signed: false, units: '', scaling: divideBy(1024),
         description: {
@@ -166,7 +167,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TI_KATS_TABG_EIN', address: 0x0078, bank: 'slave',
+        kind: 'constant', symbol: 'K_TI_KATS_TABG_EIN', get address() { return addressOf('K_TI_KATS_TABG_EIN'); }, bank: 'slave',
         category: 'egt', label: 'KATS ON',
         bits: 16, signed: true, units: '°C', scaling: IDENTITY,
         description: {
@@ -177,7 +178,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TI_KATS_TABG_SCHNELL', address: 0x007A, bank: 'slave',
+        kind: 'constant', symbol: 'K_TI_KATS_TABG_SCHNELL', get address() { return addressOf('K_TI_KATS_TABG_SCHNELL'); }, bank: 'slave',
         category: 'egt', label: 'KATS FAST',
         bits: 16, signed: true, units: '°C', scaling: IDENTITY,
         description: {
@@ -187,7 +188,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TI_KATS_TABG_AUS', address: 0x007C, bank: 'slave',
+        kind: 'constant', symbol: 'K_TI_KATS_TABG_AUS', get address() { return addressOf('K_TI_KATS_TABG_AUS'); }, bank: 'slave',
         category: 'egt', label: 'KATS OFF',
         bits: 16, signed: true, units: '°C', scaling: IDENTITY,
         description: {
@@ -200,7 +201,7 @@ export const EGT_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_TI_KATS_FAK_SCHNELL', address: 0x0074, bank: 'slave',
+        kind: 'constant', symbol: 'K_TI_KATS_FAK_SCHNELL', get address() { return addressOf('K_TI_KATS_FAK_SCHNELL'); }, bank: 'slave',
         category: 'egt', label: 'KATS FAST FAC',
         bits: 8, signed: false, units: '', scaling: divideBy(16),
         description: {

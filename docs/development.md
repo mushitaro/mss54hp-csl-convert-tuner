@@ -73,9 +73,20 @@ those two files, and then `src/lib/material/load.ts` looks on the device, in thi
 The table comes from `migrations/0010_definitions.sql`. An XDF has the parameters but not the
 functions, RAM variables and links between them, so those stay empty for a set file.
 
-`npm run verify:material` covers all of this with a made-up XDF; `MATERIAL_XDF=<the file>` adds the
-comparison of the real one with the shipped catalog. The published ACW build is still the ordinary
-one, because addresses are also written in the code.
+The code names an item and asks `src/lib/material/addresses.ts` where it is; it writes no address. An
+ordinary build answers from `includedAddresses.ts`, generated from the catalog (`npm run
+gen:addresses` after naming a new item). `build:external` leaves that file out, and `DefinitionsGate`
+holds the app until the device has the definitions, because reading, writing and PRACTICE all need
+them. `npm run verify:addresses` fails on an address written in the source; `build:external` runs the
+same check on what it exports.
+
+`npm run verify:material` covers the file, the account's copy and the devices with a made-up XDF;
+`MATERIAL_XDF=<the file>` adds the comparison of the real one with the shipped catalog. The published
+ACW build is still the ordinary one.
+
+`/api/definitions/handoff` gives the same account's copy to `matrix-tsunagi` on the owner's computer.
+The person signs in and presses one link; the code goes to 127.0.0.1 and is worth nothing without
+the verifier the program kept. `npm run verify:handoff` covers who is refused.
 
 ### What one person's devices keep alike
 

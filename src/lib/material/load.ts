@@ -1,5 +1,6 @@
 import type { Graph } from '@/lib/calibration-graph/types';
 import type { DecompCorpus } from '@/lib/calibration-graph/decomp';
+import { DefinitionsMissing } from './missing';
 import { readOwnFile } from './ownFile';
 import { readDefinition } from './store';
 
@@ -13,10 +14,7 @@ import { readDefinition } from './store';
  */
 export const DEFINITIONS_INCLUDED = process.env.NEXT_PUBLIC_DEFINITIONS !== 'external';
 
-/** No definitions on this device. Not a fault to retry: the screen offers to set the file. */
-export class DefinitionsMissing extends Error {
-    constructor() { super('No calibration definitions on this device.'); this.name = 'DefinitionsMissing'; }
-}
+export { DefinitionsMissing };
 
 export async function fetchIncluded<T>(name: 'graph' | 'decomp'): Promise<T> {
     const file = `calibration-${name}.json`;

@@ -38,24 +38,36 @@
 import type { CalEdit } from '@/lib/calibration/edits';
 import type { CalibrationApplyReport } from '@/lib/calibration/apply';
 import type { VanosRfSeed } from '@/lib/ve-calculator/composeVeGrid';
-import { VANOS_MAP_LAYOUT, readVanosMap, vanosMapTarget, type CamName } from './vanosMaps';
+import { readVanosMap, vanosMapTarget, type CamName } from './vanosMaps';
 import { ONE_OPENING, mapRoAt, readRoFactor } from './opening';
 import { isStorable } from './camCommand';
+import { addressOf } from '@/lib/material/addresses';
 
 export type ChangeTable = 'KF_EVAN1_SOLL' | 'KF_AVAN1_SOLL' | 'kf_rf_soll';
 
 /** Catalog ids of the two VANOS maps (public/data/calibration-graph.json; `verify:vanos-change` pins them). */
-export const VANOS_PARAM_IDS: Record<CamName, string> = { intake: 'p:018d0', exhaust: 'p:01bf6' };
+export const VANOS_PARAM_IDS: Readonly<Record<CamName, string>> = {
+    get intake() { return paramId('KF_EVAN1_SOLL'); },
+    get exhaust() { return paramId('KF_AVAN1_SOLL'); },
+};
+const paramId = (name: ChangeTable) => `p:${addressOf(name).toString(16).padStart(5, '0')}`;
 
-export const RF_LAYOUT = { x: 0xD2FE, y: 0xD326, data: 0xD356, cols: 20, rows: 24 } as const;
+export const RF_LAYOUT = { get x() { return addressOf('kf_rf_soll', 'x'); }, get y() { return addressOf('kf_rf_soll', 'y'); }, get data() { return addressOf('kf_rf_soll', 'z'); }, cols: 20, rows: 24 } as const;
 
 interface TableGeom { name: ChangeTable; x: number; y: number; data: number; rows: number; cols: number; cell: 1 | 2; axisBytes: number }
 export const CHANGE_TABLES: Record<ChangeTable, TableGeom> = {
-    KF_EVAN1_SOLL: { name: 'KF_EVAN1_SOLL', ...pick(VANOS_MAP_LAYOUT.intake), rows: 16, cols: 16, cell: 1, axisBytes: 64 },
-    KF_AVAN1_SOLL: { name: 'KF_AVAN1_SOLL', ...pick(VANOS_MAP_LAYOUT.exhaust), rows: 16, cols: 16, cell: 1, axisBytes: 64 },
-    kf_rf_soll: { name: 'kf_rf_soll', x: RF_LAYOUT.x, y: RF_LAYOUT.y, data: RF_LAYOUT.data, rows: 24, cols: 20, cell: 2, axisBytes: 88 },
+    KF_EVAN1_SOLL: tableGeom('KF_EVAN1_SOLL', { rows: 16, cols: 16, cell: 1, axisBytes: 64 }),
+    KF_AVAN1_SOLL: tableGeom('KF_AVAN1_SOLL', { rows: 16, cols: 16, cell: 1, axisBytes: 64 }),
+    kf_rf_soll: tableGeom('kf_rf_soll', { rows: 24, cols: 20, cell: 2, axisBytes: 88 }),
 };
-function pick(l: { x: number; y: number; data: number }) { return { x: l.x, y: l.y, data: l.data }; }
+function tableGeom(name: ChangeTable, shape: Pick<TableGeom, 'rows' | 'cols' | 'cell' | 'axisBytes'>): TableGeom {
+    return {
+        name, ...shape,
+        get x() { return addressOf(name, 'x'); },
+        get y() { return addressOf(name, 'y'); },
+        get data() { return addressOf(name, 'z'); },
+    };
+}
 
 /** The bytes of one table's breakpoints and values, as one span (axes first). */
 function tableSpans(g: TableGeom): { start: number; length: number }[] {

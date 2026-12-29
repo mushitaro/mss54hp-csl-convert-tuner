@@ -1,5 +1,6 @@
 import type { EcuItemDef } from '../types';
 import { IDENTITY, divideBy, multiplyBy } from '../codec';
+import { addressOf } from '@/lib/material/addresses';
 
 /**
  * Tank ventilation (Tankentlüftung) — the evaporative purge path.
@@ -17,7 +18,7 @@ import { IDENTITY, divideBy, multiplyBy } from '../codec';
  */
 export const FUEL_ITEMS: EcuItemDef[] = [
     {
-        kind: 'constant', symbol: 'K_TE_TVTE_GA', address: 0xBF1, bank: 'slave',
+        kind: 'constant', symbol: 'K_TE_TVTE_GA', get address() { return addressOf('K_TE_TVTE_GA'); }, bank: 'slave',
         category: 'fuel', label: 'TANK VENT GAIN',
         bits: 8, signed: false, units: '', scaling: divideBy(128),
         description: {
@@ -44,7 +45,7 @@ export const FUEL_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'map', symbol: 'KF_TE_N_RF_TVTE', address: 0xC6A, bank: 'slave',
+        kind: 'map', symbol: 'KF_TE_N_RF_TVTE', get address() { return addressOf('KF_TE_N_RF_TVTE', 'z'); }, bank: 'slave',
         category: 'fuel', label: 'TANK VENT DUTY',
         description: {
             en: 'Purge duty against rpm and relative filling — the ceiling, not the value. The DME '
@@ -57,13 +58,13 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + 'パージ窓のスケジューラ係数なので、実測デューティはこの形をなぞって下側に出る。'
                 + '純正は 2500 rpm 以上・中負荷で 94〜99.6 % — チューニングで見たい領域そのもの。',
         },
-        x: { address: 0xC44, n: 10, bits: 16, signed: false, units: 'rpm', label: 'N', scaling: IDENTITY },
-        y: { address: 0xC58, n: 9, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
+        x: { get address() { return addressOf('KF_TE_N_RF_TVTE', 'x'); }, n: 10, bits: 16, signed: false, units: 'rpm', label: 'N', scaling: IDENTITY },
+        y: { get address() { return addressOf('KF_TE_N_RF_TVTE', 'y'); }, n: 9, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
         // (x*100)/256 in the XDF, i.e. a byte spanning 0-99.6 %.
-        values: { address: 0xC6A, rows: 9, cols: 10, bits: 8, signed: false, units: '%', scaling: divideBy(2.56) },
+        values: { get address() { return addressOf('KF_TE_N_RF_TVTE', 'z'); }, rows: 9, cols: 10, bits: 8, signed: false, units: '%', scaling: divideBy(2.56) },
     },
     {
-        kind: 'constant', symbol: 'k_te_tetv_reference_flow', address: 0xE69C, bank: 'master',
+        kind: 'constant', symbol: 'k_te_tetv_reference_flow', get address() { return addressOf('k_te_tetv_reference_flow'); }, bank: 'master',
         category: 'fuel', label: 'TANK VENT FLOW',
         bits: 16, signed: false, units: 'mg/min', scaling: IDENTITY,
         description: {
@@ -90,7 +91,7 @@ export const FUEL_ITEMS: EcuItemDef[] = [
     // the correction is `trim x rf_korr` and this table is READ but not multiplied in. See
     // alphaNTable.ts for the full retraction and verify:ti-factor for the measurement.
     {
-        kind: 'map', symbol: 'KF_TI_N_RF', address: 0x08BE, bank: 'slave',
+        kind: 'map', symbol: 'KF_TI_N_RF', get address() { return addressOf('KF_TI_N_RF'); }, bank: 'slave',
         category: 'fuel', label: 'TI LOAD FACTOR',
         description: {
             en: 'Multiplicative injection factor against rpm and relative filling. Every row at '
@@ -105,31 +106,31 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + '低負荷トリムから補正を導くものは必ずこの表を読んで両者を切り分けること。'
                 + '読めない場合は 1.0 で代替せず拒否する。',
         },
-        x: { address: 0x08BE, n: 18, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { address: 0x08E2, n: 12, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
-        values: { address: 0x08FA, rows: 12, cols: 18, bits: 8, signed: false, units: '', scaling: divideBy(128) },
+        x: { get address() { return addressOf('KF_TI_N_RF', 'x'); }, n: 18, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        y: { get address() { return addressOf('KF_TI_N_RF', 'y'); }, n: 12, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
+        values: { get address() { return addressOf('KF_TI_N_RF', 'z'); }, rows: 12, cols: 18, bits: 8, signed: false, units: '', scaling: divideBy(128) },
     },
     {
-        kind: 'map', symbol: 'KF_TI_N_RF_VL', address: 0x0B30, bank: 'slave',
+        kind: 'map', symbol: 'KF_TI_N_RF_VL', get address() { return addressOf('KF_TI_N_RF_VL'); }, bank: 'slave',
         category: 'fuel', label: 'TI LOAD FACTOR VL',
         description: {
             en: 'The full-load branch of the same factor. Worth surfacing for a reason beyond its own '
-                + 'content: its z data starts at 0x0B5A, which is exactly EXPERIMENTAL_CONFIG.'
+                + 'content: its z data starts exactly at EXPERIMENTAL_CONFIG.'
                 + 'ADDRESS_WOT_MAP. The app has been writing this table under the name "WOT MAP" all '
                 + 'along, with a comment saying its scaling had never been checked against the XDF. '
                 + 'It now is -- u8, x/128, 3 x 18 -- and it matches what setWOTMap assumes.',
-            ja: '同じ係数の全負荷側。内容以上に重要な点がある: z データの先頭 0x0B5A は '
+            ja: '同じ係数の全負荷側。内容以上に重要な点がある: z データの先頭は '
                 + 'EXPERIMENTAL_CONFIG.ADDRESS_WOT_MAP と同一で、'
                 + 'このアプリは「WOT MAP」という名前でこの表を書き続けてきた。'
                 + '「スケーリングを XDF と未照合」というコメントが付いていたが、'
                 + 'u8 / x/128 / 3x18 で setWOTMap の想定と一致することをここで確認した。',
         },
-        x: { address: 0x0B30, n: 18, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { address: 0x0B54, n: 3, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
-        values: { address: 0x0B5A, rows: 3, cols: 18, bits: 8, signed: false, units: '', scaling: divideBy(128) },
+        x: { get address() { return addressOf('KF_TI_N_RF_VL', 'x'); }, n: 18, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        y: { get address() { return addressOf('KF_TI_N_RF_VL', 'y'); }, n: 3, bits: 16, signed: false, units: '', label: 'RF', scaling: divideBy(1000) },
+        values: { get address() { return addressOf('KF_TI_N_RF_VL', 'z'); }, rows: 3, cols: 18, bits: 8, signed: false, units: '', scaling: divideBy(128) },
     },
     {
-        kind: 'curve', symbol: 'KL_TI_N_ZWD_LL', address: 0x00B2, bank: 'slave',
+        kind: 'curve', symbol: 'KL_TI_N_ZWD_LL', get address() { return addressOf('KL_TI_N_ZWD_LL'); }, bank: 'slave',
         category: 'fuel', label: 'TI IDLE FACTOR',
         description: {
             en: 'THE UNRESOLVED BRANCH. ti_load_factor selects between KF_TI_N_RF, KF_TI_N_RF_VL and '
@@ -145,11 +146,11 @@ export const FUEL_ITEMS: EcuItemDef[] = [
                 + '値を見えるようにするために出している。どちらの枝が走るかが実車で決まるまで、'
                 + '低開度行から何も導出してはいけない。',
         },
-        x: { address: 0x00B2, n: 6, bits: 8, signed: false, units: 'rpm', label: 'N40', scaling: multiplyBy(40) },
-        values: { address: 0x00B8, n: 6, bits: 8, signed: false, units: '', scaling: divideBy(128) },
+        x: { get address() { return addressOf('KL_TI_N_ZWD_LL', 'x'); }, n: 6, bits: 8, signed: false, units: 'rpm', label: 'N40', scaling: multiplyBy(40) },
+        values: { get address() { return addressOf('KL_TI_N_ZWD_LL', 'y'); }, n: 6, bits: 8, signed: false, units: '', scaling: divideBy(128) },
     },
     {
-        kind: 'constant', symbol: 'K_LA_TI_MIN', address: 0x4844, bank: 'slave',
+        kind: 'constant', symbol: 'K_LA_TI_MIN', get address() { return addressOf('K_LA_TI_MIN'); }, bank: 'slave',
         category: 'fuel', label: 'LAMBDA TI MIN',
         bits: 16, signed: false, units: 'ms', scaling: divideBy(1000),
         description: {

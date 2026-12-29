@@ -29,13 +29,14 @@
  */
 
 import type { TestCell } from './estimateV2';
+import { addressOf } from '@/lib/material/addresses';
 
 /** `kl_aq_rel_rf_fakt`: rpm breakpoints and the divisor at each. */
 export interface RoFactor { rpm: number[]; values: number[] }
 
 /** 0401 master: 12 rpm breakpoints (u16) and 12 values (u16 / 32768), as the catalog has it
  *  (ecu-items/catalog/egt.ts `kl_aq_rel_rf_fakt`). */
-export const RO_FACTOR_LAYOUT = { x: 0xE058, values: 0xE070, n: 12 } as const;
+export const RO_FACTOR_LAYOUT = { get x() { return addressOf('kl_aq_rel_rf_fakt', 'x'); }, get values() { return addressOf('kl_aq_rel_rf_fakt', 'y'); }, n: 12 } as const;
 
 const u16 = (b: Uint8Array, a: number) => (b[a] << 8) | b[a + 1];
 

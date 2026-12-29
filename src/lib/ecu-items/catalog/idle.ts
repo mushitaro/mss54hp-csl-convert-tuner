@@ -1,5 +1,6 @@
 import type { EcuItemDef } from '../types';
 import { IDENTITY, divideBy, minus } from '../codec';
+import { addressOf } from '@/lib/material/addresses';
 
 /**
  * Idle-side items.
@@ -15,7 +16,7 @@ import { IDENTITY, divideBy, minus } from '../codec';
  */
 export const IDLE_ITEMS: EcuItemDef[] = [
     {
-        kind: 'constant', symbol: 'K_LFR_NSOLL_AC', address: 0x9A4A, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_NSOLL_AC', get address() { return addressOf('K_LFR_NSOLL_AC'); }, bank: 'master',
         category: 'idle', label: 'IDLE A/C',
         bits: 16, signed: false, units: 'rpm', scaling: IDENTITY,
         description: {
@@ -28,28 +29,28 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'curve', symbol: 'KL_LFR_NSOLL_GRUND', address: 0x9A64, bank: 'master',
+        kind: 'curve', symbol: 'KL_LFR_NSOLL_GRUND', get address() { return addressOf('KL_LFR_NSOLL_GRUND'); }, bank: 'master',
         category: 'idle', label: 'IDLE TARGET',
         description: {
             en: 'Base idle target against coolant temperature. Stock 1050 / 920 / 870 / 870 rpm at '
                 + '-30 / 20 / 50 / 80 °C.',
             ja: '水温に対する基本アイドル目標。純正 −30/20/50/80 °C で 1050/920/870/870 rpm。',
         },
-        x: { address: 0x9A64, n: 4, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
-        values: { address: 0x9A6C, n: 4, bits: 16, signed: false, units: 'rpm', scaling: IDENTITY },
+        x: { get address() { return addressOf('KL_LFR_NSOLL_GRUND', 'x'); }, n: 4, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
+        values: { get address() { return addressOf('KL_LFR_NSOLL_GRUND', 'y'); }, n: 4, bits: 16, signed: false, units: 'rpm', scaling: IDENTITY },
     },
     {
-        kind: 'curve', symbol: 'KL_LFR_NSOLL_START', address: 0x9A56, bank: 'master',
+        kind: 'curve', symbol: 'KL_LFR_NSOLL_START', get address() { return addressOf('KL_LFR_NSOLL_START'); }, bank: 'master',
         category: 'idle', label: 'IDLE START',
         description: {
             en: 'Idle target during and just after start. Stock 1300 / 1100 / 950 rpm at -30 / 30 / 85 °C.',
             ja: '始動中・始動直後のアイドル目標。純正 −30/30/85 °C で 1300/1100/950 rpm。',
         },
-        x: { address: 0x9A56, n: 3, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
-        values: { address: 0x9A5C, n: 3, bits: 16, signed: false, units: 'rpm', scaling: IDENTITY },
+        x: { get address() { return addressOf('KL_LFR_NSOLL_START', 'x'); }, n: 3, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
+        values: { get address() { return addressOf('KL_LFR_NSOLL_START', 'y'); }, n: 3, bits: 16, signed: false, units: 'rpm', scaling: IDENTITY },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_TMOT_ADAPT', address: 0x9D4E, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_TMOT_ADAPT', get address() { return addressOf('K_LFR_TMOT_ADAPT'); }, bank: 'master',
         category: 'idle', label: 'IDLE ADAPT TEMP',
         bits: 8, signed: false, units: '°C', scaling: minus(48),
         description: {
@@ -58,7 +59,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_DMDADAPT_MAX', address: 0x9D42, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_DMDADAPT_MAX', get address() { return addressOf('K_LFR_DMDADAPT_MAX'); }, bank: 'master',
         category: 'idle', label: 'IDLE ADAPT STEP',
         // X/10 signed, per the XDF. This read `divideBy(160)` unsigned until the idle autotune
         // needed the number to be right: 160 is what the two K_LFR_MDREG_* constants a few
@@ -75,7 +76,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LL_AKTIV_CONTROL', address: 0x1013, bank: 'slave',
+        kind: 'constant', symbol: 'K_LL_AKTIV_CONTROL', get address() { return addressOf('K_LL_AKTIV_CONTROL'); }, bank: 'slave',
         category: 'idle', label: 'LLSYNC MASK',
         bits: 8, signed: false, units: '', scaling: IDENTITY,
         description: {
@@ -87,7 +88,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_FR_T_ADAPT', address: 0xE002, bank: 'master',
+        kind: 'constant', symbol: 'K_FR_T_ADAPT', get address() { return addressOf('K_FR_T_ADAPT'); }, bank: 'master',
         category: 'idle', label: 'FR ADAPT LOCKOUT',
         bits: 16, signed: false, units: 's', scaling: divideBy(100),
         description: {
@@ -118,7 +119,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // Both constants are surfaced so that reduction is checkable on the user's own binary rather
     // than inherited from the reference image.
     {
-        kind: 'map', symbol: 'KF_LLR_QVS_GRUND', address: 0xA04E, bank: 'master',
+        kind: 'map', symbol: 'KF_LLR_QVS_GRUND', get address() { return addressOf('KF_LLR_QVS_GRUND'); }, bank: 'master',
         category: 'idle', label: 'IDLE AIR FF',
         description: {
             en: 'Idle air request against rpm and coolant, kg/h — the feedforward the idle valve '
@@ -132,12 +133,12 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '8bit x/2 で保存されるので 1 段 = 0.5 kg/h（暖機セルの 3.6 %）であり、'
                 + 'これが補正の分解能の下限になる。',
         },
-        x: { address: 0xA04E, n: 6, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { address: 0xA05A, n: 5, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
-        values: { address: 0xA064, rows: 5, cols: 6, bits: 8, signed: false, units: 'kg/h', scaling: divideBy(2) },
+        x: { get address() { return addressOf('KF_LLR_QVS_GRUND', 'x'); }, n: 6, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        y: { get address() { return addressOf('KF_LLR_QVS_GRUND', 'y'); }, n: 5, bits: 16, signed: false, units: '°C', label: 'TMOT', scaling: minus(48) },
+        values: { get address() { return addressOf('KF_LLR_QVS_GRUND', 'z'); }, rows: 5, cols: 6, bits: 8, signed: false, units: 'kg/h', scaling: divideBy(2) },
     },
     {
-        kind: 'map', symbol: 'KF_LLS_TV', address: 0x9DE2, bank: 'master',
+        kind: 'map', symbol: 'KF_LLS_TV', get address() { return addressOf('KF_LLS_TV'); }, bank: 'master',
         category: 'idle', label: 'IDLE VALVE DUTY',
         description: {
             en: 'Idle valve duty against rpm and requested air mass — the actuator model, not the '
@@ -150,12 +151,12 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '11 kg/h より下では空気要求に権限が無く、これが空気を減らす向きの補正のハード床になる。'
                 + 'BIN ごとに導出し直すこと。',
         },
-        x: { address: 0x9DE2, n: 10, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
-        y: { address: 0x9DF6, n: 13, bits: 16, signed: false, units: 'kg/h', label: 'ML LL', scaling: divideBy(40) },
-        values: { address: 0x9E10, rows: 13, cols: 10, bits: 16, signed: false, units: '%', scaling: divideBy(50) },
+        x: { get address() { return addressOf('KF_LLS_TV', 'x'); }, n: 10, bits: 16, signed: false, units: 'rpm', label: 'RPM', scaling: IDENTITY },
+        y: { get address() { return addressOf('KF_LLS_TV', 'y'); }, n: 13, bits: 16, signed: false, units: 'kg/h', label: 'ML LL', scaling: divideBy(40) },
+        values: { get address() { return addressOf('KF_LLS_TV', 'z'); }, rows: 13, cols: 10, bits: 16, signed: false, units: '%', scaling: divideBy(50) },
     },
     {
-        kind: 'constant', symbol: 'K_LLR_Q_MCS', address: 0xA048, bank: 'master',
+        kind: 'constant', symbol: 'K_LLR_Q_MCS', get address() { return addressOf('K_LLR_Q_MCS'); }, bank: 'master',
         category: 'idle', label: 'IDLE AIR OFFSET',
         bits: 8, signed: false, units: 'kg/h', scaling: divideBy(2),
         description: {
@@ -168,7 +169,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LLR_QSOLL_MIN', address: 0xA0AE, bank: 'master',
+        kind: 'constant', symbol: 'K_LLR_QSOLL_MIN', get address() { return addressOf('K_LLR_QSOLL_MIN'); }, bank: 'master',
         category: 'idle', label: 'IDLE AIR MIN',
         bits: 16, signed: false, units: 'kg/h', scaling: divideBy(256),
         description: {
@@ -188,7 +189,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // point of that section is to replace quoted numbers with measured ones, and a threshold quoted
     // from a reference image is the same class of mistake as a value quoted from one.
     {
-        kind: 'constant', symbol: 'K_LFR_EGAS_ABW', address: 0x9AB8, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_EGAS_ABW', get address() { return addressOf('K_LFR_EGAS_ABW'); }, bank: 'master',
         category: 'idle', label: 'IDLE THROTTLE TOLERANCE',
         bits: 16, signed: false, units: '%', scaling: divideBy(10),
         description: {
@@ -204,7 +205,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_FR_EDK_DIFF', address: 0xDFB2, bank: 'master',
+        kind: 'constant', symbol: 'K_FR_EDK_DIFF', get address() { return addressOf('K_FR_EDK_DIFF'); }, bank: 'master',
         category: 'idle', label: 'FR FREEZE TOLERANCE',
         bits: 16, signed: false, units: '%', scaling: divideBy(10),
         description: {
@@ -226,7 +227,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // a value that stops at 50 means something different from one that stops at 60 or 80, and
     // guessing which pair won would turn a diagnosis into a fabrication.
     {
-        kind: 'constant', symbol: 'K_LFR_MDADAPT_OFFSET', address: 0x9D3E, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_MDADAPT_OFFSET', get address() { return addressOf('K_LFR_MDADAPT_OFFSET'); }, bank: 'master',
         category: 'idle', label: 'IDLE I TARGET',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
         description: {
@@ -245,7 +246,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_MD_REG_MIN', address: 0x9D76, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_MD_REG_MIN', get address() { return addressOf('K_LFR_MD_REG_MIN'); }, bank: 'master',
         category: 'idle', label: 'IDLE I MIN',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
         description: {
@@ -256,7 +257,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_MD_REG_MAX', address: 0x9D78, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_MD_REG_MAX', get address() { return addressOf('K_LFR_MD_REG_MAX'); }, bank: 'master',
         category: 'idle', label: 'IDLE I MAX',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(10),
         description: {
@@ -265,7 +266,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_MDREG_MIN', address: 0x9A9A, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_MDREG_MIN', get address() { return addressOf('K_LFR_MDREG_MIN'); }, bank: 'master',
         category: 'idle', label: 'IDLE REG MIN',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
         description: {
@@ -278,7 +279,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_MDREG_MAX', address: 0x9A9C, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_MDREG_MAX', get address() { return addressOf('K_LFR_MDREG_MAX'); }, bank: 'master',
         category: 'idle', label: 'IDLE REG MAX',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
         description: {
@@ -287,7 +288,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_ED_MDREG_MIN', address: 0x9D50, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_ED_MDREG_MIN', get address() { return addressOf('K_LFR_ED_MDREG_MIN'); }, bank: 'master',
         category: 'idle', label: 'IDLE ED MIN',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
         description: {
@@ -300,7 +301,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LFR_ED_MDREG_MAX', address: 0x9D52, bank: 'master',
+        kind: 'constant', symbol: 'K_LFR_ED_MDREG_MAX', get address() { return addressOf('K_LFR_ED_MDREG_MAX'); }, bank: 'master',
         category: 'idle', label: 'IDLE ED MAX',
         bits: 16, signed: true, units: 'Nm', scaling: divideBy(160),
         description: {
@@ -311,7 +312,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
 
     // --- idle valve rails, and the voltage correction that is switched off in this calibration -
     {
-        kind: 'constant', symbol: 'K_LLS_TV_MIN', address: 0x9DAE, bank: 'master',
+        kind: 'constant', symbol: 'K_LLS_TV_MIN', get address() { return addressOf('K_LLS_TV_MIN'); }, bank: 'master',
         category: 'idle', label: 'DUTY MIN',
         bits: 16, signed: false, units: '%', scaling: divideBy(50),
         description: {
@@ -323,7 +324,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LLS_TV_MAX', address: 0x9DAC, bank: 'master',
+        kind: 'constant', symbol: 'K_LLS_TV_MAX', get address() { return addressOf('K_LLS_TV_MAX'); }, bank: 'master',
         category: 'idle', label: 'DUTY MAX',
         bits: 16, signed: false, units: '%', scaling: divideBy(50),
         description: {
@@ -332,7 +333,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LLS_TV_NOTLAUF_MIN', address: 0x9DB2, bank: 'master',
+        kind: 'constant', symbol: 'K_LLS_TV_NOTLAUF_MIN', get address() { return addressOf('K_LLS_TV_NOTLAUF_MIN'); }, bank: 'master',
         category: 'idle', label: 'DUTY LIMP MIN',
         bits: 16, signed: false, units: '%', scaling: divideBy(50),
         description: {
@@ -345,7 +346,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LLS_TV_NOTLAUF_MAX', address: 0x9DB0, bank: 'master',
+        kind: 'constant', symbol: 'K_LLS_TV_NOTLAUF_MAX', get address() { return addressOf('K_LLS_TV_NOTLAUF_MAX'); }, bank: 'master',
         category: 'idle', label: 'DUTY LIMP MAX',
         bits: 16, signed: false, units: '%', scaling: divideBy(50),
         description: {
@@ -354,7 +355,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LLS_TV_DREHPUNKT', address: 0x9DB6, bank: 'master',
+        kind: 'constant', symbol: 'K_LLS_TV_DREHPUNKT', get address() { return addressOf('K_LLS_TV_DREHPUNKT'); }, bank: 'master',
         category: 'idle', label: 'DUTY PIVOT',
         bits: 16, signed: false, units: '%', scaling: divideBy(50),
         description: {
@@ -365,7 +366,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_LLS_TAU2', address: 0x9DBB, bank: 'master',
+        kind: 'constant', symbol: 'K_LLS_TAU2', get address() { return addressOf('K_LLS_TAU2'); }, bank: 'master',
         category: 'idle', label: 'DUTY FILTER',
         bits: 8, signed: false, units: '', scaling: IDENTITY,
         description: {
@@ -374,7 +375,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'curve', symbol: 'KL_LLS_UB_KORR', address: 0x9DC0, bank: 'master',
+        kind: 'curve', symbol: 'KL_LLS_UB_KORR', get address() { return addressOf('KL_LLS_UB_KORR'); }, bank: 'master',
         category: 'idle', label: 'DUTY VOLT CORR',
         description: {
             en: 'Battery-voltage correction on the idle valve duty. ALL FIVE POINTS ARE ZERO in this '
@@ -387,8 +388,8 @@ export const IDLE_ITEMS: EcuItemDef[] = [
                 + '逆向きに重要: 電圧が動けば同じデューティで通る空気量が実際に変わるので、'
                 + '電気負荷はフィードフォワードから見えない外乱になる。',
         },
-        x: { address: 0x9DC0, n: 5, bits: 8, signed: false, units: 'V', label: 'UB', scaling: divideBy(10) },
-        values: { address: 0x9DC5, n: 5, bits: 8, signed: false, units: '', scaling: divideBy(256) },
+        x: { get address() { return addressOf('KL_LLS_UB_KORR', 'x'); }, n: 5, bits: 8, signed: false, units: 'V', label: 'UB', scaling: divideBy(10) },
+        values: { get address() { return addressOf('KL_LLS_UB_KORR', 'y'); }, n: 5, bits: 8, signed: false, units: '', scaling: divideBy(256) },
     },
 
     // --- The VANOS hydraulic-confirmation latch ------------------------------------------------
@@ -408,7 +409,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
     // K_EVAN1_SOLL_MAX = 60.0 degKW — the mechanical stop — so the only window in which the latch
     // can ever arm is the 52.5 degKW command just after start.
     {
-        kind: 'constant', symbol: 'K_EVAN1_SOLL_MAX', address: 0x180A, bank: 'slave',
+        kind: 'constant', symbol: 'K_EVAN1_SOLL_MAX', get address() { return addressOf('K_EVAN1_SOLL_MAX'); }, bank: 'slave',
         category: 'idle', label: 'VANOS INTAKE TARGET MAX',
         bits: 16, signed: false, units: '°KW', scaling: divideBy(10),
         description: {
@@ -422,7 +423,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_EVAN1_DRUCK', address: 0x181E, bank: 'slave',
+        kind: 'constant', symbol: 'K_EVAN1_DRUCK', get address() { return addressOf('K_EVAN1_DRUCK'); }, bank: 'slave',
         category: 'idle', label: 'VANOS PRESSURE-CHECK TARGET',
         bits: 16, signed: false, units: '°KW', scaling: divideBy(10),
         description: {
@@ -437,7 +438,7 @@ export const IDLE_ITEMS: EcuItemDef[] = [
         },
     },
     {
-        kind: 'constant', symbol: 'K_EVAN1_DRUCK_HYS', address: 0x1820, bank: 'slave',
+        kind: 'constant', symbol: 'K_EVAN1_DRUCK_HYS', get address() { return addressOf('K_EVAN1_DRUCK_HYS'); }, bank: 'slave',
         category: 'idle', label: 'VANOS PRESSURE-CHECK HYSTERESIS',
         bits: 16, signed: false, units: '°KW', scaling: divideBy(10),
         description: {

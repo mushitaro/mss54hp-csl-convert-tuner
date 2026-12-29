@@ -7,14 +7,14 @@ import {
 } from '@/lib/material/ownFile';
 
 /**
- * What CALIBRATION shows when this device holds no definitions: what is missing, where its author
+ * What the app (DefinitionsGate) and CALIBRATION show when this device holds no definitions: what is missing, where its author
  * publishes it, and the one control that sets it.
  *
  * The link opens the author's page and nothing is fetched here (lib/material/ownFile.ts says why).
  */
 const TEXT = {
     ja: {
-        need: 'パラメータの一覧を開くには、CSL 0401 の定義ファイル（XDF v3.6）が要ります。このアプリには入っていません。',
+        need: 'DME のデータを読み書きするには、CSL 0401 の定義ファイル（XDF v3.6）が要ります。このアプリには入っていません。',
         get: 'karter16 さんのリポジトリを開く',
         then: 'ダウンロードしたファイルを SET FILE で選びます。ファイルはこの端末の中だけで読み、どこにも送りません。',
         problems: {
@@ -25,7 +25,7 @@ const TEXT = {
         failed: (m: string) => `この端末に保存できませんでした：${m}`,
     },
     en: {
-        need: 'Opening the parameter list takes the CSL 0401 definition file (XDF v3.6). This app does not include it.',
+        need: 'Reading and writing the DME’s data takes the CSL 0401 definition file (XDF v3.6). This app does not include it.',
         get: 'Open karter16’s repository',
         then: 'Choose the downloaded file with SET FILE. It is read on this device only and sent nowhere.',
         problems: {

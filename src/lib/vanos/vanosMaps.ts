@@ -1,3 +1,5 @@
+import { addressOf } from '@/lib/material/addresses';
+
 /**
  * The two VANOS target maps of a 64 KiB MSS54HP 0401 calibration image, in the angle the cams are
  * commanded and logged in (live °KW), and the target the DME's own lookup gives at an rpm and RO.
@@ -30,8 +32,8 @@ export interface VanosMap {
 }
 
 export const VANOS_MAP_LAYOUT: Record<CamName, { name: string; x: number; y: number; data: number; n: 16 }> = {
-    intake: { name: 'KF_EVAN1_SOLL', x: 0x18D0, y: 0x18F0, data: 0x1910, n: 16 },
-    exhaust: { name: 'KF_AVAN1_SOLL', x: 0x1BF6, y: 0x1C16, data: 0x1C36, n: 16 },
+    intake: { name: 'KF_EVAN1_SOLL', get x() { return addressOf('KF_EVAN1_SOLL', 'x'); }, get y() { return addressOf('KF_EVAN1_SOLL', 'y'); }, get data() { return addressOf('KF_EVAN1_SOLL', 'z'); }, n: 16 },
+    exhaust: { name: 'KF_AVAN1_SOLL', get x() { return addressOf('KF_AVAN1_SOLL', 'x'); }, get y() { return addressOf('KF_AVAN1_SOLL', 'y'); }, get data() { return addressOf('KF_AVAN1_SOLL', 'z'); }, n: 16 },
 };
 
 const u16 = (b: Uint8Array, a: number) => (b[a] << 8) | b[a + 1];

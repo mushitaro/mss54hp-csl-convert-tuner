@@ -22,3 +22,4 @@ run('node scripts/brand-preview.mjs out preview');
 run('node scripts/check-branding.mjs out preview');
 run('node scripts/inject-supporters.mjs');
 run('node scripts/gen-sw.mjs');
+run('node --experimental-strip-types --import ./scripts/ts-resolve.mjs scripts/verify-addresses.mjs --out out');
