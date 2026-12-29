@@ -1,7 +1,7 @@
 import {
     DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
     TransferProgress, DmeLinkError, CancelledCause, FastReadGuard, ServiceBlockErasedCause, ServiceInfoUnverifiedCause,
-    ServiceBlockDump, WriteOptions, WriteVerification,
+    ServiceBlockDump, WriteOptions, WriteVerification, isCancelledCause
 } from './types';
 import {
     AMBIENT_CHARGE_ADDRESS, AMBIENT_TEMP_ADDRESS, IDLE_VALVE_STATE_ADDRESS,
@@ -547,7 +547,7 @@ export class WebSerialDmeLink implements DmeLink {
                 });
             } catch (e) {
                 if (answered) refused++;
-                else if (!how.apart || (e instanceof DmeLinkError && e.cause instanceof LinkError && e.cause.code === 'lost')) throw e;
+                else if (!how.apart || isCancelledCause((e as DmeLinkError).cause) || (e instanceof DmeLinkError && e.cause instanceof LinkError && e.cause.code === 'lost')) throw e;
                 const tried = failed();
                 if (tried >= how.tries) throw e;
                 await delay((this.cable.fault ? how.steps.faultRestMs ?? BREAK_SETTLE_MS : how.steps.againAfterMs ?? RETRY_DELAY_MS) * tried);

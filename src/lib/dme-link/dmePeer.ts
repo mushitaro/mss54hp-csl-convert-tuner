@@ -56,8 +56,8 @@ export interface Asking {
     readonly whileBusy?: true;
     /**
      * Every try is a question of its own to the link, so the marker goes in front of a repeat too. For
-     * a repeat that can go out while the answer to the try before is still arriving: after a long answer,
-     * or with no pause in front of it.
+     * a repeat that can go out while the answer to the try before is still to come: after a long answer,
+     * with no pause in front of it, or when the DME is later than the pause.
      */
     readonly apart?: true;
 }
@@ -79,7 +79,7 @@ export const ONE_READ: Asking = { tries: 1, steps: asked({ clear: 'when-waiting'
  * A chunk of a bulk read. The reference Ds2MemoryReader pauses 1 s x 4 per failing chunk; escalating from
  * 300 ms reaches 3 s without making the common single glitch wait a full second.
  */
-export const BULK: Asking = { tries: 5, steps: asked({ clear: 'when-waiting', againAfterMs: RETRY_DELAY_MS, faultRestMs: BREAK_SETTLE_MS }), cancellable: true };
+export const BULK: Asking = { tries: 5, steps: asked({ clear: 'when-waiting', againAfterMs: RETRY_DELAY_MS, faultRestMs: BREAK_SETTLE_MS }), cancellable: true, apart: true };
 /**
  * Inside a log. Two tries and no pause: a sample must never block long enough to starve the poll
  * cadence, and this is a mitigation for transient glitches, not a cure for a bad line.
