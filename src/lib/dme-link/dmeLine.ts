@@ -26,6 +26,11 @@ export class DmeLine {
     programming = false;
     /** How many tries got no usable answer since this line was opened. */
     failures = 0;
+    /**
+     * The last question did not even come back from the line. The cable is off the car, or the computer or
+     * the cable stood still for a moment, and then the DME heard it all the same.
+     */
+    private stoodStill = false;
     private readonly link: Link;
 
     constructor(
@@ -68,11 +73,20 @@ export class DmeLine {
             }
             const marked = brings && !this.programming;
             const peer = how?.whileBusy ? (marked ? DME.adaptations : DME.clearing) : marked ? DME.data : DME.plain;
-            return frameOf(await this.link.read(peer, body, { tries, steps, answerMs: timeoutMs, signal }));
+            const asked = { tries, steps, answerMs: timeoutMs, signal };
+            const { stoodStill } = this;
+            this.stoodStill = false;
+            return frameOf(await this.link.read(peer, body, asked).catch((e: unknown) => {
+                // The standstill is over: what was asked during it came back, all at once, where this question or
+                // its answer was to come. That is no failure of this try, so it is made once more, behind the marker.
+                if (marked && e instanceof LinkError && stoodStill && (e.code === 'line-disturbed' && e.received || e.returned === 'other')) return this.link.read(peer, body, asked);
+                throw e;
+            }));
         } catch (e) {
             if (!(e instanceof LinkError)) throw e;
             if (e.code === 'declined') return frameOf(e.reply!);
             if (e.code !== 'cancelled') this.failures++;
+            if (e.returned === 'nothing') this.stoodStill = true;
             // A whole answer that names another place in the flash: the DME's word on this write, and the caller
             // stops on it. Sending the telegram again would be the wrong answer to it. Our own bytes coming back
             // damaged are not its word, though a stretch of them can pass for a telegram.
@@ -85,10 +99,14 @@ export class DmeLine {
         }
     }
 
-    /** Asks one thing more when an answer is still open, so that the marker in front of it closes the books. */
+    /**
+     * Asks one thing more when an answer is still open, so that the marker in front of it closes the books. After
+     * a question that did not come back it shows that the line carries again: an erase sent into a standstill
+     * would be reported as failed here and carried out in the car.
+     */
     async settle(): Promise<void> {
         const question = markerFor([])!;
-        if (this.pending && !this.programming) await this.ask(question[0], question.subarray(1), undefined, BULK);
+        if ((this.pending || this.stoodStill) && !this.programming) await this.ask(question[0], question.subarray(1), undefined, BULK);
     }
 
     /**

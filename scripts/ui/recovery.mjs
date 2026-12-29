@@ -122,6 +122,9 @@ try {
     const offered = page.locator('input[name=service-backup]');
     check('one backup is offered, and it is selected', await offered.count() === 1 && await offered.first().isChecked());
     await button(/復旧|書き戻/).last().click();
+    // Refused while the tester-present is on the wire, 70 ms of every two seconds. The dialog offers it again.
+    await page.waitForTimeout(500);
+    if (await page.getByText('Another DME operation').isVisible()) await button(/再試行/).click();
     await page.waitForFunction(() => window.simDme.b64() === window.simDme.healthy(), null, { timeout: 120_000 });
     await page.waitForFunction(k => localStorage.getItem(k) === null, MARKER, { timeout: 60_000 });
     await page.getByText('復旧完了').waitFor({ timeout: 60_000 });
