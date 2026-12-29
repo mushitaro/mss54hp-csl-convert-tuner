@@ -42,8 +42,8 @@ export { WebBleTransport, BLE_HAZARDS_PROVEN } from '@/lib/dme-link/webBleTransp
 export { WebSerialDmeLink } from '@/lib/dme-link/webSerialDmeLink';
 export { detectTransportKind, isIosPlatform } from '@/lib/dme-link/byteTransport';
 export { bluefyWouldHelp, bluefyUrl } from '@/lib/bluefy';
-export { buildDs2Frame, calculateLoginKey, Mss54HpDataTuneLayout, VanosPin } from '@/lib/dme-link/ds2';
-export { SERVICE_BLOCK_PAIR_LENGTH } from '@/lib/dme-link/flashCounter';
+export { buildDs2Frame, calculateLoginKey, Mss54HpDataTuneLayout, VanosPin } from '@/ported/ds2-tool/ds2';
+export { SERVICE_BLOCK_PAIR_LENGTH } from '@/ported/ds2-tool/flashCounter';
 `);
     try {
         await build({

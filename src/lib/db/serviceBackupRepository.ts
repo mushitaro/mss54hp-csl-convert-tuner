@@ -22,7 +22,7 @@
  */
 
 import { computeNonErasedSpans, type SeedMap } from '@/lib/dme-link/fastEntry';
-import { ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH } from '@/lib/dme-link/flashCounter';
+import { ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH } from '@/ported/ds2-tool/flashCounter';
 import { backupHoldsVin, blocksIntact } from '@/lib/dme-link/serviceRecovery';
 
 export const BACKUP_DB_NAME = 'mss54hp-tuner-backups';

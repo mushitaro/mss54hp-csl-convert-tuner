@@ -9,7 +9,7 @@
 import type { SessionBinariesRecord, SessionLogRecord, TuningSession } from '@/lib/db/schema';
 import type { LogDataPoint, VEMap } from '@/lib/types';
 import type { CalParamDef } from '@/lib/calibration/types';
-import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
+import type { AdaptationSnapshot } from '@/ported/ds2-tool/adaptationBlocks';
 import type { NotebookEntry } from '@/lib/notebook/rules';
 import { decodeRun } from '@/lib/calibration/decode';
 import { marksOf } from '@/lib/log-engine/observe';

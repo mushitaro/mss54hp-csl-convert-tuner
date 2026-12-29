@@ -4,7 +4,7 @@
  * The XDF address IS the file offset (slave 0x0000-0x7FFF, master 0x8000-0xFFFF), so nothing here
  * carries a base — see docs/ecu-logic/00-glossary.md §4 and docs/implementation-notes.md §4.
  *
- * Shaped after dme-link/blockDecoder.ts + adaptationBlocks.ts: a dumb decoder plus literal field
+ * Shaped after ported/ds2-tool/blockDecoder.ts + adaptationBlocks.ts: a dumb decoder plus literal field
  * tables. That split is already proven against DS2 payloads; this is the same split against flash.
  *
  * READ ONLY for now. Every item here is surfaced so its address and scaling can be checked against

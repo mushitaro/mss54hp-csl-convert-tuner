@@ -59,7 +59,7 @@
  * recorded drive through the same rules to say how often a cell would have counted) both use them.
  */
 
-import { VANOS_STORABLE } from '@/lib/dme-link/ds2';
+import { VANOS_STORABLE } from '@/ported/ds2-tool/ds2';
 import type { Cam } from './camCommand';
 import { mapRoAt, tableRoAt, type RoFactor } from './opening';
 

@@ -57,7 +57,7 @@ import { readRfPtKorrCurves } from '../src/lib/ve-calculator/chargeTemp.ts';
 import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
 import { readLogicPatches, bytesAsRun } from '../src/lib/binary-engine/patcher.ts';
 import { buildImage } from '../src/lib/binary-engine/buildImage.ts';
-import { analyzeDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { analyzeDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { APP_CONFIG, MAP_DIMENSIONS } from '../src/config/constants.ts';
 
 const M = {

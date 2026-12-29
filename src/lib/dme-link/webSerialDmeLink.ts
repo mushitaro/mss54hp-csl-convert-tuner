@@ -36,40 +36,44 @@ import { ByteTransport, createDmeTransport, type TransportHazard } from './byteT
 import {
     Ds2Frame, Ds2Control, Ds2ProgrammingControl, Ds2BaudRate, Ds2BaudRateSpec, Ds2SupportedBaud, ds2BaudSpecFor,
     Mss54HpDataTuneLayout, DS2_DEFAULT_ADDRESS,
-    buildDs2Frame, parseDs2Frame, frameToBytes, isPositiveResponse,
-    buildSeedRequestPayload, buildKeyPayload, isAlreadyUnlockedResponse, isSeedResponse, calculateLoginKey,
-    buildReadMemoryPayload, buildWriteMemoryPayload, parseWriteResult, describeVerifyByte,
-    TUNE_ADAPTATION_CLEAR, VANOS_ADAPTATION_CLEAR, buildClearAdaptationsPayload, classifyEchoMismatch, Ds2Status,
+    buildDs2Frame, parseDs2Frame, isPositiveResponse,
+    buildWriteMemoryPayload,
+    TUNE_ADAPTATION_CLEAR, VANOS_ADAPTATION_CLEAR, buildClearAdaptationsPayload, Ds2Status,
     programmingWriteTimeoutFor,
     Ds2EncodingChecksum, parseEncodingChecksum, faultedAreas, DATA_TUNE_CHECKSUM_BITS,
     Ds2ReadBlockSize,
     buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
-} from './ds2';
+} from '@/ported/ds2-tool/ds2';
+import {
+    SYSTEM_ADDRESS_INDEX, ZIF_LENGTH, WRITE_RESPONSE_TIMEOUT_MS, ERASE_TIMEOUT_MS, PREP_MARKER_TIMEOUT_MS,
+    loginToDme, readMemoryTelegram, assertWriteAccepted, sendProgrammingControlTelegram,
+} from '@/ported/ds2-tool/telegramSequences';
+import { classifyEchoMismatch } from './echoMismatch';
 import {
     parseSystemAddressTable, findPointer, parseAifEntries, latestPopulatedAifEntry,
     parseZifProgramNumber, detectVariantFromZif, AIF_TOTAL_LENGTH,
-} from './identity';
+} from '@/ported/ds2-tool/identity';
 import {
     STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK, EGAS_MEASUREMENT_BLOCK,
     decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock, decodeEgasMeasurementBlock,
     UB_PLAUSIBLE,
-} from './liveValueBlocks';
-import { FieldDef } from './blockDecoder';
+} from '@/ported/ds2-tool/liveValueBlocks';
+import { FieldDef } from '@/ported/ds2-tool/blockDecoder';
 import {
     AdaptationSnapshot, STANDARD_ADAPTATIONS_BLOCK, OBSERVATION_ADAPTATIONS_BLOCK, buildAdaptationSnapshot,
     minPayloadLength,
-} from './adaptationBlocks';
+} from '@/ported/ds2-tool/adaptationBlocks';
 import {
     FlashCounterInfo, ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH, CLEAR_PREP_MARKER,
     analyzeFlashCounter, extractCounterFromServiceBlock, buildResetServiceBlockImage,
     shouldWriteClearPrepMarker, hasIntactAif, FLASH_COUNTER_RESET_ENABLED, FAST_ENTRY_PREP_MARKER,
-} from './flashCounter';
+} from '@/ported/ds2-tool/flashCounter';
 import {
     type Span, type SeedMap, FAST_ENTRY_WINDOW, buildPreservationPlan, toDs2Address, planBytes,
 } from './fastEntry';
 import { vinInBlocks } from './serviceRecovery';
 import { TransferTiming, TransferTimingReport } from './transferTiming';
-import { CHECKSUM_OFFSET_WITHIN_HALF, CHECKSUM_SLOT_LENGTH } from '@/lib/checksum/dmeDataChecksum';
+import { CHECKSUM_OFFSET_WITHIN_HALF, CHECKSUM_SLOT_LENGTH } from '@/ported/ds2-tool/dmeDataChecksum';
 import { LinkEventLog, LinkEventLogSnapshot, describeEncodingChecksum } from './linkEventLog';
 
 /** The four channels only block 19 carries, which the VE profile now reads at 1/8 the sample rate
@@ -85,26 +89,7 @@ function describeExchangeBytes(controlByte: number, payload: Uint8Array): string
     return `ctrl0x${controlByte.toString(16).padStart(2, '0')}`;
 }
 
-// DS2 system-address-table pointer indices (Ds2KnownSystemAddressLengths / IdentifyService)
-//
-// MAX_TELEGRAM (21) is the DME's own statement of the largest DS2 telegram it will accept. The
-// reference tool has a decoder for it ("{value[0]} byte max DS2 telegram length") and BMW's SGBD has
-// a job named BLOCKLAENGE_MAX, but the reference NEVER CALLS ITS OWN DECODER — it logs the pointer
-// address and stops. So the 122-byte chunk everyone uses has never been checked against the number
-// the ECU publishes. Treat what we read as an upper bound to probe toward, not as permission: nobody
-// has confirmed this interpretation on a car, which is exactly why we are reading it.
-const SYSTEM_ADDRESS_INDEX = { DIF: 15, ZIF_BACKUP: 16, BRIF: 18, ZIF: 19, AIF: 20, MAX_TELEGRAM: 21 } as const;
-const ZIF_LENGTH = 78;
-
 const RESPONSE_TIMEOUT_MS = 2000;
-// Flash write responses can take much longer than reads (the DME programs cells before replying);
-// the reference uses 15s at 9600 baud (ProgrammingWriteSupport.GetProgrammingWriteTimeout).
-const WRITE_RESPONSE_TIMEOUT_MS = 15000;
-const ERASE_TIMEOUT_MS = 65000;
-// The first write into the service block wakes something slow in the DME: the reference allows the
-// master prepare marker 30 s where every other data write gets 15 (ClearFlashCounterExecutor).
-// Applied to both processors here — a timeout that is too generous only delays a failure.
-const PREP_MARKER_TIMEOUT_MS = 30000;
 const CHUNK_RETRY_ATTEMPTS = 5;
 // Base pause between bulk-read chunk attempts, multiplied by the attempt number (see
 // readMemoryChunkWithRetry). The reference Ds2MemoryReader uses a flat 1 s x 4 = 4 s of settling per
@@ -691,13 +676,7 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     private async login(accessLevel = 5): Promise<void> {
-        const seedFrame = await this.exchange(Ds2Control.REQUEST_LOGIN_SEED, buildSeedRequestPayload(accessLevel));
-        if (isAlreadyUnlockedResponse(seedFrame)) return;
-        if (!isSeedResponse(seedFrame)) throw new DmeLinkError('Unexpected login seed response from DME');
-
-        const key = calculateLoginKey(accessLevel, frameToBytes(seedFrame));
-        const keyFrame = await this.exchange(Ds2Control.SEND_LOGIN_KEY, buildKeyPayload(key));
-        if (!isPositiveResponse(keyFrame)) throw new DmeLinkError('DME rejected the login key');
+        await loginToDme((control, payload) => this.exchange(control, payload), accessLevel);
     }
 
     /**
@@ -855,12 +834,7 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     private async readMemoryChunk(segment: number, address: number, count: number): Promise<Uint8Array> {
-        const frame = await this.exchange(Ds2Control.READ_MEMORY, buildReadMemoryPayload(segment, address, count));
-        if (!isPositiveResponse(frame)) throw new DmeLinkError(`Memory read at 0x${address.toString(16)} rejected by DME`);
-        if (frame.payload.length !== count) {
-            throw new DmeLinkError(`Memory read at 0x${address.toString(16)} returned ${frame.payload.length} bytes, expected ${count}`);
-        }
-        return frame.payload;
+        return readMemoryTelegram((control, payload) => this.exchange(control, payload), segment, address, count);
     }
 
     /** Retries a chunk read up to CHUNK_RETRY_ATTEMPTS times, purging the transport between attempts
@@ -955,47 +929,16 @@ export class WebSerialDmeLink implements DmeLink {
      * Everything below this line runs on a telegram that round-tripped, and is NEVER retried.
      */
     private async writeMemoryChunk(address: number, data: Uint8Array, timeoutMs = WRITE_RESPONSE_TIMEOUT_MS): Promise<void> {
-        const frame = await this.writeChunkTelegramWithRetry(address, data, timeoutMs);
-        if (!isPositiveResponse(frame)) throw new DmeLinkError(`Memory write at 0x${address.toString(16)} rejected by DME`);
-        const result = parseWriteResult(frame);
-        if (!result) throw new DmeLinkError(`Memory write at 0x${address.toString(16)} returned no verify data`);
-        if (result.segment !== Ds2ProgrammingControl.WriteSegment) {
-            throw new DmeLinkError(`Memory write at 0x${address.toString(16)} returned segment 0x${result.segment.toString(16)}, expected 0x02`);
-        }
-        if (result.nextAddress24 !== address + data.length) {
-            throw new DmeLinkError(`Memory write at 0x${address.toString(16)} returned next address 0x${result.nextAddress24.toString(16)}, expected 0x${(address + data.length).toString(16)}`);
-        }
-        if (result.writtenCount !== data.length) {
-            throw new DmeLinkError(`Memory write at 0x${address.toString(16)} wrote ${result.writtenCount} bytes, expected ${data.length} — ${describeVerifyByte(result.verifyByte)}`);
-        }
-        if (result.verifyByte !== 1) {
-            throw new DmeLinkError(`Memory write at 0x${address.toString(16)} failed: ${describeVerifyByte(result.verifyByte)}`);
-        }
+        assertWriteAccepted(await this.writeChunkTelegramWithRetry(address, data, timeoutMs), address, data.length);
     }
 
-    /**
-     * Sends a programming control command (prepare/erase/finalize) — a WriteMemory with an empty
-     * body at a control segment/address. Validates the verify byte when required (1 = OK,
-     * 8 = "data programming session active" is also accepted for control commands). An empty
-     * response payload is a legitimate positive acknowledgement.
-     */
+    /** Prepare, erase and finalize. The erase hazard is asked about here, before the telegram exists. */
     private async sendProgrammingControl(segment: number, address: number, timeoutMs: number, requireProgrammingOk: boolean): Promise<void> {
         this.assertAllowed('erase');
-        const frame = await this.exchange(
-            Ds2Control.WRITE_MEMORY,
-            buildWriteMemoryPayload(segment, address, new Uint8Array(0)),
-            timeoutMs,
+        await sendProgrammingControlTelegram(
+            (control, payload, timeout) => this.exchange(control, payload, timeout),
+            segment, address, timeoutMs, requireProgrammingOk,
         );
-        if (!isPositiveResponse(frame)) throw new DmeLinkError(`Programming control (segment 0x${segment.toString(16)}) rejected by DME`);
-        const result = parseWriteResult(frame);
-        if (result) {
-            if (result.segment !== segment) {
-                throw new DmeLinkError(`Programming control returned segment 0x${result.segment.toString(16)}, expected 0x${segment.toString(16)}`);
-            }
-            if (requireProgrammingOk && result.verifyByte !== 1 && result.verifyByte !== 8) {
-                throw new DmeLinkError(`Programming control (segment 0x${segment.toString(16)}) failed: ${describeVerifyByte(result.verifyByte)}`);
-            }
-        }
     }
 
 

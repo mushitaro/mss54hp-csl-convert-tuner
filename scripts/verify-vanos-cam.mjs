@@ -38,10 +38,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeStandardMeasurementBlock } from '../src/lib/dme-link/liveValueBlocks.ts';
+import { decodeStandardMeasurementBlock } from '../src/ported/ds2-tool/liveValueBlocks.ts';
 import {
     VanosPin, VANOS_CMD_MIN_DEG, VANOS_CMD_MAX_DEG, buildVanosTargetPayload, describeVanosAck, VanosAckCode,
-} from '../src/lib/dme-link/ds2.ts';
+} from '../src/ported/ds2-tool/ds2.ts';
 import {
     camStateOf, judgeArrival, judgeReturn, planRamp, isStorable, stopCondition, VANOS_ST_DS2_OVERRIDE,
 } from '../src/lib/vanos/camCommand.ts';

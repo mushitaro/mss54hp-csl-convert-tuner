@@ -165,8 +165,8 @@ import {
 import { useBuildLabel, useIsPreviewBuild, usePreviewSurfaces } from '@/lib/build-variant';
 import { TuningSession, TuneSettings } from '@/lib/db/schema';
 import { AdaptationSnapshot, FlashCounterInfo } from '@/lib/dme-link/types';
-import { ServiceBlockLayout, classifyFlashCounter } from '@/lib/dme-link/flashCounter';
-import { TUNE_ADAPTATION_CLEAR, Ds2SupportedBaud } from '@/lib/dme-link/ds2';
+import { ServiceBlockLayout, classifyFlashCounter } from '@/ported/ds2-tool/flashCounter';
+import { TUNE_ADAPTATION_CLEAR, Ds2SupportedBaud } from '@/ported/ds2-tool/ds2';
 import { saveServiceBackup, loadAllServiceBackups, loadServiceBackup } from '@/lib/db/serviceBackupRepository';
 import { describeCandidate, refuseRestore, vinReadable, type RestoreTarget } from '@/lib/dme-link/serviceRecovery';
 import { discardLiveRun, findRecoverableRun, loadLiveRunPoints } from '@/lib/db/liveRunRepository';

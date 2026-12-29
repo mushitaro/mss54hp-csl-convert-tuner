@@ -9,7 +9,7 @@ import { SimDme, healthyPair, virtualTime, AIF_POINTER } from './sim/sim-dme.mjs
 import { WebSerialDmeLink } from '../src/lib/dme-link/webSerialDmeLink.ts';
 import { computeNonErasedSpans } from '../src/lib/dme-link/fastEntry.ts';
 import { isCancelledCause, isServiceInfoUnverifiedCause } from '../src/lib/dme-link/types.ts';
-import { ServiceBlockLayout } from '../src/lib/dme-link/flashCounter.ts';
+import { ServiceBlockLayout } from '../src/ported/ds2-tool/flashCounter.ts';
 
 virtualTime();
 

@@ -1,8 +1,8 @@
-import { AdaptationSnapshot } from './adaptationBlocks';
+import { AdaptationSnapshot } from '@/ported/ds2-tool/adaptationBlocks';
 import type { SpotWindow } from './spotCheck';
-import { FlashCounterInfo } from './flashCounter';
+import { FlashCounterInfo } from '@/ported/ds2-tool/flashCounter';
 import { ServiceBlockPointers } from './serviceBlockReport';
-import type { Ds2EncodingChecksum, Ds2SupportedBaud, VanosAck, VanosPinValue } from './ds2';
+import type { Ds2EncodingChecksum, Ds2SupportedBaud, VanosAck, VanosPinValue } from '@/ported/ds2-tool/ds2';
 import type { SeedMap } from './fastEntry';
 import type { LinkEventLogSnapshot } from './linkEventLog';
 import type { TransportHazard } from './byteTransport';

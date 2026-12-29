@@ -3,7 +3,7 @@ import type { LogDataPoint, VEMap, LogFilterConfig, InterpolationPoint } from '@
 // `import type`, deliberately: Node's type stripping cannot tell a type-only named import from a
 // value one, and the verify scripts load this module through the import graph. Same reason as
 // rfKorrTuner.ts:3 and adaptationBlocks.ts:14.
-import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
+import type { AdaptationSnapshot } from '@/ported/ds2-tool/adaptationBlocks';
 import type { EgasMeasurement, InertiaSample, IdleSample } from '@/lib/dme-link/types';
 import type { LlsSample } from '@/lib/lls/fromLog';
 import type { PlannedAxis, PlannedCell } from '@/lib/vanos/change';

@@ -1341,7 +1341,7 @@ Cheapest discriminator first:
 ## 13. Flash counter (read + reset)
 
 Ported from the reference `DmeFlashCounter.cs` and `ClearFlashCounterExecutor.cs`. Pure logic lives
-in `src/lib/dme-link/flashCounter.ts`; the DS2 work is in `webSerialDmeLink.ts`.
+in `src/ported/ds2-tool/flashCounter.ts`; the DS2 work is in `webSerialDmeLink.ts`.
 
 ### Where it lives
 

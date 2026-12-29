@@ -16,7 +16,7 @@ import {
     CORE_ONLY_VISIBILITY, REQUIRED_FIELD_GROUPS, isLastOfRequiredGroup, FIELD_GROUPS, fieldsIn,
     fieldValueKey, describeField,
 } from '../src/lib/field-registry/registry.ts';
-import { STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK } from '../src/lib/dme-link/liveValueBlocks.ts';
+import { STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK } from '../src/ported/ds2-tool/liveValueBlocks.ts';
 
 let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };

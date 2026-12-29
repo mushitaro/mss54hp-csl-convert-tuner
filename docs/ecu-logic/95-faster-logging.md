@@ -98,6 +98,6 @@ thread 287069 p9–p18 および journal p20–p25）。未公開で、Community
 | 何を | どこ |
 |---|---|
 | DS2 ハンドラの位置と形 | `90-sources.md` の逆コンパイル出力一覧（master `0x030B84`） |
-| このツールが書ける範囲 | `src/lib/dme-link/ds2.ts` `Mss54HpDataTuneLayout`、`webSerialDmeLink.writePartialBinInner` の長さ拒否 |
+| このツールが書ける範囲 | `src/ported/ds2-tool/ds2.ts` `Mss54HpDataTuneLayout`、`webSerialDmeLink.writePartialBinInner` の長さ拒否 |
 | 交換 1 回の内訳 | セッション #904 の per-exchange トレース（D1 `diagnostics`） |
 | CAN 100 Hz の存在 | `90-sources.md` の一次資料表（thread 287069 / 343444） |

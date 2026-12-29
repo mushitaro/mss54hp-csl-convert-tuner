@@ -11,7 +11,7 @@
  * What it does NOT know, and must not be read as evidence of: what a real DME does after its cable
  * or its supply goes away part-way. `cutAt` only stops answering; the flash keeps what it had.
  */
-import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/lib/dme-link/ds2.ts';
+import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/ported/ds2-tool/ds2.ts';
 
 const ADDRESS = 0x12;
 export const AIF_POINTER = 0x001D50;

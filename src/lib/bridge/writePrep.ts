@@ -15,7 +15,7 @@
  */
 import { camsToWrite, type WriteCell } from '@/lib/vanos/writePick';
 import type { ChangePlan } from '@/lib/vanos/change';
-import type { AdaptationSnapshot } from '@/lib/dme-link/adaptationBlocks';
+import type { AdaptationSnapshot } from '@/ported/ds2-tool/adaptationBlocks';
 
 export type PatchId = 'patch' | 'wot_th';
 

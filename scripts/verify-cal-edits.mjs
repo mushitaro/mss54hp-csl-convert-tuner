@@ -22,7 +22,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { BinaryPatcher } from '../src/lib/binary-engine/patcher.ts';
-import { analyzeDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { analyzeDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { buildCatalog } from '../src/lib/calibration/catalog.ts';
 import { decodeParam } from '../src/lib/calibration/decode.ts';
 import {

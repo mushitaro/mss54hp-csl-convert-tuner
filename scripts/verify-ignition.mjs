@@ -24,7 +24,7 @@
  */
 import {
     OPERATING_MEASUREMENTS_BLOCK, decodeOperatingMeasurementsBlock, IGNITION_ANGLE_KEYS,
-} from '../src/lib/dme-link/liveValueBlocks.ts';
+} from '../src/ported/ds2-tool/liveValueBlocks.ts';
 import { decodeKnockAge, ignitionFromBlock19 } from '../src/lib/dme-link/slowLane.ts';
 import {
     KNOCK_AGE_RAM_READ, KNOCK_AGE_SATURATED, Mss54HpRamWindows, isRamReadInRange,

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Fingerprint } from 'lucide-react';
 import { DmeIdentity } from '@/lib/dme-link/types';
-import { ServiceBlockLayout, LOW_SLOT_WARNING_THRESHOLD } from '@/lib/dme-link/flashCounter';
+import { ServiceBlockLayout, LOW_SLOT_WARNING_THRESHOLD } from '@/ported/ds2-tool/flashCounter';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import { DialogFrame } from './DialogFrame';
 

@@ -11,7 +11,7 @@ import {
     Mss54HpRamSignals, P_UMG_BYTE_OFFSET_MBAR, P_UMG_ED_SUBSTITUTING, TAN_OFFSET_C, decodeRamSignal,
     type RamSignal,
 } from './ramMap';
-import { IGNITION_ANGLE_KEYS } from './liveValueBlocks';
+import { IGNITION_ANGLE_KEYS } from '@/ported/ds2-tool/liveValueBlocks';
 
 /**
  * The channels a VE sample carries forward between slow-lane reads.

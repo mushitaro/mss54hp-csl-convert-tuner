@@ -9,7 +9,7 @@ import {
     FAST_ENTRY_WINDOW, ALWAYS_LIVE, computeNonErasedSpans, clipToWindow, mergeSpans,
     buildPreservationPlan, toDs2Address, planBytes,
 } from '../src/lib/dme-link/fastEntry.ts';
-import { ServiceBlockLayout } from '../src/lib/dme-link/flashCounter.ts';
+import { ServiceBlockLayout } from '../src/ported/ds2-tool/flashCounter.ts';
 
 let fails = 0;
 const check = (n, c, d) => { console.log('  ' + (c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : ' — ' + d)); if (!c) fails++; };

@@ -32,7 +32,7 @@
  * keep-alive, a command, and the datalog's own polling while a record runs (`pollingHolds`). 2.5 s
  * without traffic ends it, and with it the override; ending the diagnostic mode ends it at once.
  */
-import { describeVanosAck, VanosPin } from '../../src/lib/dme-link/ds2.ts';
+import { describeVanosAck, VanosPin } from '../../src/ported/ds2-tool/ds2.ts';
 import { readVanosMap, vanosMapTarget } from '../../src/lib/vanos/vanosMaps.ts';
 import { readRfGrid } from '../../src/lib/vanos/change.ts';
 import { ONE_OPENING, factorAt, readRoFactor } from '../../src/lib/vanos/opening.ts';

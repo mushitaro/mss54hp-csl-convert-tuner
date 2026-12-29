@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Gauge, Loader2, AlertTriangle, LifeBuoy } from 'lucide-react';
-import { FlashCounterInfo, FlashCounterRegion, ServiceBlockLayout, LOW_SLOT_WARNING_THRESHOLD, FLASH_COUNTER_RESET_ENABLED } from '@/lib/dme-link/flashCounter';
+import { FlashCounterInfo, FlashCounterRegion, ServiceBlockLayout, LOW_SLOT_WARNING_THRESHOLD, FLASH_COUNTER_RESET_ENABLED } from '@/ported/ds2-tool/flashCounter';
 import { TransferPhase, DmeErrorKind } from '@/lib/dme-link/types';
 import { FlashCounterOutcome } from '@/hooks/useDmeLink';
 import { ServiceBlockReport, formatServiceBlockReport } from '@/lib/dme-link/serviceBlockReport';

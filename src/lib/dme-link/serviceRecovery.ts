@@ -16,8 +16,8 @@
  *
  * Pure: no storage, no link, no React. verify:service-recovery drives it directly.
  */
-import { SERVICE_BLOCK_PAIR_LENGTH, ServiceBlockLayout, extractCounterFromServiceBlock, analyzeFlashCounter } from './flashCounter';
-import { parseAifEntries, AIF_TOTAL_LENGTH } from './identity';
+import { SERVICE_BLOCK_PAIR_LENGTH, ServiceBlockLayout, extractCounterFromServiceBlock, analyzeFlashCounter } from '@/ported/ds2-tool/flashCounter';
+import { parseAifEntries, AIF_TOTAL_LENGTH } from '@/ported/ds2-tool/identity';
 
 /** Last characters of the VIN the owner has to supply. Seven is the serial part, the one that
  *  differs between two cars of the same model and year. */

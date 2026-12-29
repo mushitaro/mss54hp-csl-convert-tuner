@@ -8,18 +8,18 @@ import {
     LLS_AIR_RAM_READ, LLS_INTEGRATOR_RAM_READ, LLS_DUTY_RAM_READ, KNOCK_AGE_RAM_READ,
     KNOCK_SUM_RAM_READ, MANIFOLD_AIR_RAM_READ, IDLE_VANOS_RAM_READ,
 } from './ramMap';
-import { IGNITION_ANGLE_KEYS } from './liveValueBlocks';
+import { IGNITION_ANGLE_KEYS } from '@/ported/ds2-tool/liveValueBlocks';
 import {
     AdaptationSnapshot, AdaptationReading, AdaptationFieldDef,
     STANDARD_ADAPTATIONS_BLOCK, OBSERVATION_ADAPTATIONS_BLOCK, isClearedByTuneReset,
-} from './adaptationBlocks';
-import { FlashCounterInfo, ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH, analyzeFlashCounter } from './flashCounter';
+} from '@/ported/ds2-tool/adaptationBlocks';
+import { FlashCounterInfo, ServiceBlockLayout, SERVICE_BLOCK_PAIR_LENGTH, analyzeFlashCounter } from '@/ported/ds2-tool/flashCounter';
 import {
     Mss54HpDataTuneLayout, Ds2EncodingChecksum, parseEncodingChecksum,
     VanosPin, VanosAckCode, buildVanosTargetPayload, describeVanosAck, type VanosAck, type VanosPinValue,
-} from './ds2';
+} from '@/ported/ds2-tool/ds2';
 import { readVanosMap, vanosMapTarget, type VanosMap } from '@/lib/vanos/vanosMaps';
-import { correctDataChecksum, readStoredChecksums } from '@/lib/checksum/dmeDataChecksum';
+import { correctDataChecksum, readStoredChecksums } from '@/ported/ds2-tool/dmeDataChecksum';
 import { MockDrive } from './mockDrive';
 import { BinaryPatcher } from '@/lib/binary-engine/patcher';
 import { MockIdleBench,

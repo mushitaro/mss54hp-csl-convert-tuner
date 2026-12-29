@@ -4,8 +4,8 @@ import { APP_CONFIG, EXPERIMENTAL_CONFIG, CSL_STOCK_WOT_THRESHOLD_MAP, TANK_VENT
     RF_KORR_GATE_FLOOR } from '@/config/constants';
 import type { VEMap } from '@/lib/types';
 import type { EcuMapDef } from '@/lib/ecu-items/types';
-import { analyzeDataChecksum, correctDataChecksum, DATA_PAIR_LENGTH } from '@/lib/checksum/dmeDataChecksum';
-import type { ChecksumSlotResult } from '@/lib/checksum/dmeDataChecksum';
+import { analyzeDataChecksum, correctDataChecksum, DATA_PAIR_LENGTH } from '@/ported/ds2-tool/dmeDataChecksum';
+import type { ChecksumSlotResult } from '@/ported/ds2-tool/dmeDataChecksum';
 import { scalingOf } from '@/lib/material/addresses';
 
 /** What `disableMapCorrection` writes, and therefore what a restore has to recognise as its own

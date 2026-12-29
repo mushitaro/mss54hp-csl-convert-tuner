@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { SimDme, healthyPair, virtualTime } from './sim-dme.mjs';
-import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/lib/dme-link/ds2.ts';
+import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/ported/ds2-tool/ds2.ts';
 import { computeNonErasedSpans } from '../../src/lib/dme-link/fastEntry.ts';
 
 /**

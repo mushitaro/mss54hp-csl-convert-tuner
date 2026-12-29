@@ -169,13 +169,14 @@ starting point there would have been nothing to build.
 most to. Three distinct bodies of work, all of them published freely:
 
 - **[MSS54 DS2 Tool](https://github.com/karter16/MSS54-DS2-Tool-Public)** — the reference
-  implementation of the DS2 protocol against this DME. The following files in this repository are
-  ports of it, and say so at the top of each file: `src/lib/dme-link/ds2.ts` (frame format, control
+  implementation of the DS2 protocol against this DME. The ports are in one folder,
+  [`src/ported/ds2-tool`](src/ported/ds2-tool/README.md), with their credit and terms, and that page lists
+  the files outside it that follow the tool in part. Chiefly: `src/ported/ds2-tool/ds2.ts` (frame format, control
   bytes, programming segments, baud-switch payloads, adaptation masks),
-  `src/lib/dme-link/flashCounter.ts` (the boot-field layout, the `K16.` prep marker, the 30-per-
+  `src/ported/ds2-tool/flashCounter.ts` (the boot-field layout, the `K16.` prep marker, the 30-per-
   processor limit), `src/lib/dme-link/webSerialDmeLink.ts` (the erase → write → verify sequence, the
   seed/key login, the service-block restore), `src/lib/dme-link/serviceBlockReport.ts`, and
-  `src/lib/dme-link/liveValueBlocks.ts`. Where this app diverges, the reason is written in a comment
+  `src/ported/ds2-tool/liveValueBlocks.ts`. Where this app diverges, the reason is written in a comment
   next to the divergence rather than left silent.
 - **`CSL_0401_Karter16_v3_6_publish.xdf`** — the TunerPro definition. Every calibration address and
   scaling in `src/lib/ecu-items/` and `src/config/constants.ts` traces back to it.

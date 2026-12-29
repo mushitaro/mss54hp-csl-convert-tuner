@@ -42,7 +42,7 @@ import {
 import {
     STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK,
     decodeStandardMeasurementBlock, decodeOperatingMeasurementsBlock,
-} from '../src/lib/dme-link/liveValueBlocks.ts';
+} from '../src/ported/ds2-tool/liveValueBlocks.ts';
 import {
     LOG_PROFILES, productionExchanges, sampleMs, exchangeMs, expectedHz, LAMBDA_SLOW_LANE_EVERY,
     LATCHED_BIT_LANE_EVERY, LAMBDA_TRUTH_GATE,

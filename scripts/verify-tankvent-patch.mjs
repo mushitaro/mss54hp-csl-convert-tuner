@@ -32,7 +32,7 @@ import { BinaryPatcher, bytesAsRun, bytesAsRecorded, patchOnImage, readLogicPatc
     from '../src/lib/binary-engine/patcher.ts';
 import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
 import { TANK_VENT_GAIN, TANK_VENT_TMOT } from '../src/config/constants.ts';
-import { analyzeDataChecksum, correctDataChecksum } from '../src/lib/checksum/dmeDataChecksum.ts';
+import { analyzeDataChecksum, correctDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { managedSpans } from '../src/lib/calibration/edits.ts';
 
 let fails = 0;
