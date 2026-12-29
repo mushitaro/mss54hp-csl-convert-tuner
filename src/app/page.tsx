@@ -68,6 +68,9 @@ import { SessionList, OriginBadge, NewFromWhich } from '@/components/SessionList
 import { SessionStorePanel } from '@/components/SessionStorePanel';
 import { reauthHref } from '@/lib/session-sync/owner-sync';
 import { useGateStatus } from '@/hooks/useGateStatus';
+import { DEFINITIONS_INCLUDED } from '@/lib/material/load';
+import { DefinitionsGate } from '@/components/calibration/DefinitionsGate';
+import { addressText } from '@/lib/material/addresses';
 import type { SaveStatus } from '@/lib/session-sync/status';
 import { describeSave, describeSync } from '@/lib/session-sync/status';
 import type { WriteVerifyMode } from '@/lib/dme-link/types';
@@ -175,7 +178,14 @@ const SPLIT_ONLY_GROW = '[@media(max-width:899px)_and_(max-height:560px)]:flex-1
  * a thing to translate.
  */
 
-export default function Home() {
+/** The published build carries no definitions and opens once this device has them. Only `next dev`
+ *  goes straight in, on the catalog in this repository. */
+export default function Page() {
+  if (DEFINITIONS_INCLUDED) return <Home />;
+  return <DefinitionsGate>{(guideDue) => <Home guideDue={guideDue} />}</DefinitionsGate>;
+}
+
+function Home({ guideDue = false }: { guideDue?: boolean }) {
   /** The manifest's explanations follow the reader; its control names never do. See manifest-text. */
   const manifestText = MANIFEST_TEXT[useDialogLang()];
   const binaryFileState = useBinaryFile();
@@ -416,7 +426,7 @@ export default function Home() {
   // アクセス時の免責事項ダイアログ。表示可否と「今後表示しない」の永続化はフックが持つ。
   const disclaimer = useDisclaimer();
   // 同意の直後に一度だけ出す「使い方」。免責は門のままにして、使い方はその外に置く。
-  const guide = useGuide();
+  const guide = useGuide(guideDue);
   // ポリシーの URL はブラウザ言語で日英を出し分ける。ヘッダーのリンクは静的 HTML に焼き込まれる
   // ため、判定はマウント後 — 理由は hooks/usePrivacyPolicyUrl.ts に書いてある。
   const privacyUrl = usePrivacyPolicyUrl();
@@ -4183,7 +4193,7 @@ export default function Home() {
              * the row that has to name it.
              */
             id: 'idle', label: 'IDLE', kind: 'toggle',
-            symbol: 'KF_LLS_TV · 0x9E10 · 13x10',
+            symbol: `KF_LLS_TV · ${addressText('KF_LLS_TV', 'z')} · 13x10`,
             checked: !!binaryFileState.tunedIdleTv,
             disabled: !idleProposal || !idleTunedCells,
             lockReason: !idleHasRows ? manifestText.idleNeedsRun
@@ -4200,7 +4210,7 @@ export default function Home() {
           },
           {
             id: 'lls', label: 'LLS', kind: 'toggle',
-            symbol: 'KF_LLS_TV · 0x9E10 · 13x10',
+            symbol: `KF_LLS_TV · ${addressText('KF_LLS_TV', 'z')} · 13x10`,
             checked: !!binaryFileState.tunedLlsTv,
             disabled: !llsEdits || !llsMovedCells,
             lockReason: !llsSummary?.rolling ? manifestText.llsNeedsRun
@@ -4240,7 +4250,7 @@ export default function Home() {
           // table cost the cold one too.
           {
             id: 'restoreve', label: 'VE', kind: 'toggle',
-            symbol: 'kf_rf_soll · 0xD356 · 24x20',
+            symbol: `kf_rf_soll · ${addressText('kf_rf_soll', 'z')} · 24x20`,
             checked: restoreVe, disabled: !binaryFileState.binaryBuffer || veTuneArmed,
             lockReason: !binaryFileState.binaryBuffer ? manifestText.restoreNeedsBinary
               : veTuneArmed ? manifestText.restoreVeLockedByTune
@@ -4254,7 +4264,7 @@ export default function Home() {
           },
           {
             id: 'restorewarmup', label: 'WARMUP', kind: 'toggle',
-            symbol: 'kf_rf_soll_kath · 0xD770 · 24x20',
+            symbol: `kf_rf_soll_kath · ${addressText('kf_rf_soll_kath', 'z')} · 24x20`,
             checked: restoreWarmup, disabled: !binaryFileState.binaryBuffer || writeWarmup,
             lockReason: !binaryFileState.binaryBuffer ? manifestText.restoreNeedsBinary
               : writeWarmup ? manifestText.restoreWarmupLockedByWrite
@@ -4268,7 +4278,7 @@ export default function Home() {
           },
           {
             id: 'wotfuel', label: 'WOT FUEL', kind: 'toggle',
-            symbol: 'KF_TI_N_RF_VL · 0x0B5A · 3x18',
+            symbol: `KF_TI_N_RF_VL · ${addressText('KF_TI_N_RF_VL', 'z')} · 3x18`,
             checked: restoreWotFuel, disabled: wotFuelDrift === null,
             // The full comparison, lambda figures and all — it is what makes 'drift!' mean
             // something. Rendered when locked, on hover otherwise.
@@ -4306,7 +4316,7 @@ export default function Home() {
           },
           {
             id: 'rfgate', label: 'RF GATE', kind: 'toggle',
-            symbol: 'kl_rf_korr_rf_min · 0xE90C · 6pt',
+            symbol: `kl_rf_korr_rf_min · ${addressText('kl_rf_korr_rf_min', 'y')} · 6pt`,
             checked: applyRfKorrGateDrop, disabled: !patchStatus,
             lockReason: !patchStatus ? manifestText.needBinary : manifestText.rfGateNote,
             status: applyRfKorrGateDrop ? '0.400' : 'OEM',
@@ -5172,7 +5182,7 @@ export default function Home() {
               belongs to. */}
           <span className={`shrink-0 ml-auto min-[900px]:ml-0 text-[9px] font-mono text-slate-500 whitespace-nowrap
             ${updateAvailable ? 'hidden min-[900px]:inline' : ''}`}>
-            V2.2.2 β
+            V2.3.0 β
           </span>
 
           <div className="hidden min-[900px]:flex flex-1 min-w-0 items-center gap-4 text-[9px] font-mono text-slate-500 whitespace-nowrap overflow-hidden ml-8 pl-8 border-l border-slate-800">

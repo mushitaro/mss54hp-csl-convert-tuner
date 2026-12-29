@@ -81,7 +81,7 @@ const TEXT = {
         limp: 'アイドル弁が非常運転でした。この run からは何も導出しません。',
         railed: '積分器がクランプに張り付いていました。権限を使い切った状態は測定値ではありません。',
         info: 'アイドル調速器の I 項 MD_LLRI が「設計上そこに座るはずの値」からどれだけ外れているかを測り、'
-            + 'その差を **KF_LLS_TV**（アイドル弁デューティ、0x9E10）に書きます。'
+            + 'その差を **KF_LLS_TV**（アイドル弁デューティ）に書きます。'
             + '車が実際にアイドルする回転数は軸のブレークポイントの間にあるので、補正は DME が補間する'
             + '各セルへ重み付きで分配されます。1 パスあたり 1 セル 3.0 % が上限。'
             + '目標がゼロでないのは K_LFR_MDADAPT_OFFSET の符号反転だからで、自車 BIN から読んでいます。\n\n'
@@ -110,7 +110,7 @@ const TEXT = {
         limp: 'The idle valve was in limp-home. Nothing is derived from this run.',
         railed: 'The integrator was parked on a clamp. Out of authority is not a measurement.',
         info: 'Measures how far the idle governor’s I term MD_LLRI sits from where it is designed to '
-            + 'rest, and writes that gap into **KF_LLS_TV** — the idle valve duty map, 0x9E10. The idle '
+            + 'rest, and writes that gap into **KF_LLS_TV** — the idle valve duty map. The idle '
             + 'this car holds sits between breakpoints, so the correction is shared across the cells '
             + 'the DME interpolates, weighted. Capped at 3.0 % per cell per pass. The target is not '
             + 'zero because it is minus K_LFR_MDADAPT_OFFSET, read from your own BIN.\n\n'

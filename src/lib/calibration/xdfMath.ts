@@ -1,4 +1,5 @@
 import type { EcuScaling } from '@/lib/ecu-items/types';
+import { divideBy, IDENTITY, minus, multiplyBy, reciprocal } from '@/lib/ecu-items/codec';
 import { rawLimits } from '@/lib/ecu-items/quantise';
 
 /**
@@ -290,4 +291,28 @@ export function buildScaling(
  *  that hold bits/signed loose rather than in an EcuNumericDef. */
 export function rawDomain(bits: 8 | 16, signed: boolean): { min: number; max: number } {
     return rawLimits({ bits, signed });
+}
+
+/** `x/n`, `x*n`, `x-n`, `n/x`, with n a number or a product of numbers. */
+const N = String.raw`\(?(-?[\d.]+(?:\*-?[\d.]+)*)\)?`;
+const SHAPES: Array<[RegExp, (n: number) => EcuScaling]> = [
+    [new RegExp(`^x/${N}$`, 'i'), divideBy],
+    [new RegExp(`^x\\*${N}$`, 'i'), multiplyBy],
+    [new RegExp(`^x-${N}$`, 'i'), minus],
+    [new RegExp(`^${N}/x$`, 'i'), reciprocal],
+];
+
+/**
+ * The scaling the calculations use. The plain shapes go through codec.ts, whose inverse is one
+ * multiplication: buildScaling's is found by probing, and its last bit can put a value that lies
+ * between two raw numbers on the other one.
+ */
+export function scalingFor(math: string, bits: 8 | 16, signed: boolean): EcuScaling | null {
+    const text = math.replace(/\s/g, '');
+    if (/^x$/i.test(text)) return IDENTITY;
+    for (const [shape, make] of SHAPES) {
+        const n = shape.exec(text)?.[1].split('*').reduce((a, b) => a * Number(b), 1);
+        if (n) return { ...make(n), math };
+    }
+    return buildScaling(math, rawDomain(bits, signed));
 }

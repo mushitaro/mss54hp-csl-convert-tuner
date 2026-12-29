@@ -6,6 +6,7 @@ import type { DecompCorpus } from '@/lib/calibration-graph/decomp';
 import { buildScaling, rawDomain } from './xdfMath';
 import type { CalAxisDef, CalParamDef, EditLock } from './types';
 import { managedSpans, SEALED_CAL_SYMBOLS } from './edits';
+import { loadGraph } from '@/lib/material/load';
 
 /**
  * The vendored graph, adapted into the calibration workbench's catalog.
@@ -239,11 +240,7 @@ let decompPromise: Promise<DecompCorpus> | null = null;
 /** Lazy singleton. First CALIBRATION activation pays the fetch+parse once. */
 export function loadCalCatalog(): Promise<IndexedCatalog> {
     if (!catalogPromise) {
-        catalogPromise = fetch('/data/calibration-graph.json')
-            .then(res => {
-                if (!res.ok) throw new Error(`calibration-graph.json: HTTP ${res.status}`);
-                return res.json() as Promise<Graph>;
-            })
+        catalogPromise = loadGraph()
             .then(buildCatalog)
             .catch(err => {
                 // A failed fetch must not poison every later open.

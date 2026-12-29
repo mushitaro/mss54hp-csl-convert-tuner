@@ -16,18 +16,19 @@ const GUIDE_VERSION = '1';
  * Storage that cannot be read or written (a private window) shows it after each agreement, the
  * same way the disclaimer fails: towards showing.
  */
-export function useGuide() {
-    const [open, setOpen] = useState(false);
+const seen = (): boolean => {
+    try {
+        return localStorage.getItem(STORAGE_KEY) === GUIDE_VERSION;
+    } catch {
+        return false; // Unreadable storage: show it.
+    }
+};
 
-    const offer = useCallback(() => {
-        let seen = false;
-        try {
-            seen = localStorage.getItem(STORAGE_KEY) === GUIDE_VERSION;
-        } catch {
-            // Unreadable storage: show it.
-        }
-        if (!seen) setOpen(true);
-    }, []);
+/** `due`: the disclaimer was agreed to before this mounted (DefinitionsGate), so offer it at once. */
+export function useGuide(due = false) {
+    const [open, setOpen] = useState(() => due && !seen());
+
+    const offer = useCallback(() => { if (!seen()) setOpen(true); }, []);
 
     const close = useCallback(() => {
         try {

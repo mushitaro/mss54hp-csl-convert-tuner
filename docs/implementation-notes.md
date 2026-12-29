@@ -102,6 +102,15 @@ src/lib/dme-link/
   webSerialDmeLink.ts   Real DME implementation (login, read, write, live polling, fast entry)
   mockDmeLink.ts        Offline simulator — mirrors the real flow incl. phases, no cable needed
   mockDrive.ts          The simulated drive the mock's telemetry comes from
+src/lib/material/
+  port.ts               One way to read data the app does not carry: sources in order, four answers.
+                        Knows no app, so another can take it unchanged. load.ts is its first user
+  ownFile.ts / store.ts The definition file a person sets (XDF v3.6, by SHA-256), kept in IndexedDB
+                        `mss54hp-tuner-material`, apart from the sessions
+  graphFromXdf.ts       Reads that file into the shape of the calibration catalog
+  addresses.ts          The only way from an item's name to its address and scaling. The rest of the
+                        source writes no address (`npm run verify:addresses`)
+  includedAddresses.ts  Generated table for `next dev` and the checks; `npm run build` leaves it out
 src/lib/log-engine/
   logProfile.ts         What a run is FOR: its exchange list, its cost, its fallback, the truth
                         gate on the RAM lambda trim
