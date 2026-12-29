@@ -34,6 +34,8 @@ jobs:
         run: npm run verify:fast-read-safety && npm run verify:service-recovery
       - name: No calibration address is written in the source
         run: npm run verify:addresses
+      - name: A session reopens to the BIN it was saved with
+        run: npm run verify:logged-on
       # Ends with the two checks of the export: no item's address beside its name, and no name,
       # address, equation or description of the whole definition in any file.
       - name: Build without the calibration definition, and check nothing of it is in there

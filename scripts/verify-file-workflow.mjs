@@ -23,7 +23,7 @@
  * inside React hooks this cannot call:
  *
  *     useBinaryFile.uploadBinary        toggles detected from the bytes (useBinaryFile.ts ~290)
- *     page.tsx asRunBuffer memo         bytesAsRun(BASE, toggles) — both readers below (page.tsx ~723)
+ *     page.tsx asRun memo               calibrationOn(BASE, toggles), both readers below (page.tsx ~900)
  *     page.tsx egtTables / lambdaLimits read from that as-run image                   (page.tsx ~743)
  *     useLogFile.parseAndSetLog         parseLogFile → processLogData                (useLogFile.ts ~164)
  *     page.tsx veCalcOptionsFor         the options object                            (page.tsx ~655)

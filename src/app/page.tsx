@@ -148,14 +148,15 @@ import { usePrivacyPolicyUrl } from '@/hooks/usePrivacyPolicyUrl';
 import { isFieldPresent } from '@/lib/field-registry/registry';
 import { LogFilterConfig, InterpolationPoint, LogDataPoint, ProcessedLog } from '@/lib/types';
 import type { VeCalcOptions } from '@/lib/ve-calculator/calculator';
-import { readEgtTables, type EgtTables } from '@/lib/ve-calculator/egtTables';
+import { type EgtTables } from '@/lib/ve-calculator/egtTables';
 import type { HighDeltaGuard } from '@/lib/ve-calculator/highDeltaGuard';
 import { withLambdaRamp } from '@/lib/log-engine/lambdaGates';
 import { readRfPtKorrCurves, type RfPtKorrCurves } from '@/lib/ve-calculator/chargeTemp';
 import { BinaryParser } from '@/lib/binary-engine/parser';
-import { bytesAsRecorded, bytesAsRun, patchOnImage, readLogicPatches, type LogicPatches } from '@/lib/binary-engine/patcher';
+import { patchOnImage, readLogicPatches, type LogicPatches } from '@/lib/binary-engine/patcher';
 import { buildImage, sameBytes } from '@/lib/binary-engine/buildImage';
 import { armedPatchesFromHistory, patchOnFlash } from '@/lib/db/flashState';
+import { calibrationOn, recordedPatches, replayVe, resolveLoggedOn } from '@/lib/ve-calculator/loggedOn';
 import { resolveCarImage, seedToggles, sessionToggles, nextStart, storedWriteRfKorr } from '@/lib/db/carImage';
 import { tuneAwaitsArm, veRingAction } from '@/lib/hub/ringAction';
 import {
@@ -898,15 +899,26 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    * here until a write takes it out — no toggle describes it any more, but it is what this car runs
    * until then.
    */
-  const asRunBuffer = useMemo(
-    () => (binaryBuffer
-      ? bytesAsRun(binaryBuffer, {
-        applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
-        applyRfKorrGateDrop: !!patchStatus?.rfKorrGateDropped,
-      })
-      : null),
-    [binaryBuffer, applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
-      patchStatus?.rfKorrGateDropped]);
+  const togglesNow = useMemo<LogicPatches>(
+    () => ({
+      applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
+      applyRfKorrGateDrop: !!patchStatus?.rfKorrGateDropped,
+    }),
+    [applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, patchStatus?.rfKorrGateDropped]);
+  /**
+   * The patches the loaded log was recorded on. Null when there is no log.
+   *
+   * The toggles describe the car only until there is a log. Moving a switch over a finished one
+   * changes the next BIN, not the drive: read off the toggles, WOT TH or K HOLD moved afterwards
+   * re-read the log on the next filter drag and on every reopen. See loggedOn.ts.
+   */
+  const [loggedOn, setLoggedOn] = useState<LogicPatches | null>(null);
+  /** The same for a run that has started and not delivered its first flush yet: until it does, the
+   *  log on screen is still the previous one, and so are its patches. */
+  const runLoggedOnRef = useRef<LogicPatches | null>(null);
+  const asRun = useMemo(
+    () => (binaryBuffer ? calibrationOn(binaryBuffer, loggedOn ?? togglesNow) : null),
+    [binaryBuffer, loggedOn, togglesNow]);
 
   /** The DME's EGT tables, read out of the bytes it was running.
    *
@@ -918,9 +930,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    *
    *  `null` when there is no binary, or when the bytes do not match what the catalog describes.
    *  Every consumer treats that as "behave as if these tables were never read". */
-  const egtTables = useMemo(
-    () => (asRunBuffer ? readEgtTables(asRunBuffer) : null),
-    [asRunBuffer]);
+  const egtTables = asRun?.egt ?? null;
 
   /**
    * `KL_RF_TAN_KORR` and `KL_RF_P_UMG_KORR` out of the same BASE, for the same reason.
@@ -946,11 +956,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
      which samples were taken at full load. During a live run the workspace already held the patched
      bytes (the post-flash reload puts them there), so the gate was inert as intended; a session
      reopened later held the unpatched BASE and the same drive was suddenly filtered through
-     thresholds the DME never ran. The toggles are in `asRunBuffer`'s dependency list for that
-     reason: arming WOT DISABLE changes what the log MEANS, not just what a later write will contain. */
-  const lambdaLimits = useMemo(
-    () => (asRunBuffer ? new BinaryParser(asRunBuffer).readLambdaLimits() : null),
-    [asRunBuffer]);
+     thresholds the DME never ran. */
+  const lambdaLimits = asRun?.limits ?? null;
 
   // Push it into the log hook so every later re-process (a filter drag, a table edit) uses the same
   // gates that produced the tune. Call sites that load a log in the same tick as a new binary pass
@@ -1019,6 +1026,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     binaryFileState.clear();
     veCalc.reset();
     logFileState.clear();
+    setLoggedOn(null);
     liveRun.reset();
     workspaceRunIdRef.current = undefined;
     setWorkspaceRun(null);
@@ -1097,13 +1105,19 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   };
 
   const handleLogUpload = async (file: File) => {
-    const processed = await logFileState.parseAndSetLog(file);
+    // The switches as they stand when the file is chosen are the app's only word on the car it was
+    // recorded on, so they are fixed to the log here, and the log is read by them rather than by
+    // whatever the previous one was recorded on.
+    const on = togglesNow;
+    const ran = binaryBuffer ? calibrationOn(binaryBuffer, on) : null;
+    const processed = await logFileState.parseAndSetLog(file, ran?.limits ?? null);
     if (processed) {
+      setLoggedOn(on);
       workspaceRunIdRef.current = crypto.randomUUID();
       setWorkspaceRun((currentSession?.logRuns ?? (currentSession?.hasLog ? 1 : 0)) + 1);
     }
     if (processed && currentMap) {
-      runCalculation(currentMap, processed);
+      runCalculation(currentMap, processed, { ...veCalcOptions, egt: ran?.egt ?? null });
       goToTab('diff'); // jump to the result only on the initial CSV load
     }
   };
@@ -1237,6 +1251,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     e.stopPropagation(); // Prevent triggering file select
     if (confirm(dialogText().clearLog)) {
       logFileState.clear();
+      setLoggedOn(null);
       veCalc.reset();
       workspaceRunIdRef.current = undefined;
       setWorkspaceRun(null);
@@ -2673,6 +2688,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // The ARMED calibration edits — the exact records the build applied. Recording the raw
     // toggle-side set instead would describe bytes the flash never carried.
     calibrationEdits: calEdits.armedEdits.length ? calEdits.armedEdits : undefined,
+    // What the log was recorded on, which the switches above no longer say once one has been moved.
+    loggedOn: logFileState.rawLogData?.length ? loggedOn ?? undefined : undefined,
     // The VANOS row as it reached the bytes: the planned cells, and the BASE they were planned on.
     vanosChange: vanosArmed && vanosChange.plan
       ? { cells: vanosChange.plan.cells, axes: vanosChange.plan.axes, baseTables: vanosChange.plan.baseTables, restore: vanosChange.restore }
@@ -2745,7 +2762,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
      * with. But it has two writers, `saveTune` and NEXT's inheritance, and neither runs for a BASE
      * armed with WRITE PATCH-ON before the first log run or for a research run stored by
      * `saveResearchRun` — and for those the flash history says what the car was given. A patch on
-     * neither record is read off the BASE (`bytesAsRecorded`), never coerced to false.
+     * neither record is read off the BASE (`recordedPatches`), never coerced to false.
      *
      * The TOGGLES are a different question — what the next write leaves in the car — and they are
      * seeded separately below (`seedToggles`): a draft's saved settings when they are newer than its
@@ -2795,8 +2812,28 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         // (replayed through the raw BASE, it rejected the very pulls the patch exists to keep), and
         // the rf_korr gate reads the floor K HOLD rewrites (replayed through the BASE, a held drive
         // was walked through the stock gate and the trim divided by enrichment never applied).
-        // A patch the record is silent on is read off the BASE — see bytesAsRecorded.
-        const asRun = bytesAsRecorded(bins.baseBinaryBuffer, armed);
+        // A patch the record is silent on is read off the BASE — see recordedPatches.
+        //
+        // And not `armed` either when a switch was moved between the drive and the save: the session
+        // says what its drive was recorded on, and one from before that is settled by its own map.
+        const optionsFor = (egt: EgtTables | null) => veCalcOptionsFor(
+          session.tuneSettings?.filterConfig ?? filterConfig,
+          egt,
+          readRfPtKorrCurves(bins.baseBinaryBuffer),
+          session.tuneSettings?.interpolationTable ?? interpolationTable,
+          ancestorHighDeltaGuard(session.id, sessionDb.sessions));
+        const on = resolveLoggedOn({
+          recorded: session.tuneSettings?.loggedOn,
+          saved: recordedPatches(bins.baseBinaryBuffer, armed),
+          storedMap: session.tuneSettings ? session.veMapSnapshot : undefined,
+          replay: (candidate) => replayVe({
+            base: bins.baseBinaryBuffer, map, log: rawLog, on: candidate, optionsFor,
+            config: session.tuneSettings?.filterConfig ?? filterConfig,
+            table: session.tuneSettings?.interpolationTable ?? interpolationTable,
+          }),
+        });
+        setLoggedOn(on);
+        const ran = calibrationOn(bins.baseBinaryBuffer, on);
         const processed = logFileState.loadRawLog(
           rawLog,
           (session.binaryFileName ?? 'session').replace(/\.bin$/i, '.csv'),
@@ -2805,19 +2842,14 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           // Explicit, for the reason the comment below gives about config and table: the effect
           // that pushes `lambdaLimits` into the hook has not run yet in this scope, so the hook
           // still holds the OUTGOING session's binary. Read them from the bytes just loaded.
-          new BinaryParser(asRun).readLambdaLimits(),
+          ran.limits,
         );
         if (processed) {
           // The STORED config and THESE bytes, not the memos — see veCalcOptionsFor. Both
           // `loadRawLog` and `loadFromBuffer` above only scheduled their state changes; this
           // scope still sees the outgoing session's settings and the previous binary. The table
           // is the one `loadRawLog` just adopted: the stored one, else the one already loaded.
-          veCalc.runCalculation(map, processed, veCalcOptionsFor(
-            session.tuneSettings?.filterConfig ?? filterConfig,
-            readEgtTables(asRun),
-            readRfPtKorrCurves(bins.baseBinaryBuffer),
-            session.tuneSettings?.interpolationTable ?? interpolationTable,
-            ancestorHighDeltaGuard(session.id, sessionDb.sessions)));
+          veCalc.runCalculation(map, processed, optionsFor(ran.egt));
           comparison.applyDefaultsAfterCalculation();
           rebuilt = true;
         }
@@ -3007,7 +3039,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         });
         if (!accept) { await discardLiveRun(run.runId).catch(() => { }); return; }
       }
-      await restoreRun(run.runId, run.sessionId);
+      await restoreRun(run.runId, run.sessionId, run.loggedOn);
     })();
     // One-shot, guarded by the ref: re-running on every sessions refresh would re-offer a run the
     // user has already answered for.
@@ -3022,7 +3054,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    * store. The recovery record is deliberately NOT cleared on success: the samples are back in
    * memory, which is exactly the fragile place they were lost from, so the net stays up until SAVE.
    */
-  const restoreRun = async (runId: string, sessionId: string) => {
+  const restoreRun = async (runId: string, sessionId: string, recordedOn?: LogicPatches) => {
     const session = sessionDb.sessions.find(s => s.id === sessionId);
     const bins = session ? await sessionDb.loadBinaries(sessionId) : null;
     if (!session || !bins) { alert(dialogText().recoverFailed); return; }
@@ -3071,8 +3103,11 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
        recovered drive would be filtered through the OUTGOING session's binary. Both gates — the
        full-load one and the rf_korr floor — from the bytes as the DME ran them, as there. A patch
        the record is silent on — every one, for a child with no settings that crashed before its
-       first SAVE — is read off the BASE, which is what that car runs (bytesAsRecorded). */
-    const asRun = bytesAsRecorded(bins.baseBinaryBuffer, armed);
+       first SAVE — is read off the BASE, which is what that car runs (recordedPatches). The run's
+       own record of the switches it started under comes before all of them. */
+    const on = recordedPatches(bins.baseBinaryBuffer, recordedOn ?? armed);
+    setLoggedOn(on);
+    const ran = calibrationOn(bins.baseBinaryBuffer, on);
     // The session's own filters when it has them — a NEXT child carries its parent's from creation,
     // and after the reload that preceded this the workspace holds only the defaults. Otherwise the
     // live ones, as before.
@@ -3080,13 +3115,13 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     const recoveredTable = session.tuneSettings?.interpolationTable;
     const processed = logFileState.loadRawLog(
       points, 'recovered-log.csv', recoveredConfig, recoveredTable,
-      new BinaryParser(asRun).readLambdaLimits());
+      ran.limits);
     if (processed) {
       // Same stale-scope reason as the archived rebuild: `loadFromBuffer` above only scheduled
       // the binary swap, so the egtTables memo still describes whatever was loaded before — and
       // `loadRawLog` only scheduled the config it adopted, so it is passed explicitly too.
       veCalc.runCalculation(map, processed,
-        veCalcOptionsFor(recoveredConfig ?? filterConfig, readEgtTables(asRun),
+        veCalcOptionsFor(recoveredConfig ?? filterConfig, ran.egt,
           readRfPtKorrCurves(bins.baseBinaryBuffer), recoveredTable ?? interpolationTable,
           ancestorHighDeltaGuard(sessionId, sessionDb.sessions)));
       comparison.applyDefaultsAfterCalculation();
@@ -3521,12 +3556,22 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    */
   const flushLiveSamples = (force: boolean, authoritative = false) => {
     const samples = [...liveSamplesRef.current];
+    let options = veCalcOptions;
+    const on = runLoggedOnRef.current;
+    if (on && samples.length > 0) {
+      // The run's first flush: from here the log on screen is this run's.
+      runLoggedOnRef.current = null;
+      const ran = binaryBuffer ? calibrationOn(binaryBuffer, on) : null;
+      setLoggedOn(on);
+      logFileState.setLambdaLimits(ran?.limits ?? null);
+      options = { ...veCalcOptions, egt: ran?.egt ?? null };
+    }
     const processed = authoritative
       ? logFileState.loadRawLog(samples, 'live-session.csv')
       : logFileState.appendRawLog(samples, 'live-session.csv');
     if (processed && currentMap) {
-      if (authoritative) veCalc.runCalculation(currentMap, processed, veCalcOptions);
-      else veCalc.appendCalculation(currentMap, processed, veCalcOptions);
+      if (authoritative) veCalc.runCalculation(currentMap, processed, options);
+      else veCalc.appendCalculation(currentMap, processed, options);
       return processed;
     }
     return null;
@@ -3812,7 +3857,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       void sessionDb.setProcess(currentSession.id, logProcess).catch(() => { /* label only */ });
     }
     finishedRef.current = false;
-    liveRun.start({ sessionId: currentSession?.id ?? null, mock: dmeLink.mockMode, exchanges });
+    runLoggedOnRef.current = togglesNow;
+    liveRun.start({ sessionId: currentSession?.id ?? null, mock: dmeLink.mockMode, exchanges, loggedOn: togglesNow });
     // LAMBDA FEEDBACK is where a run is actually read — it is the trim the log is being captured to
     // measure. It is disabled at this instant (no correctionMap, no newMap), which is exactly what
     // arming is for; the first sample's unthrottled flush releases it.
@@ -4650,6 +4696,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   const handleDiscardLog = () => {
     if (!confirm(dialogText().discardLog)) return;
     logFileState.clear();
+    setLoggedOn(null);
     veCalc.reset();
     liveRun.reset();
     // Only the run on screen goes. A run kept at START is already in the session and stays there.

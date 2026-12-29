@@ -5,6 +5,7 @@ import {
     stepPullClock, pullReading, EMPTY_PULL_CLOCK, type PullClock, type PullReading,
 } from '@/lib/log-engine/pullClock';
 import type { LogDataPoint } from '@/lib/types';
+import type { LogicPatches } from '@/lib/binary-engine/patcher';
 import type { LogExchange } from '@/lib/log-engine/logProfile';
 import { sampleRateHzFromTimes } from '@/lib/log-engine/rate';
 import { appendLiveChunk, beginLiveRun, endLiveRun } from '@/lib/db/liveRunRepository';
@@ -254,7 +255,9 @@ export function useLiveRun(input: {
      * first samples must not wait on IndexedDB. They queue up regardless — `persist` no-ops until the
      * id lands, and the queue is what it reads from, so nothing is dropped.
      */
-    const start = useCallback((run: { sessionId: string | null; mock: boolean; exchanges: LogExchange[] }) => {
+    const start = useCallback((run: {
+        sessionId: string | null; mock: boolean; exchanges: LogExchange[]; loggedOn: LogicPatches;
+    }) => {
         samplesRef.current = [];
         exchangesRef.current = run.exchanges;
         lastFlushRef.current = 0;
@@ -270,7 +273,7 @@ export function useLiveRun(input: {
         pullRef.current = EMPTY_PULL_CLOCK;
         publishReadout(EMPTY_READOUT);
         if (run.sessionId) {
-            void beginLiveRun({ sessionId: run.sessionId, mock: run.mock })
+            void beginLiveRun({ sessionId: run.sessionId, mock: run.mock, loggedOn: run.loggedOn })
                 .then(id => { runIdRef.current = id; })
                 .catch(() => { /* no recovery record; the run itself is unaffected */ });
         }
