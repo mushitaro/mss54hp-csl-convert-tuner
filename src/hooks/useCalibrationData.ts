@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { loadCalCatalog, type IndexedCatalog } from '@/lib/calibration/catalog';
+import { forgetCalCatalog, loadCalCatalog, type IndexedCatalog } from '@/lib/calibration/catalog';
+import { DefinitionsMissing } from '@/lib/material/load';
 import type { CalParamDef, CalVariant } from '@/lib/calibration/types';
 import { compareCatalog, createDecodeCache, type DecodedParam, type DecodedRun } from '@/lib/calibration/decode';
 import { runDeltaStats, type CalEditSet } from '@/lib/calibration/edits';
@@ -33,6 +34,8 @@ export function useCalibrationData(
 ) {
     const [catalog, setCatalog] = useState<IndexedCatalog | null>(null);
     const [catalogError, setCatalogError] = useState<string | null>(null);
+    /** This device has no definitions: the tab offers to set the file, not to try again. */
+    const [catalogMissing, setCatalogMissing] = useState(false);
     /** Bumped by retryCatalog — the effect's guard would otherwise never re-run
      *  while the tab stays active, pinning one transient fetch failure forever. */
     const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -41,14 +44,25 @@ export function useCalibrationData(
         if (!active || catalog) return;
         let cancelled = false;
         loadCalCatalog()
-            .then(cat => { if (!cancelled) { setCatalog(cat); setCatalogError(null); } })
-            .catch((err: unknown) => { if (!cancelled) setCatalogError(String(err)); });
+            .then(cat => { if (!cancelled) { setCatalog(cat); setCatalogError(null); setCatalogMissing(false); } })
+            .catch((err: unknown) => {
+                if (cancelled) return;
+                if (err instanceof DefinitionsMissing) setCatalogMissing(true);
+                else setCatalogError(String(err));
+            });
         return () => { cancelled = true; };
     }, [active, catalog, catalogAttempt]);
 
     const retryCatalog = () => {
         setCatalogError(null);
         setCatalogAttempt(n => n + 1);
+    };
+
+    /** The definitions on this device have just been set or replaced. */
+    const definitionsChanged = () => {
+        forgetCalCatalog();
+        setCatalog(null);
+        retryCatalog();
     };
 
     /** One cache across every image on screen: it is keyed by buffer identity,
@@ -92,7 +106,7 @@ export function useCalibrationData(
     );
 
     return {
-        catalog, catalogError, retryCatalog,
+        catalog, catalogError, catalogMissing, retryCatalog, definitionsChanged,
         paramOf, runOf, variantAvailable, variantBuffer,
     };
 }

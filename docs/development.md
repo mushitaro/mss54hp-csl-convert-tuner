@@ -55,3 +55,24 @@ who has not signed in: SYNC asks for a sign-in and nothing is sent. `npm run gat
 checks that the gate is the canonical copy from tsunagi-m3, and `npm run check:public-tree` that
 nothing tracked is something a public repository must not hold; `npm run hooks:install` runs the
 latter before every commit.
+
+### The calibration definitions, and a build without them
+
+CALIBRATION reads 2,529 parameters: names, addresses, scalings and descriptions. The ordinary builds
+carry them in `public/data/calibration-*.json`. `npm run build:external` makes the ACW build without
+those two files, and then `src/lib/material/load.ts` looks on the device, in this order:
+
+1. **The account's own copy.** `/api/definitions` answers only the accounts named in the Pages secret
+   `DEFINITION_OWNERS` (ids separated by commas); every other account gets a 404. An ordinary build
+   signed in to a named account stores what it carries, and each of that account's devices keeps the
+   result in IndexedDB, so it opens with no signal and nobody presses anything.
+2. **The file the person set.** The CALIBRATION tab links to the author's repository and takes the
+   downloaded XDF. The app does not fetch it, and does not send it anywhere. Only v3.6 opens: a
+   different edition may put a different meaning at the same address.
+
+The table comes from `migrations/0010_definitions.sql`. An XDF has the parameters but not the
+functions, RAM variables and links between them, so those stay empty for a set file.
+
+`npm run verify:material` covers all of this with a made-up XDF; `MATERIAL_XDF=<the file>` adds the
+comparison of the real one with the shipped catalog. The published ACW build is still the ordinary
+one, because addresses are also written in the code.

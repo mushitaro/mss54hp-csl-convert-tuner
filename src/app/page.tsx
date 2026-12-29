@@ -103,6 +103,7 @@ import { reauthHref } from '@/lib/session-sync/owner-sync';
 import { signedInBefore } from '@/lib/session-sync/ownerApi';
 import { lapseAction, repassGuardOpen, spendRepass } from '@/lib/session-sync/sign-in-lapse';
 import { useGateStatus } from '@/hooks/useGateStatus';
+import { useOwnDefinitions } from '@/hooks/useOwnDefinitions';
 import { useOpenLink } from '@/hooks/useOpenLink';
 import { useOpenSessions, type PublishOutcome } from '@/hooks/useOpenSessions';
 import { ChooseDialog, CodeDialog, ConsentDialog, PublishedDialog } from '@/components/open/OpenDialogs';
@@ -1677,14 +1678,19 @@ export default function Home() {
    */
   const [calCatalog, setCalCatalog] = useState<IndexedCatalog | null>(null);
   const [calCatalogLoading, setCalCatalogLoading] = useState(false);
+  /** The count of definition changes a load last failed under; null once the mode is left. A device without
+   *  definitions fails at once, and without this the effect would ask again for ever. */
+  const [calCatalogFailedAt, setCalCatalogFailedAt] = useState<number | null>(null);
+  const [definitionsVersion, setDefinitionsVersion] = useState(0);
   useEffect(() => {
-    if (logProcess !== 'LLS' || calCatalog || calCatalogLoading) return;
+    if (logProcess !== 'LLS') { setCalCatalogFailedAt(null); return; }
+    if (calCatalog || calCatalogLoading || calCatalogFailedAt === definitionsVersion) return;
     setCalCatalogLoading(true);
     loadCalCatalog()
       .then(setCalCatalog)
-      .catch(() => setCalCatalog(null))
+      .catch(() => setCalCatalogFailedAt(definitionsVersion))
       .finally(() => setCalCatalogLoading(false));
-  }, [logProcess, calCatalog, calCatalogLoading]);
+  }, [logProcess, calCatalog, calCatalogLoading, calCatalogFailedAt, definitionsVersion]);
 
   const llsTables = useMemo(() => {
     if (!binaryFileState.binaryBuffer || !calCatalog) return null;
@@ -2213,6 +2219,7 @@ export default function Home() {
     binaryBuffer, calWantedVariants, sessionDb.loadBinaries);
   const calData = useCalibrationData(
     activeTab === 'calibration', calVariants.bufferOf, calEdits.edits);
+  useOwnDefinitions(gate.state, () => { calData.definitionsChanged(); setDefinitionsVersion(n => n + 1); });
   const calWs = useCalibrationWorkspace(calData.catalog?.graph ?? null);
   /** Everything the compare bar's two selectors disagree about. */
   const calDiffEntries = useCalibrationDiff(
