@@ -125,7 +125,12 @@ export function useLogFile() {
   }, [maxWindowStart]);
 
   // Parses a new CSV file, sets raw+processed state, and returns the processed result
-  const parseAndSetLog = async (file: File): Promise<ProcessedLog | null> => {
+  const parseAndSetLog = async (
+    file: File,
+    /** The limits of the car THIS file was recorded on. The ones already held may be the previous
+     *  log's. Adopted only when the file holds a log, so a refused file leaves them alone. */
+    limits: LambdaLimits | null = lambdaLimits,
+  ): Promise<ProcessedLog | null> => {
     const text = await file.text();
     const rawData = parseLogFile(text);
 
@@ -134,8 +139,9 @@ export function useLogFile() {
       return null;
     }
 
+    publishLimits(limits);
     publishRaw(rawData);
-    const processed = processLogData(rawData, file.name, filterConfig, interpolationTable, lambdaLimits);
+    const processed = processLogData(rawData, file.name, filterConfig, interpolationTable, limits);
     publishFile(file);
     publishProcessed(processed);
     resetView();
