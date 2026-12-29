@@ -38,6 +38,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodeStandardMeasurementBlock } from '../src/lib/dme-link/liveValueBlocks.ts';
 import {
     VanosPin, VANOS_CMD_MIN_DEG, VANOS_CMD_MAX_DEG, buildVanosTargetPayload, describeVanosAck, VanosAckCode,
 } from '../src/lib/dme-link/ds2.ts';
@@ -139,6 +140,14 @@ console.log('\n-- stop conditions');
     const cmd = { intake: 40, exhaust: null };
     check('a quiet sample stops nothing', stopCondition(base, cmd, 21) === null);
     check('EGT over the ceiling', stopCondition({ ...base, exhaustTemp: 900 }, cmd, 21) === 'egt');
+    // From the bytes the DME sends, not from a number typed here: a reading that cannot go past
+    // 255 would pass the check above and never stop a drive.
+    const answer = (raw) => { const b = new Uint8Array(35); b[14] = raw; return decodeStandardMeasurementBlock(b).exhaustTemp; };
+    const every = Array.from({ length: 128 }, (_, raw) => answer(raw));
+    const stops = every.filter(t => stopCondition({ ...base, exhaustTemp: t }, cmd, 21) === 'egt');
+    check('every temperature the DME can report over 850 stops, and none at or under it',
+        stops.length === every.filter(t => t > 850).length && stops.length > 0 && Math.min(...stops) <= 866);
+    check('the reading goes past 255 and past the ceiling', every.some(t => t > 255 && t < 850) && Math.max(...every) > 1000);
     check('either bank leaner than 1.15', stopCondition({ ...base, stft2: 1.16 }, cmd, 21) === 'lean');
     check('ignition 4° or more under the reference, and not checked without one',
         stopCondition({ ...base, ignition: 16.5 }, cmd, 21) === 'ignition' && stopCondition({ ...base, ignition: 16.5 }, cmd, null) === null);
