@@ -94,6 +94,7 @@ src/lib/dme-link/
   verifyPolicy.ts       Which write-verify mode this ECU has earned
   transferTiming.ts     Per-exchange instrument: medians, per-exchange-kind breakdown, samples
   linkEventLog.ts       Phase-level narrative of the operation in flight
+  lateAnswer.ts         After a question without an answer: nothing late is taken for the next one (§3)
   byteTransport.ts      ByteTransport contract + platform detection + transport factory
   bufferedByteTransport.ts  Shared receive buffer, parked waiter, readExact (both backends)
   webSerialTransport.ts navigator.serial wrapper — desktop backend
@@ -186,6 +187,31 @@ Re-login before read and before write — the session can lapse (implemented in 
 | Normal response (read/login/identity) | 2 s |
 | Write chunk response | **15 s** (flash programming is slow to reply at 9600) |
 | Erase | 65 s |
+
+### An answer that comes late
+
+A DS2 answer does not say what was asked. Until 2026-12-29 an answer that came after the link had given up
+(2 s) could be taken for the next question's, and with a DME that answers in turn every one after it was off by
+one. On the simulated DME, with one answer 50 ms to 8 s late:
+
+| Operation | Runs | Wrong and not said, before | Now |
+|---|---|---|---|
+| READ, a complete file with blocks in the wrong place | 160 | 68 | 0 |
+| A log of 40 samples | 160 | 122 | 0 |
+| Adaptations, read twice | 160 | 60 | 0 |
+| FAST READ, the bytes read before the erase and written back | 2,560 | 178 | 0 |
+
+`lateAnswer.ts` runs only after a question went without a usable answer. In front of the next question that brings
+data back it reads the flash counter's first bytes, with a length nobody else waits for; when that length arrives,
+nothing older is on its way. FAST READ also reads its spans again after any retry, and leaves the sector alone (and
+reads at 9600) if the second pass is not clean either. Without a failure no telegram and no time changes.
+
+From the first write telegram to the end of the session nothing is added, because what the DME makes of an extra
+read there has not been seen. A write's answer names its address, and the read-backs are compared, so a mix-up there
+ends in an error. No false "verified" came out of the simulated writes, before or after.
+
+Whether a real DME is ever this late, and whether it answers in turn or drops what it hears while busy, is not
+known; both kinds are simulated. `npm run verify:late-answer`.
 
 ---
 
@@ -1529,6 +1555,47 @@ offers no Retry at all, since retrying is the one action that makes the loss per
 > dialog resumes from its `await` before React has re-rendered with the new prop value, so the prop
 > is still the previous one at that moment. This was a real bug caught in testing: the dialog landed
 > in the generic failure phase and offered Retry — precisely the wrong button.
+
+**What guards FAST READ, and what the guard may cost (2026-12-29).** Erasing and restoring the sector in
+order to read fast is the design, not a defect: see §9's *REOPENED AND ANSWERED*. The three paragraphs below
+are what stands behind it when a run is cut short. They may not slow it down (the operator's decision), and
+they do not: a fast READ is the same 591 telegrams, byte for byte, as before them, a 9600 READ the same 539,
+and an uninterrupted READ shows no new question. The one cost is keeping the bytes in this browser before the
+erase, measured at 10-24 ms with up to ten backups stored and 0.1 s with fifty (Chromium, CPU slowed 6x).
+`verify:fast-read-safety` pins both counts.
+
+**When the VIN itself is gone (2026-12-29).** The list used to be filtered by the VIN the DME reported
+at connect. A DME that lost its sector reports none, so the one car that needed its backup was offered
+an empty list. `serviceRecovery.ts` now decides, from the 16 KB still in the DME and each stored image:
+
+- a VIN still legible in either processor's block is compared, and a different one is refused;
+- with no VIN left, the other blocks that survived (ZIF, DIF, BRIF, the counter) are compared byte by
+  byte, and a contradiction is refused;
+- with nothing left to compare, the owner types the last 7 characters of the VIN. That is asked for
+  every time the VIN is unreadable, whatever else agrees.
+
+PRACTICE backups never reach a real DME, nor the reverse. The dialog shows the evidence and selects nothing.
+
+**The loss is remembered until it is disproved (2026-12-29).** Between FAST READ's erase and its verified
+restore, `serviceInfoSuspect` is set on the link and `mss54hp:service-info-unverified` in localStorage,
+so neither a page reload nor a new connection forgets it. WRITE and the counter reset refuse while it
+stands. It is cleared only by a byte-for-byte comparison or by a verified restore. One note is kept per car.
+
+**A backup is not whole because it names the car (2026-12-29).** A restore cut short can bring the VIN
+back and leave the records after it erased. While the note stands, READ therefore takes no backup and
+runs at 9600; and recovery refuses, in the list and again at the write, a backup of that car holding less
+than the one taken at the erase, which it offers first. With no note, a backup that lacks bytes another
+one of the same car holds says so, and nothing is preselected if that is the newest.
+
+**A cancel is not a loss, and a loss is not a cancel (2026-12-29).** Cancel Read is not looked at between
+the erase and the verified restore; it takes effect afterwards, with the sector already back. The hook
+tells the two apart by type (`isCancelledCause`, `isServiceInfoUnverifiedCause`), not by searching the
+message for "cancel": the failure text contained the word, so the warning was swallowed.
+
+After `npm run build`, `node scripts/ui/recovery.mjs` works the app's own screens through a restore cut short
+and the recovery from it, over a fake FTDI cable. It needs Playwright, so CI does not run it.
+`npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
+a DME that really erases. **None of it has been tried on a car.**
 
 `MockDmeLink.simulateInterruptedReset()` arms a one-shot failure just after the simulated erase, so
 the whole loop can be rehearsed offline. Nothing in the UI calls it; it exists for tests.

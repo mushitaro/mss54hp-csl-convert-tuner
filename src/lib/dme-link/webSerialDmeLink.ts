@@ -1,6 +1,6 @@
 import {
     DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
-    TransferProgress, DmeLinkError, ServiceBlockErasedCause,
+    TransferProgress, DmeLinkError, CancelledCause, FastReadGuard, ServiceBlockErasedCause, ServiceInfoUnverifiedCause,
     ServiceBlockDump, WriteOptions, WriteVerification,
 } from './types';
 import {
@@ -57,8 +57,10 @@ import {
     shouldWriteClearPrepMarker, hasIntactAif, FLASH_COUNTER_RESET_ENABLED, FAST_ENTRY_PREP_MARKER,
 } from './flashCounter';
 import {
-    type Span, type SeedMap, buildPreservationPlan, toDs2Address, planBytes,
+    type Span, type SeedMap, FAST_ENTRY_WINDOW, buildPreservationPlan, toDs2Address, planBytes,
 } from './fastEntry';
+import { vinInBlocks } from './serviceRecovery';
+import { LateAnswers } from './lateAnswer';
 import { TransferTiming, TransferTimingReport } from './transferTiming';
 import { CHECKSUM_OFFSET_WITHIN_HALF, CHECKSUM_SLOT_LENGTH } from '@/lib/checksum/dmeDataChecksum';
 import { LinkEventLog, LinkEventLogSnapshot, describeEncodingChecksum } from './linkEventLog';
@@ -172,6 +174,11 @@ const BUSY_POLL_ATTEMPTS = 13;
 // (The keep-alive cadence lives in useDmeLink, which owns the timer. The link only decides whether a
 // given tick is safe to send — see keepAlive.)
 
+/** The questions whose answer is used as data, so that another question's answer must not be taken for it. */
+const BRINGS_DATA: ReadonlySet<number> = new Set([
+    Ds2Control.READ_MEMORY, Ds2Control.READ_IO_STATUS, Ds2Control.READ_SYSTEM_ADDRESSES, Ds2Control.QUERY_ENCODING_CHECKSUM,
+]);
+
 function delay(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -235,8 +242,44 @@ function assertWriteChunkingLegal(blocks: readonly { address: number; length: nu
  */
 export class WebSerialDmeLink implements DmeLink {
     private readonly transport: ByteTransport;
+    private readonly lateAnswers: LateAnswers;
+    /**
+     * From the first write telegram until the DME has closed the session. Nothing of our own is put in
+     * between there: what the DME makes of an extra read among its write telegrams has not been seen.
+     */
+    private programming = false;
     private connected = false;
     private aborted = false;
+    /**
+     * True from the moment the Free Identifiers sector is erased until it has been read back.
+     *
+     * A cancel in there used to be honoured by the read-back that proves the VIN is home, and by the
+     * recovery's own check after it — so pressing Cancel Read at the wrong second ended with nobody
+     * having looked. The cancel is not lost: it stays latched, and the read stops at the first
+     * chunk after the sector is proven.
+     */
+    private uncancellable = false;
+    /** See DmeLink.setServiceInfoSuspect. */
+    private serviceInfoSuspect = false;
+    private fastReadGuard: FastReadGuard | null = null;
+
+    private throwIfCancelled(): void {
+        if (this.aborted && !this.uncancellable) {
+            throw new DmeLinkError('Read cancelled', { kind: 'cancelled' } satisfies CancelledCause);
+        }
+    }
+
+    setServiceInfoSuspect(suspect: boolean): void {
+        this.serviceInfoSuspect = suspect;
+    }
+
+    private refuseWhileSuspect(what: string): void {
+        if (!this.serviceInfoSuspect) return;
+        throw new DmeLinkError(
+            `${what} refused: this DME's vehicle information was erased and has not been confirmed to be back. `
+            + 'Open FLASH and recover it first.',
+            { kind: 'serviceInfoUnverified' } satisfies ServiceInfoUnverifiedCause);
+    }
     /**
      * The CommandGate this class was missing.
      *
@@ -269,6 +312,7 @@ export class WebSerialDmeLink implements DmeLink {
         // one that arrives during an operation still latches and is still honoured, because this
         // runs before `fn` rather than during it.
         this.aborted = false;
+        this.uncancellable = false;
         try { return await fn(); } finally { this.gateHeld = false; }
     }
     /**
@@ -402,8 +446,9 @@ export class WebSerialDmeLink implements DmeLink {
      * a question about VIN and PRACTICE-vs-real, and the link layer must not be the thing that
      * answers it.
      */
-    setFastRead(seed: SeedMap | null): void {
+    setFastRead(seed: SeedMap | null, guard?: FastReadGuard): void {
         this.fastEntrySeed = seed;
+        this.fastReadGuard = guard ?? null;
         this.fastReadArmed = seed !== null && this.transport.reopenIsInPlace();
     }
 
@@ -427,6 +472,7 @@ export class WebSerialDmeLink implements DmeLink {
         this.writeBaud = options?.writeBaud ?? 9600;
         this.readChunkSize = options?.readChunkSize ?? Mss54HpDataTuneLayout.readChunkSize;
         this.transport = options?.transport ?? createDmeTransport();
+        this.lateAnswers = new LateAnswers(this.transport);
     }
 
     abort(): void {
@@ -442,6 +488,7 @@ export class WebSerialDmeLink implements DmeLink {
             throw e;
         }
         this.connected = true;
+        this.programming = false;
         return this.identify();
     }
 
@@ -462,6 +509,22 @@ export class WebSerialDmeLink implements DmeLink {
      * begin() and finish()) — an instrument must never be able to change what a write does.
      */
     private async exchange(controlByte: number, payload: Uint8Array, timeoutMs = RESPONSE_TIMEOUT_MS): Promise<Ds2Frame> {
+        if (controlByte === Ds2Control.WRITE_MEMORY) this.programming = true;
+        // Only after a failure, and only in front of a question that brings data back. A baud switch, a cam
+        // target or the end of the diagnostic mode must go out whether the DME answers or not.
+        if (this.lateAnswers.pending && !this.programming && BRINGS_DATA.has(controlByte)) {
+            const thrownAway = await this.lateAnswers.clear();
+            if (thrownAway > 0) this.events.push(`LATE answer to an earlier request thrown away (${thrownAway} bytes)`);
+        }
+        try {
+            return await this.exchangeOnce(controlByte, payload, timeoutMs);
+        } catch (e) {
+            this.lateAnswers.gaveUpOn(controlByte, payload);
+            throw e;
+        }
+    }
+
+    private async exchangeOnce(controlByte: number, payload: Uint8Array, timeoutMs: number): Promise<Ds2Frame> {
         this.timing.exchangeStart(performance.now());
         // Named from the bytes about to go out, so the label can never disagree with the wire. A
         // datalog's sample is three different shapes of exchange now and one median over all of
@@ -760,7 +823,7 @@ export class WebSerialDmeLink implements DmeLink {
     private async readMemoryChunkWithRetry(segment: number, address: number, count: number): Promise<Uint8Array> {
         let lastError: unknown;
         for (let attempt = 1; attempt <= CHUNK_RETRY_ATTEMPTS; attempt++) {
-            if (this.aborted) throw new DmeLinkError('Read cancelled');
+            this.throwIfCancelled();
             try {
                 return await this.readMemoryChunk(segment, address, count);
             } catch (e) {
@@ -886,6 +949,7 @@ export class WebSerialDmeLink implements DmeLink {
                 throw new DmeLinkError(`Programming control (segment 0x${segment.toString(16)}) failed: ${describeVerifyByte(result.verifyByte)}`);
             }
         }
+        if (segment === Ds2ProgrammingControl.FinishSegment && address === 0) this.programming = false;
     }
 
 
@@ -922,13 +986,45 @@ export class WebSerialDmeLink implements DmeLink {
         // --- Phase 1: reversible ---------------------------------------------------------------
         // Live, every time. The seed supplies addresses and never bytes, so a stale map can only
         // make us preserve too much — never write yesterday's identity over today's.
-        const live: Array<{ span: Span; data: Uint8Array }> = [];
+        //
+        // These bytes are written back, and the check afterwards compares with these same bytes: a wrong
+        // one here would be proven right. So they count only from a pass in which every question got its
+        // answer the first time. A retry gives one more pass; a second one leaves the sector alone.
+        let live: Array<{ span: Span; data: Uint8Array }> = [];
         try {
-            for (const span of plan.spans) {
-                live.push({ span, data: await this.readRange(toDs2Address(span.processor, span.start), span.length) });
+            for (let pass = 1; ; pass++) {
+                const failuresBefore = this.lateAnswers.failures;
+                live = [];
+                for (const span of plan.spans) {
+                    live.push({ span, data: await this.readRange(toDs2Address(span.processor, span.start), span.length) });
+                }
+                if (this.lateAnswers.failures === failuresBefore && !this.lateAnswers.pending) break;
+                if (pass === 2) throw new Error('the line did not stay clean');
+                this.events.push('FAST READ: a question had to be repeated, reading the spans again');
             }
         } catch (e) {
             this.events.push(`FAST READ skipped: could not read the spans to preserve (${(e as Error).message})`);
+            return false;
+        }
+
+        // The sector is put back as it was read, so what was read has to be worth putting back. On a
+        // sector already damaged by an interrupted run, this whole sequence would erase what is left
+        // and then VERIFY the loss.
+        const pair = new Uint8Array(SERVICE_BLOCK_PAIR_LENGTH).fill(0xFF);
+        for (const { span, data } of live) {
+            pair.set(data, (span.processor === 'slave' ? ServiceBlockLayout.master.length : 0)
+                + span.start - FAST_ENTRY_WINDOW.start);
+        }
+        if (vinInBlocks(pair, this.pointers.aif) === null) {
+            this.events.push('FAST READ skipped: no readable VIN in the sector it would erase');
+            return false;
+        }
+        try {
+            // No guard, no erase: without one nobody has kept these bytes.
+            if (!this.fastReadGuard) throw new Error('nothing to keep the bytes with');
+            await this.fastReadGuard.beforeErase(pair.buffer);
+        } catch (e) {
+            this.events.push(`FAST READ skipped: the bytes to be erased could not be kept (${(e as Error).message})`);
             return false;
         }
 
@@ -953,6 +1049,11 @@ export class WebSerialDmeLink implements DmeLink {
             }
 
             // --- Phase 2: destructive ----------------------------------------------------------
+            // The last point a cancel can be honoured at no cost. See `uncancellable`.
+            this.throwIfCancelled();
+            // An answer still on its way could pass for the erase's.
+            if (this.lateAnswers.pending) throw new Error('an earlier answer may still be on its way');
+            this.uncancellable = true;
             await this.sendProgrammingControl(
                 Ds2ProgrammingControl.RecyclingSegment, Ds2ProgrammingControl.RecycleOnlyAddress,
                 WRITE_RESPONSE_TIMEOUT_MS, false);
@@ -1001,18 +1102,38 @@ export class WebSerialDmeLink implements DmeLink {
             finalizeSent = true;
         } catch (e) {
             if (!eraseStarted) {
+                this.uncancellable = false;
+                // Only an erase opens a session, and none was sent.
+                this.programming = false;
+                this.fastReadGuard?.afterVerified();
                 this.events.push(`FAST READ skipped before erase: ${(e as Error).message}`);
                 return false;
             }
-            await this.recoverFastEntry(live, restored, recycleOffSent, finalizeSent, e);
+            const recovered = await this.recoverFastEntry(live, restored, recycleOffSent, finalizeSent, e);
+            this.uncancellable = false;
+            // Not again on this connection, whichever way it went.
+            this.fastReadArmed = false;
+            if (recovered) {
+                this.fastReadGuard?.afterVerified();
+                throw new DmeLinkError(
+                    `Fast-entry preparation failed: ${(e as Error).message}. The vehicle information was `
+                    + 'erased, written back, and read back to confirm it is all there. Reconnect before reading again.',
+                    e);
+            }
+            this.serviceInfoSuspect = true;
             // Rethrown. Past the erase this is no longer "read slowly instead" — the sector has
             // been touched, and the operator has to know that before anything else happens.
             throw new DmeLinkError(
                 `Fast-entry preparation failed after the erase started: ${(e as Error).message}. `
-                + `The Free Identifiers sector was erased and an attempt was made to put it back. `
+                + `The Free Identifiers sector was erased and could not be confirmed to be back. `
                 + `Do not write to this DME until the service info has been inspected.`,
-                e);
+                { kind: 'serviceInfoUnverified', underlying: e } satisfies ServiceInfoUnverifiedCause);
         }
+        this.uncancellable = false;
+        this.fastReadGuard?.afterVerified();
+        // A cancel pressed during the restore stops here, with the sector proven and the rate
+        // unchanged.
+        this.throwIfCancelled();
 
         // The switch, last. Everything above is committed and verified, so a refusal costs the
         // speed and nothing else.
@@ -1056,6 +1177,10 @@ export class WebSerialDmeLink implements DmeLink {
      * Every step has its own try/catch, because this runs when something has already gone wrong and
      * the worst outcome would be an exception here masking the original one. The caller rethrows
      * that original whatever happens here.
+     *
+     * Returns whether every span was read back equal at the end AND the session was closed. That is
+     * the difference between "the read failed" and "your VIN may be gone", and it is decided by
+     * looking at the DME, not by none of the steps having thrown.
      */
     private async recoverFastEntry(
         live: Array<{ span: Span; data: Uint8Array }>,
@@ -1063,7 +1188,7 @@ export class WebSerialDmeLink implements DmeLink {
         recycleOffSent: boolean,
         finalizeSent: boolean,
         cause: unknown,
-    ): Promise<void> {
+    ): Promise<boolean> {
         this.events.push(`FAST READ recovery started after: ${(cause as Error).message}`);
         for (let i = 0; i < live.length; i++) {
             const { span, data } = live[i];
@@ -1084,6 +1209,7 @@ export class WebSerialDmeLink implements DmeLink {
                 await this.sendProgrammingControl(
                     Ds2ProgrammingControl.RecyclingSegment, Ds2ProgrammingControl.RecycleOffAddress,
                     WRITE_RESPONSE_TIMEOUT_MS, false);
+                recycleOffSent = true;
             } catch { /* the caller is about to throw with the original cause */ }
         }
         if (!finalizeSent) {
@@ -1091,9 +1217,21 @@ export class WebSerialDmeLink implements DmeLink {
                 await this.sendProgrammingControl(
                     Ds2ProgrammingControl.FinishSegment, 0,
                     WRITE_RESPONSE_TIMEOUT_MS, true);
+                finalizeSent = true;
             } catch { /* same */ }
         }
-        this.events.push('FAST READ recovery finished');
+        let verified = recycleOffSent && finalizeSent;
+        try {
+            for (const { span, data } of live) {
+                if (!verified) break;
+                verified = arraysEqual(
+                    await this.readRange(toDs2Address(span.processor, span.start), span.length), data);
+            }
+        } catch {
+            verified = false;
+        }
+        this.events.push(`FAST READ recovery finished: ${verified ? 'read back equal' : 'NOT CONFIRMED'}`);
+        return verified;
     }
 
     /**
@@ -1111,6 +1249,7 @@ export class WebSerialDmeLink implements DmeLink {
     async rebootDme(): Promise<boolean> {
         try {
             await this.exchange(Ds2Control.REBOOT, new Uint8Array(0), WRITE_RESPONSE_TIMEOUT_MS);
+            this.programming = false;
             this.events.push('DS2 reboot sent');
             return true;
         } catch (e) {
@@ -1123,7 +1262,7 @@ export class WebSerialDmeLink implements DmeLink {
         const out = new Uint8Array(length);
         let done = 0;
         while (done < length) {
-            if (this.aborted) throw new DmeLinkError('Read cancelled');
+            this.throwIfCancelled();
             const count = Math.min(this.readChunkSize, length - done);
             const chunk = await this.readMemoryChunkWithRetry(Mss54HpDataTuneLayout.readSegment, address + done, count);
             out.set(chunk, done);
@@ -1164,7 +1303,7 @@ export class WebSerialDmeLink implements DmeLink {
         // there is no seed backup for this DME or the plan cannot be built.
         let boosted = false;
         let fastReadBaud = 0;
-        if (this.fastReadArmed) {
+        if (this.fastReadArmed && !this.serviceInfoSuspect) {
             boosted = await this.enterFastReadMode();
             // Recorded separately because the line further down derives lastReadBaud from
             // `this.readBaud`, which is the rate the SELECTOR asked for and is 9600 on this path —
@@ -1305,6 +1444,7 @@ export class WebSerialDmeLink implements DmeLink {
         const bytes = new Uint8Array(buffer);
         const slaveData = bytes.subarray(0, slave.length);
         const masterData = bytes.subarray(slave.length, total);
+        this.refuseWhileSuspect('Write');
 
         // Every precondition is checked before the DME is touched at all — next to the buffer-length
         // check, not further down. Refusing after a login is harmless but pointless, and "validate,
@@ -1649,6 +1789,7 @@ export class WebSerialDmeLink implements DmeLink {
                 'slave\'s VIN/AIF/ZIF records. Reading the counter is unaffected.',
             );
         }
+        this.refuseWhileSuspect('Flash counter reset');
         const { master, slave, counterOffset } = ServiceBlockLayout;
 
         // Refresh the seed/key unlock before the protected write, exactly as READ and WRITE do, and
@@ -1774,6 +1915,7 @@ export class WebSerialDmeLink implements DmeLink {
         // Same guard as the data-area write, and for the same reason: the recycle/erase below is the
         // point of no return, and this block holds AIF/ZIF/VIN.
         assertWriteChunkingLegal([master, slave]);
+        this.uncancellable = true;
 
         onProgress?.(doneBefore, 'erasing');
         if (masterNeedsPrep) {
@@ -1916,7 +2058,7 @@ export class WebSerialDmeLink implements DmeLink {
             await this.readRange(slave.address + prepMarkerOffset, CLEAR_PREP_MARKER.length));
 
         // No bulk read phase, so the whole progress bar belongs to the write and the verify.
-        return this.programServiceBlocks(
+        const restored = await this.programServiceBlocks(
             masterPlan, slavePlan, masterNeedsPrep, slaveNeedsPrep,
             'Service block restore',
             0, 60, 40,
@@ -1927,6 +2069,9 @@ export class WebSerialDmeLink implements DmeLink {
             9600,
             onProgress,
         );
+        // Read back equal, or programServiceBlocks would have thrown.
+        this.serviceInfoSuspect = false;
+        return restored;
     }
 
     private startTime = 0;

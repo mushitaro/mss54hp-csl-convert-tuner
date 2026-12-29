@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     DmeLink, DmeIdentity, LiveMeasurement, InertiaSample, RamProbeResult, TransferPhase, AdaptationSnapshot, FlashCounterInfo,
-    DmeLinkError, DmeErrorKind, isServiceBlockErasedCause, ServiceBlockDump,
+    DmeLinkError, DmeErrorKind, isServiceBlockErasedCause, isCancelledCause, isServiceInfoUnverifiedCause, ServiceBlockDump,
+    FastReadGuard,
     WriteVerifyMode, WriteVerification, IdleSample, TransferProgress,} from '@/lib/dme-link/types';
 import { ServiceBlockReport, buildServiceBlockReport } from '@/lib/dme-link/serviceBlockReport';
 import type { SpotWindow } from '@/lib/dme-link/spotCheck';
 import { MockDmeLink } from '@/lib/dme-link/mockDmeLink';
 import { WebSerialDmeLink } from '@/lib/dme-link/webSerialDmeLink';
-import { loadFastEntrySeed, saveServiceBackup } from '@/lib/db/serviceBackupRepository';
+import { keepBeforeErase, loadFastEntrySeed, loadServiceBackup, saveServiceBackup } from '@/lib/db/serviceBackupRepository';
 import { SERVICE_BLOCK_PAIR_LENGTH, ServiceBlockLayout } from '@/lib/dme-link/flashCounter';
+import { backupHoldsVin, blocksIntact, shouldTakeFirstBackup, vinInBlocks, vinReadable } from '@/lib/dme-link/serviceRecovery';
+import { clearServiceInfoMarker, markServiceInfoUnverified, readServiceInfoMarker, readServiceInfoMarkers } from '@/lib/dme-link/serviceInfoMarker';
 import { TransportKind, detectTransportKind } from '@/lib/dme-link/byteTransport';
 import { analyzeDataChecksum, DATA_PAIR_LENGTH } from '@/lib/checksum/dmeDataChecksum';
 import { dialogText } from '@/lib/dialog-text';
@@ -260,6 +263,27 @@ export function useDmeLink() {
     const linkRef = useRef<DmeLink | null>(null);
     const pollingRef = useRef<boolean>(false);
     const lastServiceDumpRef = useRef<ServiceBlockDump | null>(null);
+    /**
+     * This DME's vehicle information was erased by FAST READ and has not been seen back.
+     *
+     * Outlives the error line, which the next operation clears, and the page itself (see
+     * serviceInfoMarker.ts). Cleared by a verified restore, or by a read that finds everything there.
+     */
+    const [serviceInfoSuspect, setServiceInfoSuspectValue] = useState(false);
+    /** The same, for callbacks that outlive the render they were built in. */
+    const serviceInfoSuspectRef = useRef(false);
+    const setServiceInfoSuspect = useCallback((suspect: boolean) => {
+        linkRef.current?.setServiceInfoSuspect?.(suspect);
+        serviceInfoSuspectRef.current = suspect;
+        setServiceInfoSuspectValue(suspect);
+    }, []);
+    /** For the link: keep the bytes, leave the note, and only then let it erase. */
+    const fastReadGuard = useCallback((vin: string): FastReadGuard => ({
+        beforeErase: async (pair) => {
+            markServiceInfoUnverified({ vin, at: await keepBeforeErase(vin, pair) });
+        },
+        afterVerified: () => clearServiceInfoMarker(vin),
+    }), []);
 
     /** Report a failure with whatever the link could say about its cause. Paired with clearError so
      *  the kind can never outlive the message it explains — a stale "electrical" next to a fresh
@@ -271,6 +295,7 @@ export function useDmeLink() {
         // the flash dialog to offer the restore instead of a retry, which for that state would be
         // the exact wrong button.
         if (isServiceBlockErasedCause(cause)) { setErrorKind('serviceBlockErased'); return; }
+        if (isServiceInfoUnverifiedCause(cause)) { setErrorKind('serviceInfoUnverified'); return; }
         const kind = (cause as EchoMismatchAnalysis | undefined)?.kind;
         setErrorKind(kind === 'electrical' || kind === 'desync' || kind === 'unclassified' ? kind : null);
     }, [setError, setErrorKind]);
@@ -355,7 +380,13 @@ export function useDmeLink() {
             setWriteBaudState(9600);
             const id = await link.connect();
             linkRef.current = link;
+            // The blocks read from whatever was connected before say nothing about this DME.
+            lastServiceDumpRef.current = null;
             setIdentity(id);
+            // A DME that reports no VIN may be the one any open note is about.
+            const suspect = !mockMode
+                && (vinReadable(id.vin) ? readServiceInfoMarker(id.vin) !== null : readServiceInfoMarkers().length > 0);
+            setServiceInfoSuspect(suspect);
             // FAST READ, armed here rather than at read time, because the seed is keyed by VIN and
             // the VIN only exists once identify() has run. A DME with no stored service-block backup
             // simply stays disarmed and reads at 9600 — the first backup is created by the flash
@@ -364,7 +395,7 @@ export function useDmeLink() {
             // reason it gates a restore, and a mock seed must never describe a real ECU.
             try {
                 const seed = mockMode ? null : await loadFastEntrySeed(id.vin, false);
-                link.setFastRead?.(seed);
+                link.setFastRead?.(suspect ? null : seed, fastReadGuard(id.vin));
                 setFastReadArmed(link.getFastReadArmed?.() ?? false);
             } catch {
                 // A seed that cannot be loaded is a slow read, not a failed connect.
@@ -386,15 +417,17 @@ export function useDmeLink() {
             if (cancelled) clearError(); else failWith(e);
             setState('disconnected');
         }
-    }, [mockMode, clearError, failWith, setState, setIdentity, settleIdle]);
+    }, [mockMode, clearError, failWith, setState, setIdentity, settleIdle, fastReadGuard, setServiceInfoSuspect]);
 
     const disconnect = useCallback(async () => {
         pollingRef.current = false;
         try { await linkRef.current?.disconnect(); } catch { }
         linkRef.current = null;
+        lastServiceDumpRef.current = null;
+        setServiceInfoSuspect(false);
         setIdentity(null);
         setState('disconnected');
-    }, [setState, setIdentity]);
+    }, [setState, setIdentity, setServiceInfoSuspect]);
 
     /**
      * Tester-present while the link is up but nothing is being asked of it.
@@ -460,24 +493,35 @@ export function useDmeLink() {
      */
     const armFastReadFromCar = useCallback(async (link: DmeLink, onProgress: TransferProgress) => {
         const snap = snapshotRef.current;
-        if (snap.mockMode || !link.setFastRead || (link.getFastReadArmed?.() ?? false)) return;
-        if (snap.transportKind !== 'web-usb-ftdi') return;
+        if (!link.setFastRead || !shouldTakeFirstBackup({
+            mock: snap.mockMode,
+            armed: link.getFastReadArmed?.() ?? false,
+            suspect: serviceInfoSuspectRef.current,
+            canBoost: snap.transportKind === 'web-usb-ftdi',
+        })) return;
         try {
             const dump = await link.readServiceBlocks(onProgress);
             const pair = new Uint8Array(SERVICE_BLOCK_PAIR_LENGTH);
             pair.set(dump.master, 0);
             pair.set(dump.slave, ServiceBlockLayout.master.length);
-            await saveServiceBackup({ at: Date.now(), vin: snap.identity?.vin, mock: false, buffer: pair.buffer });
+            const vin = snap.identity?.vin;
+            // Never file a damaged sector as this car's backup: it would be the newest one, and so
+            // the one offered when the owner needs a good one.
+            if (!vin || !backupHoldsVin(pair, vin)) return;
+            await saveServiceBackup({ at: Date.now(), vin, mock: false, buffer: pair.buffer });
             // Read back through the store rather than building the seed from `dump` here, so the
             // seed this session uses is byte-identical to the one the next connect will load. Two
             // constructions of the same thing is two places for it to drift.
-            const seed = await loadFastEntrySeed(snap.identity?.vin, false);
-            link.setFastRead(seed);
+            const seed = await loadFastEntrySeed(vin, false);
+            link.setFastRead(seed, fastReadGuard(vin));
             setFastReadArmed(link.getFastReadArmed?.() ?? false);
-        } catch {
+        } catch (e) {
             setFastReadArmed(false);
+            // A cancel during the backup is a cancel of the read. Swallowed here, the bulk read
+            // would start anyway: each link operation begins un-cancelled.
+            if (e instanceof DmeLinkError && isCancelledCause(e.cause)) throw e;
         }
-    }, []);
+    }, [fastReadGuard]);
 
     const read = useCallback(async (): Promise<ReadOutcome> => {
         if (!linkRef.current) return { ok: false, cancelled: false, error: 'Not connected to DME' };
@@ -585,8 +629,16 @@ export function useDmeLink() {
             // A user-initiated cancel is not an error — don't surface it in red. Carried out in the
             // result as well, so the caller can tell "the user pressed Cancel Read" from "the DME
             // stopped answering" without matching on the sentence a second time.
-            const cancelled = /cancel/i.test(message);
+            //
+            // From the CAUSE, not the sentence. A message that quoted a cancel ("Fast-entry
+            // preparation failed after the erase started: Read cancelled…") matched /cancel/ and was
+            // cleared like one, taking the warning not to write with it.
+            const cause = e instanceof DmeLinkError ? e.cause : undefined;
+            const cancelled = isCancelledCause(cause);
             if (cancelled) clearError(); else failWith(e);
+            if (isServiceInfoUnverifiedCause(cause)) setServiceInfoSuspect(true);
+            // The link disarms itself once it has erased and failed.
+            setFastReadArmed(readLink.getFastReadArmed?.() ?? false);
             settleIdle();
             return { ok: false, cancelled, error: message };
         } finally {
@@ -608,7 +660,7 @@ export function useDmeLink() {
         // `connect` is a real input and was missing: the 125000 path reconnects through it, and a
         // stale copy would rebuild the link with an out-of-date mockMode. The READ rate used to be
         // listed here too, for a "REFUSED" comparison that no longer reads React state — see above.
-    }, [clearError, failWith, publishLast, connect, setState, settleIdle, armFastReadFromCar]);
+    }, [clearError, failWith, publishLast, connect, setState, settleIdle, armFastReadFromCar, setServiceInfoSuspect]);
 
     // Aborts an in-progress partial-BIN read (the read() promise rejects with a cancel error,
     // which read()'s catch treats as a clean return to 'connected').
@@ -995,6 +1047,8 @@ export function useDmeLink() {
      */
     const restoreServiceBlock = useCallback(async (
         serviceBlockPair: ArrayBuffer,
+        /** The VIN the backup is filed under: whose note this restore closes. */
+        vin: string | undefined,
     ): Promise<FlashCounterInfo | null> => {
         const link = linkRef.current;
         if (!link) return null;
@@ -1004,6 +1058,8 @@ export function useDmeLink() {
         try {
             const info = await link.restoreServiceBlock(serviceBlockPair, makeThrottledProgress());
             applyFlashCounter(info);
+            setServiceInfoSuspect(false);
+            if (vin) clearServiceInfoMarker(vin);
             return info;
         } catch (e) {
             failWith(e);
@@ -1013,7 +1069,47 @@ export function useDmeLink() {
             setTransferProgress(null);
             setTransferPhase(null);
         }
-    }, [clearError, failWith, applyFlashCounter, setState, settleIdle]);
+    }, [clearError, failWith, applyFlashCounter, setState, settleIdle, setServiceInfoSuspect]);
+
+    /**
+     * Reads the blocks and settles whether anything is actually missing. Read-only.
+     *
+     * 'intact': the VIN is readable in the sector and, where a FAST READ left a note, every byte it
+     * was about to erase is still there — so the warning is withdrawn. 'damaged': look for a backup.
+     * Null when the read itself failed.
+     */
+    const checkServiceInfo = useCallback(async (): Promise<'intact' | 'damaged' | null> => {
+        const link = linkRef.current;
+        if (!link) return null;
+        clearError();
+        setState('resetting');
+        setTransferProgress(0);
+        try {
+            const dump = await link.readServiceBlocks(makeThrottledProgress());
+            lastServiceDumpRef.current = dump;
+            const pair = new Uint8Array(SERVICE_BLOCK_PAIR_LENGTH);
+            pair.set(dump.master, 0);
+            pair.set(dump.slave, dump.master.length);
+            const vin = vinInBlocks(pair, dump.pointers.aif);
+            if (vin === null) return 'damaged';
+            const marker = readServiceInfoMarker(vin);
+            if (marker) {
+                const held = await loadServiceBackup(marker.at);
+                if (!held || !blocksIntact(pair, new Uint8Array(held.buffer))) return 'damaged';
+                clearServiceInfoMarker(vin);
+            }
+            setServiceInfoSuspect(false);
+            setIdentity(prev => (prev && !vinReadable(prev.vin) ? { ...prev, vin } : prev));
+            return 'intact';
+        } catch (e) {
+            failWith(e);
+            return null;
+        } finally {
+            settleIdle();
+            setTransferProgress(null);
+            setTransferPhase(null);
+        }
+    }, [clearError, failWith, setState, settleIdle, setIdentity, setServiceInfoSuspect]);
 
     /**
      * Reads both service blocks for inspection. Read-only, but it moves 16 KB, so it publishes
@@ -1179,6 +1275,8 @@ export function useDmeLink() {
         transferPhase,
         transportKind,
         fastReadArmed,
+        serviceInfoSuspect,
+        checkServiceInfo,
         connect,
         disconnect,
         read,

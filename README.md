@@ -390,7 +390,12 @@ On success those records are byte-for-byte unchanged. If power is lost part-way,
   could only carry forward what it found.
 - **If it is interrupted, do not run the reset again.** Leave the ignition on, leave the cable in,
   **do not close the browser**, and click **FLASH** again — a **Recover** action appears that writes
-  the saved block back. Only a backup from the *same* DME is ever offered.
+  the saved block back. Only a backup from the *same* DME is offered while its VIN can be read.
+- **If the VIN itself is lost**, there is nothing left to match by, so the same dialog lists the
+  backups kept in this browser with their date, write count and how far each one agrees with the bytes
+  still in the DME. Nothing is preselected: you pick one and type the last 7 characters of the VIN from
+  the registration or the car. A backup of another car is refused, and until the information is
+  confirmed or restored the app refuses to write to the DME.
 
 ### Read the service info first — read-only
 

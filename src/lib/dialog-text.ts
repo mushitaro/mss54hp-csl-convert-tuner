@@ -297,6 +297,20 @@ const JA = {
         `バックアップ: ${a.backupVin ?? '不明'}${a.backupMock ? '（PRACTICE）' : ''}\n\n` +
         '別の車両、またはPRACTICEで取得したデータです。書き戻すと識別情報が壊れます。',
 
+    titleServiceInfo: '車両情報を確認できていません',
+    serviceInfoLost:
+        '速い読み取りの準備で DME の車両情報（VIN・書き込み履歴）を一度消したあと、元に戻せたことを確認できませんでした。\n\n' +
+        '・イグニッションを切らない\n' +
+        '・ケーブルを抜かない\n' +
+        '・DME に書き込まない（確認できるまで、このアプリは WRITE とリセットを止めます）\n\n' +
+        '消す前の内容は、この端末に保存してあります。復旧の画面で DME の中を読み直し、足りなければ書き戻せます。',
+    serviceInfoWriteRefused:
+        'この DME の車両情報（VIN・書き込み履歴）が、一度消えたあと元に戻ったかを確認できていません。\n\n' +
+        '確認か復旧が済むまで、書き込みはできません。',
+    serviceInfoNotice: '車両情報が未確認です。キーを切らず、FLASH から復旧してください。',
+    vinUnreadableNotice: 'VIN を読めません。車両情報が消えていないか、FLASH で確認できます。',
+    btnOpenRecovery: '復旧の画面を開く',
+
     flashDialogClosed:
         'フラッシュカウンターのリセット処理を終了しました。\n\n' +
         '次の手順で進めてください:\n' +
@@ -530,6 +544,20 @@ const EN: NativeDialogText = {
         `Connected DME: ${a.connectedVin ?? 'unknown'}${a.connectedMock ? ' (PRACTICE)' : ''}\n` +
         `Backup:        ${a.backupVin ?? 'unknown'}${a.backupMock ? ' (PRACTICE)' : ''}\n\n` +
         'It came from a different vehicle, or from PRACTICE. Writing it back would corrupt the identity records.',
+
+    titleServiceInfo: 'Vehicle information not confirmed',
+    serviceInfoLost:
+        'To prepare the fast read, the DME\'s vehicle information (VIN and programming history) was erased, and it could not be confirmed that it was put back.\n\n' +
+        '- Do not switch the ignition off\n' +
+        '- Do not unplug the cable\n' +
+        '- Do not write to the DME (this app holds WRITE and the reset until this is settled)\n\n' +
+        'What was erased is saved on this device. The recovery screen reads the DME again and can write back what is missing.',
+    serviceInfoWriteRefused:
+        'This DME\'s vehicle information (VIN and programming history) was erased, and it has not been confirmed that it is back.\n\n' +
+        'Nothing can be written until it has been checked or recovered.',
+    serviceInfoNotice: 'Vehicle info unconfirmed. Key stays ON; recover from FLASH.',
+    vinUnreadableNotice: 'The VIN cannot be read. FLASH can check whether the vehicle information is missing.',
+    btnOpenRecovery: 'Open recovery',
 
     flashDialogClosed:
         'The flash counter reset has finished.\n\n' +
