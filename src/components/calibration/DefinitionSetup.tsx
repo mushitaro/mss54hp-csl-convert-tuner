@@ -1,21 +1,23 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import React, { useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { useDialogLang } from '@/hooks/useDialogLang';
 import {
-    DEFINITION_SOURCE_URL, DefinitionFileError, setDefinitionFile, type DefinitionProblem,
+    DEFINITION_FILE, DEFINITION_SOURCE_URL, DefinitionFileError, setDefinitionFile, type DefinitionProblem,
 } from '@/lib/material/ownFile';
 
 /**
- * What DefinitionsGate shows when this device holds no definitions: what is missing, and the two
- * presses that set it, in order. Nothing else is said here; the details are in the README.
+ * What DefinitionsAsk shows when this device holds no definitions: the name of the file on the left, the press on the right, one rule under both, and one sentence. The rule says the state: blue under a
+ * pointer or a file being dragged, red when the last file was not the one. The whole pane takes a drop.
  *
- * The link opens the author's page for the file and nothing is fetched here (lib/material/ownFile.ts says why).
+ * The form is the family's (Skill tsunagi-m-design, DropZone; made in E46M3SMG2 /// MAPPING). Only the link is
+ * this app's own. It opens the author's page for the file and nothing is fetched here (lib/material/ownFile.ts
+ * says why).
  */
 export const DEFINITION_TEXT = {
     ja: {
-        need: 'DME のデータを読み書きするには、karter16 さんの定義ファイル（XDF v3.6）が要ります。セットは、この端末で一度だけです。',
+        need: 'DME の読み書きに要る、karter16 さんの定義ファイルです。',
         get: 'GitHub で Download する',
         problems: {
             'web-page': 'これは GitHub のページです。そのページの Download で保存したファイルを選んでください。',
@@ -25,7 +27,7 @@ export const DEFINITION_TEXT = {
         failed: (m: string) => `この端末に保存できませんでした：${m}`,
     },
     en: {
-        need: 'Reading and writing the DME’s data takes karter16’s definition file (XDF v3.6). You set it once on this device.',
+        need: 'karter16’s definition file, needed to read and write the DME.',
         get: 'Download it on GitHub',
         problems: {
             'web-page': 'This is GitHub’s page. Choose the file that Download on that page saves.',
@@ -38,7 +40,7 @@ export const DEFINITION_TEXT = {
 
 export function DefinitionSetup({ onSet }: { onSet: () => void }) {
     const t = DEFINITION_TEXT[useDialogLang()];
-    const input = useRef<HTMLInputElement>(null);
+    const [over, setOver] = useState(false);
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
 
@@ -56,34 +58,44 @@ export function DefinitionSetup({ onSet }: { onSet: () => void }) {
         }
     };
 
+    const rule = over ? 'border-blue-400' : problem ? 'border-red-400' : 'border-slate-700 hover:border-blue-400';
     return (
-        <div className="h-full overflow-y-auto flex flex-col items-center justify-center gap-5 px-6 text-center">
-            <p className="max-w-[420px] text-[11px] leading-relaxed text-slate-400">{t.need}</p>
-            {/* The arrow is the one GitHub draws on its own Download, which a wide page shows without the word. */}
-            <a
-                href={DEFINITION_SOURCE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-[44px] px-4 inline-flex items-center gap-1.5 text-[11px] text-blue-400 hover:text-blue-300 transition-colors"
-            >
-                <Download className="w-3 h-3" aria-hidden="true" /> {t.get}
-            </a>
-            <button
-                onClick={() => input.current?.click()}
-                disabled={busy}
-                className="h-[32px] px-5 rounded bg-blue-600 text-[10px] font-bold tracking-widest text-blue-100 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-                {busy ? 'READING…' : 'SET FILE'}
-            </button>
-            {/* No accept list: a phone's picker greys out a type it does not know, and .xdf is one. */}
-            <input
-                ref={input}
-                type="file"
-                className="hidden"
-                onChange={e => { void take(e.target.files?.[0]); e.target.value = ''; }}
-            />
-            {/* The height is kept while there is nothing to say, so the button does not move. */}
-            <p role="alert" className="min-h-[36px] max-w-[420px] text-[11px] leading-relaxed text-red-400">{problem}</p>
+        <div
+            onDragOver={e => { e.preventDefault(); setOver(true); }}
+            // Going onto a child also leaves the parent, and the rule would flicker.
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+            onDrop={e => { e.preventDefault(); setOver(false); if (!busy) void take(e.dataTransfer.files?.[0]); }}
+            className="h-full overflow-y-auto"
+        >
+            <div className="mx-auto min-h-full w-full max-w-[452px] px-4 flex flex-col justify-center">
+                <div className={`group relative flex h-[44px] shrink-0 items-center gap-4 border-b transition-colors focus-within:border-blue-400 ${rule}`}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-400">{DEFINITION_FILE}</span>
+                    <span className="shrink-0 text-[10px] font-bold uppercase tracking-widest text-blue-400 transition-colors group-hover:text-blue-300">
+                        {busy ? 'READING…' : 'CHOOSE .XDF'}
+                    </span>
+                    {/* No accept list: a phone's picker greys out a type it does not know, and .xdf is one. */}
+                    <input
+                        type="file"
+                        aria-label="CHOOSE .XDF"
+                        disabled={busy}
+                        onChange={e => { void take(e.target.files?.[0]); e.target.value = ''; }}
+                        className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                    />
+                </div>
+                {/* Two lines are kept whatever it says, so nothing under it moves. */}
+                <p role="status" className={`mt-3 min-h-[36px] text-[11px] leading-relaxed ${problem ? 'text-red-400' : 'text-slate-500'}`}>
+                    {problem ?? t.need}
+                </p>
+                <a
+                    href={DEFINITION_SOURCE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-[44px] items-center gap-1 self-start text-[11px] text-blue-400 transition-colors hover:text-blue-300"
+                >
+                    {t.get}
+                    <ExternalLink className="size-3" aria-hidden="true" />
+                </a>
+            </div>
         </div>
     );
 }

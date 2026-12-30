@@ -133,6 +133,8 @@ src/lib/checksum/
 src/lib/db/             IndexedDB session store (tuned BIN + paired log + live-run recovery)
 src/lib/session-sync/   The deployment's store: sessions, diagnostics, wording
 src/lib/field-registry/ Log data-channel metadata (labels/units/format/visibility)
+src/hooks/useDefinitions.ts Asks for that file at the moment something needs it (READ, a BIN, a stored
+                        session), then lets it carry on. components/calibration/DefinitionsAsk.tsx
 src/hooks/useDmeLink.ts Connection state machine, progress throttling, the link snapshot async
                         handlers read instead of a frozen prop
 src/hooks/useLiveRun.ts A datalog in progress: samples, durability, flush pacing, the readout store

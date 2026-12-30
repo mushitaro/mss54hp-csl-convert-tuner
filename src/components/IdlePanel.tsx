@@ -188,8 +188,9 @@ export const IdlePanel: React.FC<Props> = ({ samples, tables, result, pooledRuns
      * per cent, and the rows are not — they are the air the engine is asking for, in kg/h. The
      * catalog has always been unambiguous (`y.units 'kg/h'`, `values.units '%'`); the screen was not.
      */
+    const read = tables !== null; // Its address is only known once an image could be read.
     const axes = useMemo(() => {
-        const def = findEcuItem('KF_LLS_TV');
+        const def = read ? findEcuItem('KF_LLS_TV') : null;
         if (!def || def.kind !== 'map') return null;
         return {
             row: `${def.y.label ?? 'ML_LL'} ${def.y.units}`,
@@ -199,7 +200,7 @@ export const IdlePanel: React.FC<Props> = ({ samples, tables, result, pooledRuns
             summary: `0x${def.values.address.toString(16).toUpperCase()}`
                 + ` · ${def.y.units} × ${def.x.units} → ${def.values.units}`,
         };
-    }, []);
+    }, [read]);
 
     const grid = useMemo(() => {
         if (!tables) return null;

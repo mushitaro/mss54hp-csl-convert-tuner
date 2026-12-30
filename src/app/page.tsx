@@ -68,9 +68,9 @@ import { SessionList, OriginBadge, NewFromWhich } from '@/components/SessionList
 import { SessionStorePanel } from '@/components/SessionStorePanel';
 import { reauthHref } from '@/lib/session-sync/owner-sync';
 import { useGateStatus } from '@/hooks/useGateStatus';
-import { DEFINITIONS_INCLUDED } from '@/lib/material/load';
-import { DefinitionsGate } from '@/components/calibration/DefinitionsGate';
-import { addressText } from '@/lib/material/addresses';
+import { DefinitionsAsk } from '@/components/calibration/DefinitionsAsk';
+import { useDefinitions } from '@/hooks/useDefinitions';
+import { itemText } from '@/lib/material/addresses';
 import type { SaveStatus } from '@/lib/session-sync/status';
 import { describeSave, describeSync } from '@/lib/session-sync/status';
 import type { WriteVerifyMode } from '@/lib/dme-link/types';
@@ -178,14 +178,7 @@ const SPLIT_ONLY_GROW = '[@media(max-width:899px)_and_(max-height:560px)]:flex-1
  * a thing to translate.
  */
 
-/** The published build carries no definitions and opens once this device has them. Only `next dev`
- *  goes straight in, on the catalog in this repository. */
-export default function Page() {
-  if (DEFINITIONS_INCLUDED) return <Home />;
-  return <DefinitionsGate>{(guideDue) => <Home guideDue={guideDue} />}</DefinitionsGate>;
-}
-
-function Home({ guideDue = false }: { guideDue?: boolean }) {
+export default function Home() {
   /** The manifest's explanations follow the reader; its control names never do. See manifest-text. */
   const manifestText = MANIFEST_TEXT[useDialogLang()];
   const binaryFileState = useBinaryFile();
@@ -328,6 +321,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   // Every dialog the page can put up — the four named modals and the app's own alert/confirm.
   // See useAppDialogs for why `ask` lives with them and why this is one key rather than four flags.
   const dialogs = useAppDialogs();
+  const definitions = useDefinitions();
   /** Which pane the narrow (stacked) layout shows. Inert above 900px, where both are on screen.
    *  Starts on the map because that is what a stacked layout was failing to show: the two panes
    *  split 38.2/61.8 regardless of how little height there was, so on a 360x800 phone the VE grid
@@ -426,7 +420,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   // アクセス時の免責事項ダイアログ。表示可否と「今後表示しない」の永続化はフックが持つ。
   const disclaimer = useDisclaimer();
   // 同意の直後に一度だけ出す「使い方」。免責は門のままにして、使い方はその外に置く。
-  const guide = useGuide(guideDue);
+  const guide = useGuide();
   // ポリシーの URL はブラウザ言語で日英を出し分ける。ヘッダーのリンクは静的 HTML に焼き込まれる
   // ため、判定はマウント後 — 理由は hooks/usePrivacyPolicyUrl.ts に書いてある。
   const privacyUrl = usePrivacyPolicyUrl();
@@ -829,6 +823,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   /** Sets a specific draft's BASE from a file. Called from that draft's own row, so there is no
    *  question which session it lands in. */
   const handleUploadBase = async (session: TuningSession, file: File) => {
+    if (!(await definitions.need())) return;
     setActiveSessionId(session.id);
     resetDerived();
     const map = await binaryFileState.uploadBinary(file);
@@ -875,6 +870,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   const [rowLogTick, setRowLogTick] = useState(0);
 
   const handleRowLogUpload = async (session: TuningSession, file: File) => {
+    if (session.baseOrigin && !(await definitions.need())) return;
     if (session.id === activeSessionId) { await handleLogUpload(file); return; }
     // AWAIT THE WHOLE OPEN before arming the load. Arming it earlier — on activeSessionId, which
     // commits while handleOpenSession is still inside its awaits — put the import INSIDE that
@@ -1161,6 +1157,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    * disagree about what this session put in the car.
    */
   const handleDownloadSessionPatchOn = async (session: TuningSession) => {
+    if (!(await definitions.need())) return;
     const bins = await sessionDb.loadBinaries(session.id);
     if (!bins) { alert(dialogText().noStoredBinary); return; }
     // The flash history, NOT `tuneSettings`: this file is what went into the CAR, and a session
@@ -1179,6 +1176,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   /** What the STORED BASE is carrying, read off the bytes rather than off a flag nobody wrote.
    *  Asked by the session list when a row's sheet opens — see `onInspectBase`. */
   const inspectSessionBase = async (session: TuningSession): Promise<LogicPatches | null> => {
+    if (!(await definitions.have())) return null; // A sheet that opens is not a press that needs them.
     const bins = await sessionDb.loadBinaries(session.id);
     return bins ? readLogicPatches(bins.baseBinaryBuffer) : null;
   };
@@ -1215,6 +1213,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    *  the same row's flashHistory — see handleDmeWrite, which skips saveSessionTune for an archived
    *  session precisely so the earlier flash record keeps pointing at the bytes it actually sent. */
   const handleFinalizeSession = async (session: TuningSession) => {
+    if (!(await definitions.need())) return;
     const bins = await sessionDb.loadBinaries(session.id);
     if (!bins?.tunedBinaryBuffer) { alert(dialogText().noTuneToFinalize); return; }
     setActiveSessionId(session.id);
@@ -2341,6 +2340,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // empty draft ran the previous session's binary through runCalculation and showed a
     // cross-session tune under the new draft's identity.
     if (!session.baseOrigin) { resetDerived(); setActiveSessionId(session.id); goToTab('startup'); return; }
+    if (!(await definitions.need())) return;
     const bins = await sessionDb.loadBinaries(session.id);
     if (!bins) { alert(dialogText().noStoredBinary); return; }
 
@@ -2569,6 +2569,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    * memory, which is exactly the fragile place they were lost from, so the net stays up until SAVE.
    */
   const restoreRun = async (runId: string, sessionId: string, recordedOn?: LogicPatches) => {
+    if (!(await definitions.need())) return;
     const session = sessionDb.sessions.find(s => s.id === sessionId);
     const bins = session ? await sessionDb.loadBinaries(sessionId) : null;
     if (!session || !bins) { alert(dialogText().recoverFailed); return; }
@@ -2639,6 +2640,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
 
   /** Starts a new session whose BASE is another session's TUNED (continue) or BASE (retry). */
   const handleNewFrom = async (session: TuningSession, which: NewFromWhich) => {
+    if (!(await definitions.need())) return;
     const bins = await sessionDb.loadBinaries(session.id);
     const buffer = which === 'tuned' ? bins?.tunedBinaryBuffer : bins?.baseBinaryBuffer;
     if (!buffer) { alert(dialogText().noBinaryOfKind(which)); return; }
@@ -2820,13 +2822,14 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   };
 
   const handleDmeRead = async () => {
+    if (!(await definitions.need())) return;
     const outcome = await dmeLink.read();
     // Before the early return, so a read that died part-way — the read worth measuring, and the one
     // a baud experiment produces — is uploaded rather than dropped along with the buffer it failed
     // to return.
     publishDiagnostics('read');
-    // Said out loud, not only on the notice line: the ignition is what the owner reaches for when a
-    // read fails, and here it is the one thing that must wait.
+    // Said out loud, not only on the notice line, which says to leave the ignition on: that is what
+    // the owner reaches for when a read fails.
     if (!outcome.ok && dmeLink.readLinkState().errorKind === 'serviceInfoUnverified') await offerServiceInfoRecovery('lost');
     if (!outcome.ok) return;
     const buffer = outcome.buffer;
@@ -4193,7 +4196,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
              * the row that has to name it.
              */
             id: 'idle', label: 'IDLE', kind: 'toggle',
-            symbol: `KF_LLS_TV · ${addressText('KF_LLS_TV', 'z')} · 13x10`,
+            symbol: itemText('KF_LLS_TV', 'z', '13x10'),
             checked: !!binaryFileState.tunedIdleTv,
             disabled: !idleProposal || !idleTunedCells,
             lockReason: !idleHasRows ? manifestText.idleNeedsRun
@@ -4210,7 +4213,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           },
           {
             id: 'lls', label: 'LLS', kind: 'toggle',
-            symbol: `KF_LLS_TV · ${addressText('KF_LLS_TV', 'z')} · 13x10`,
+            symbol: itemText('KF_LLS_TV', 'z', '13x10'),
             checked: !!binaryFileState.tunedLlsTv,
             disabled: !llsEdits || !llsMovedCells,
             lockReason: !llsSummary?.rolling ? manifestText.llsNeedsRun
@@ -4250,7 +4253,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           // table cost the cold one too.
           {
             id: 'restoreve', label: 'VE', kind: 'toggle',
-            symbol: `kf_rf_soll · ${addressText('kf_rf_soll', 'z')} · 24x20`,
+            symbol: itemText('kf_rf_soll', 'z', '24x20'),
             checked: restoreVe, disabled: !binaryFileState.binaryBuffer || veTuneArmed,
             lockReason: !binaryFileState.binaryBuffer ? manifestText.restoreNeedsBinary
               : veTuneArmed ? manifestText.restoreVeLockedByTune
@@ -4264,7 +4267,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           },
           {
             id: 'restorewarmup', label: 'WARMUP', kind: 'toggle',
-            symbol: `kf_rf_soll_kath · ${addressText('kf_rf_soll_kath', 'z')} · 24x20`,
+            symbol: itemText('kf_rf_soll_kath', 'z', '24x20'),
             checked: restoreWarmup, disabled: !binaryFileState.binaryBuffer || writeWarmup,
             lockReason: !binaryFileState.binaryBuffer ? manifestText.restoreNeedsBinary
               : writeWarmup ? manifestText.restoreWarmupLockedByWrite
@@ -4278,7 +4281,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           },
           {
             id: 'wotfuel', label: 'WOT FUEL', kind: 'toggle',
-            symbol: `KF_TI_N_RF_VL · ${addressText('KF_TI_N_RF_VL', 'z')} · 3x18`,
+            symbol: itemText('KF_TI_N_RF_VL', 'z', '3x18'),
             checked: restoreWotFuel, disabled: wotFuelDrift === null,
             // The full comparison, lambda figures and all — it is what makes 'drift!' mean
             // something. Rendered when locked, on hover otherwise.
@@ -4316,7 +4319,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           },
           {
             id: 'rfgate', label: 'RF GATE', kind: 'toggle',
-            symbol: `kl_rf_korr_rf_min · ${addressText('kl_rf_korr_rf_min', 'y')} · 6pt`,
+            symbol: itemText('kl_rf_korr_rf_min', 'y', '6pt'),
             checked: applyRfKorrGateDrop, disabled: !patchStatus,
             lockReason: !patchStatus ? manifestText.needBinary : manifestText.rfGateNote,
             status: applyRfKorrGateDrop ? '0.400' : 'OEM',
@@ -4776,12 +4779,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                     // Above the error line: the next operation clears that, and this stays true until
                     // the sector has been seen whole.
                     const serviceInfo = dmeLink.serviceInfoSuspect ? dialogText().serviceInfoNotice : null;
-                    const vinMissing = dmeLink.state === 'connected' && !dmeLink.mockMode
-                      && !!dmeLink.identity && !vinReadable(dmeLink.identity.vin)
-                      ? dialogText().vinUnreadableNotice : null;
                     const notice = serviceInfo
                       ?? dmeLink.error
-                      ?? vinMissing
                       ?? idleSaveError
                       // Only where it is the operator's next problem. In a VE session a refused
                       // idle calibration is a fact about a tab this mode does not stand up, and it
@@ -5182,7 +5181,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
               belongs to. */}
           <span className={`shrink-0 ml-auto min-[900px]:ml-0 text-[9px] font-mono text-slate-500 whitespace-nowrap
             ${updateAvailable ? 'hidden min-[900px]:inline' : ''}`}>
-            V2.3.0 β
+            V2.3.1 β
           </span>
 
           <div className="hidden min-[900px]:flex flex-1 min-w-0 items-center gap-4 text-[9px] font-mono text-slate-500 whitespace-nowrap overflow-hidden ml-8 pl-8 border-l border-slate-800">
@@ -6551,6 +6550,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       {/* Above every other dialog in the app (DialogFrame is z-100/110), which is right: the
           messages routed here are the ones that stop a sequence — a run has ended, a write is about
           to go out, a write did not. Nothing should be able to paint over them. */}
+      {definitions.ask && <DefinitionsAsk ask={definitions.ask} />}
       {dialogs.message && <MessageDialog message={dialogs.message} closeLabel={dialogText().btnClose} />}
 
       {/* Every download in the app announces itself here. Installed, there is no browser chrome to
