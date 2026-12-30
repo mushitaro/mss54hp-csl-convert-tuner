@@ -90,6 +90,12 @@ export function scalingOf(name: string, axis: Axis | 'at' = 'at'): EcuScaling {
     return scaling;
 }
 
-/** For text on the screen: "0x9E10". */
-export const addressText = (name: string, axis?: Axis) =>
-    `0x${addressOf(name, axis).toString(16).toUpperCase().padStart(4, '0')}`;
+/**
+ * An item in one line for the screen: "KF_LLS_TV · 0x9E10 · 13x10". Before this device has the definitions
+ * the line is there without the address, which nothing on that screen works by.
+ */
+export const itemText = (name: string, axis: Axis, size: string) => [
+    name,
+    ...(haveAddresses() ? [`0x${addressOf(name, axis).toString(16).toUpperCase().padStart(4, '0')}`] : []),
+    size,
+].join(' · ');

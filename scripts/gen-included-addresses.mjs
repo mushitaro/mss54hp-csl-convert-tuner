@@ -13,7 +13,7 @@ const names = new Set();
 for (const file of readdirSync('src', { recursive: true })) {
     if (!/\.tsx?$/.test(file) || file.endsWith('addresses.ts')) continue;
     const text = readFileSync(`src/${file}`, 'utf8');
-    for (const m of text.matchAll(/\b(?:addressOf|addressText|scalingOf|runOf|constant|curve|map|series)\(\s*'(\w+)'/g)) names.add(m[1]);
+    for (const m of text.matchAll(/\b(?:addressOf|itemText|scalingOf|runOf|constant|curve|map|series)\(\s*'(\w+)'/g)) names.add(m[1]);
 }
 
 const all = addressesFromGraph(JSON.parse(readFileSync('public/data/calibration-graph.json', 'utf8')));

@@ -5,10 +5,12 @@ import { writeDefinition } from './store';
 /**
  * The definition file a person fetched themselves, checked and kept on this device.
  *
- * The app shows where its author publishes it and never fetches it.
+ * The app shows where the author publishes it and never fetches it: getting the file, and what its
+ * author allows, is between the two of them.
  */
+export const DEFINITION_FILE = 'CSL_0401_Karter16_v3_6_publish.xdf';
 export const DEFINITION_SOURCE_URL =
-    'https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/blob/master/XDF/CSL_0401_Karter16_v3_6_publish.xdf';
+    `https://github.com/karter16/CSL_0401_Binary_Disassembly_Notes/blob/master/XDF/${DEFINITION_FILE}`;
 
 /**
  * Editions whose every address has been compared with what this app writes by. Any other file is

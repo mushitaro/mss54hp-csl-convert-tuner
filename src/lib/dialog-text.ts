@@ -299,16 +299,12 @@ const JA = {
 
     titleServiceInfo: '車両情報を確認できていません',
     serviceInfoLost:
-        '速い読み取りの準備で DME の車両情報（VIN・書き込み履歴）を一度消したあと、元に戻せたことを確認できませんでした。\n\n' +
-        '・イグニッションを切らない\n' +
-        '・ケーブルを抜かない\n' +
-        '・DME に書き込まない（確認できるまで、このアプリは WRITE とリセットを止めます）\n\n' +
-        '消す前の内容は、この端末に保存してあります。復旧の画面で DME の中を読み直し、足りなければ書き戻せます。',
+        '速い読み取りの準備で消した車両情報（VIN・書き込み履歴）が、元に戻ったか確かめられませんでした。\n\n' +
+        '内容はこの端末に保存してあり、復旧の画面から戻せます。',
     serviceInfoWriteRefused:
         'この DME の車両情報（VIN・書き込み履歴）が、一度消えたあと元に戻ったかを確認できていません。\n\n' +
         '確認か復旧が済むまで、書き込みはできません。',
     serviceInfoNotice: '車両情報が未確認です。キーを切らず、FLASH から復旧してください。',
-    vinUnreadableNotice: 'VIN を読めません。車両情報が消えていないか、FLASH で確認できます。',
     btnOpenRecovery: '復旧の画面を開く',
 
     flashDialogClosed:
@@ -547,16 +543,12 @@ const EN: NativeDialogText = {
 
     titleServiceInfo: 'Vehicle information not confirmed',
     serviceInfoLost:
-        'To prepare the fast read, the DME\'s vehicle information (VIN and programming history) was erased, and it could not be confirmed that it was put back.\n\n' +
-        '- Do not switch the ignition off\n' +
-        '- Do not unplug the cable\n' +
-        '- Do not write to the DME (this app holds WRITE and the reset until this is settled)\n\n' +
-        'What was erased is saved on this device. The recovery screen reads the DME again and can write back what is missing.',
+        'The vehicle information (VIN and programming history) erased for the fast read could not be confirmed to be back.\n\n' +
+        'It is saved on this device, and the recovery screen can put it back.',
     serviceInfoWriteRefused:
         'This DME\'s vehicle information (VIN and programming history) was erased, and it has not been confirmed that it is back.\n\n' +
         'Nothing can be written until it has been checked or recovered.',
     serviceInfoNotice: 'Vehicle info unconfirmed. Key stays ON; recover from FLASH.',
-    vinUnreadableNotice: 'The VIN cannot be read. FLASH can check whether the vehicle information is missing.',
     btnOpenRecovery: 'Open recovery',
 
     flashDialogClosed:

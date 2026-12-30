@@ -24,9 +24,8 @@ const seen = (): boolean => {
     }
 };
 
-/** `due`: the disclaimer was agreed to before this mounted (DefinitionsGate), so offer it at once. */
-export function useGuide(due = false) {
-    const [open, setOpen] = useState(() => due && !seen());
+export function useGuide() {
+    const [open, setOpen] = useState(false);
 
     const offer = useCallback(() => { if (!seen()) setOpen(true); }, []);
 
