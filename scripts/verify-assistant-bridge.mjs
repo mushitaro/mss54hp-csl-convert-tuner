@@ -584,7 +584,7 @@ console.log('\n[sessions by voice: a clean copy, dropping test edits, opening wi
         { id: 'c', seq: 980, label: 'empty', status: 'draft', createdAt: at + 2, hasBase: false, hasLog: false, logPoints: 0, mode: 'VE', open: false },
     ];
     let unsaved = ['3 calibration edits (cfg_m.getriebetyp, K_SKRAFTS_CONTROL, DTC_06_SMG_CAN_TIMEOUT)'];
-    const made = [], opened = [], dropped = [], saves = [];
+    const made = [], modes = [], opened = [], dropped = [], saves = [];
     const f = {
         status: () => ({}), samples: () => null, startRefusal: () => null, startLog: () => {}, running: () => false, stopLog: () => {},
         views: () => ['startup', 'dash'], show: () => {},
@@ -595,7 +595,7 @@ console.log('\n[sessions by voice: a clean copy, dropping test edits, opening wi
         saveRefusal: () => null,
         saveSummary: () => ({ session: '#979', name: 'Session #979', items: unsaved }),
         save: async () => { saves.push(1); return 'saved'; },
-        newSession: async parentId => { made.push(parentId); return { seq: 981, label: 'Session #981', inherited: !!parentId }; },
+        newSession: async (parentId, mode) => { made.push(parentId); modes.push(mode); return { seq: 981, label: 'Session #981', inherited: !!parentId }; },
         calibrationRefusal: () => null,
         calibrationFind: async () => [],
         discardEdits: () => { dropped.push(1); const n = unsaved.length; unsaved = []; return n; },
@@ -626,7 +626,9 @@ console.log('\n[sessions by voice: a clean copy, dropping test edits, opening wi
     check('a session without a BIN cannot be copied: said', /#980 has no BIN/.test(err ?? ''), err);
     unsaved = [];
     const fresh = await h.tuner_new_session({ confirmed: true });
-    check('nothing unsaved: an empty new session on one yes', fresh.started === true && made.at(-1) === null && /empty/.test(fresh.note), JSON.stringify(fresh));
+    const watch = await h.tuner_new_session({ from: 978, mode: 'observe', confirmed: true });
+    check('a new session in OBSERVE, by voice alone', watch.mode === 'OBSERVE' && modes.at(-1) === 'OBSERVE' && fresh.mode === undefined && modes.at(-2) === undefined, JSON.stringify(watch));
+    check('nothing unsaved: an empty new session on one yes', fresh.started === true && made.at(-2) === null && /empty/.test(fresh.note), JSON.stringify(fresh));
 
     unsaved = ['2 calibration edits (cfg_m.getriebetyp, cfg_s.getriebetyp)'];
     err = null;
@@ -649,6 +651,19 @@ console.log('\n[sessions by voice: a clean copy, dropping test edits, opening wi
     check('...with where the code sets it', ram.ram[0].setBy?.[0] === 'vanos_calc: nw_pos - 0x10');
     const noRam = await h.tuner_ram({ query: 'nothing' });
     check('nothing found: said', noRam.found === 0);
+}
+
+console.log('\n[what counts as unsaved]');
+{
+    const { changedSince, describeUnsaved } = await import('../src/lib/unsaved.ts');
+    const edit = { paramId: 1 };
+    const then = { map: { data: [[1, 2]] }, calEditsArmed: [edit], logLen: 10, patch: true, opened: true };
+    const has = { hasMap: true, edits: ['cfg_m.getriebetyp'], samples: 10 };
+    const again = { map: { data: [[1, 2]] }, calEditsArmed: [edit], logLen: 10, patch: true };
+    check('opened, derived again, nothing moved: nothing unsaved', changedSince(then, again).length === 0);
+    const moved = changedSince(then, { ...again, patch: false, calEditsArmed: [edit, { paramId: 2 }] });
+    check('a switch and an edit: both named, the map and the log not', describeUnsaved(moved, { ...has, edits: ['a', 'b'] }).join('; ') === '2 calibration edits (a, b); switches moved (PATCH)', describeUnsaved(moved, has).join('; '));
+    check('nothing to compare with: all of it', describeUnsaved(null, has).join('; ') === 'the tuned map; 1 calibration edit (cfg_m.getriebetyp); the log (10 samples)', describeUnsaved(null, has).join('; '));
 }
 
 console.log('\n[sending over a newer cloud copy: only when the owner chose it, read back]');

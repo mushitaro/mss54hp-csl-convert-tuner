@@ -213,8 +213,9 @@ export interface TabFacade {
     /** Opens a saved session as its row's OPEN does. Resolves true when its BASE is now the workspace. */
     openSession?(id: string): Promise<boolean>;
     /** NEW SESSION (no parent), or NEXT on a session's row (a draft that starts from that session's
-     *  car bytes and settings). Resolves with the new session, or why it could not. */
-    newSession?(parentId: string | null): Promise<{ seq: number; label: string; inherited: boolean } | { refused: string }>;
+     *  car bytes and settings), in `mode` when one is given. Resolves with the new session, or why it
+     *  could not. */
+    newSession?(parentId: string | null, mode?: string): Promise<{ seq: number; label: string; inherited: boolean } | { refused: string }>;
     /** Drops every staged calibration edit, as one step the tab's Undo takes back. Returns how many. */
     discardEdits?(): number;
     /** RAM symbols by name or address (evidence.ts ramFind). */
@@ -232,6 +233,8 @@ export interface TabFacade {
     saveRefusal?(): string | null;
     /** What SAVE would keep; empty items when everything is already on the device. */
     saveSummary?(): SaveSummary | null;
+    /** What opening another session would lose: nothing when it is as saved, or as it was opened. */
+    unsavedWork?(): string[];
     /** Presses SAVE without its dialogs. */
     save?(): Promise<'saved' | 'nothing' | 'no-base'>;
     /** Why the cloud cannot be reached now (no store in this build, offline, busy), or null. */
@@ -953,20 +956,22 @@ export function bridgeHandlers(f: TabFacade, latest: () => TabFacade = () => f):
             const discard = args.discard === true;
             const refusal = f.openRefusal?.(discard) ?? null;
             if (refusal) throw new Error(refusal);
-            const lost = discard ? (f.saveSummary?.()?.items ?? []) : [];
-            const what = parent
+            const lost = discard ? (f.unsavedWork?.() ?? f.saveSummary?.()?.items ?? []) : [];
+            const mode = text(args.mode, 12).toUpperCase() || null;
+            const what = (parent
                 ? `Start a new session from #${parent.seq} (NEXT: the bytes in the car and its settings, none of its unsaved edits)`
-                : 'Start a new, empty session (it needs a BIN: read off the car or picked, on the screen)';
+                : 'Start a new, empty session (it needs a BIN: read off the car or picked, on the screen)')
+                + (mode ? ` in ${mode} mode` : '');
             if (args.confirmed !== true) {
                 throw lost.length
                     ? readBackFirst('started', `${what}? This drops what is not saved in the open session: ${lost.join('; ')}.`)
                     : askedOrReadBack('started', `${what}?`);
             }
             if (lost.length && !discard) throw new Error('The open session has unsaved work. Say discard: true (read back what is lost first), or save it first.');
-            const r = await f.newSession(parent?.id ?? null);
+            const r = await f.newSession(parent?.id ?? null, mode ?? undefined);
             if ('refused' in r) throw new Error(r.refused);
             return {
-                started: true, session: `#${r.seq}`, name: r.label, from: parent ? `#${parent.seq}` : null,
+                started: true, session: `#${r.seq}`, name: r.label, from: parent ? `#${parent.seq}` : null, ...(mode ? { mode } : {}),
                 note: r.inherited
                     ? 'Open on the screen, starting from that session: nothing of its unsaved work came with it. Changes made now are this session\'s.'
                     : 'Open on the screen, empty. Its BIN is read off the car or picked on the screen.',
@@ -1025,7 +1030,7 @@ export function bridgeHandlers(f: TabFacade, latest: () => TabFacade = () => f):
             const discard = args.discard === true;
             const refusal = f.openRefusal?.(discard) ?? null;
             if (refusal) throw new Error(refusal);
-            const lost = discard ? (f.saveSummary?.()?.items ?? []) : [];
+            const lost = discard ? (f.unsavedWork?.() ?? f.saveSummary?.()?.items ?? []) : [];
             if (lost.length && args.confirmed !== true) {
                 throw readBackFirst('opened', `Open #${target.seq} without saving? This drops what is not saved in the open session: ${lost.join('; ')}.`);
             }

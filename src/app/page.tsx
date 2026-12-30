@@ -28,6 +28,7 @@ import { tuneIdleFeedforward, withPool } from '@/lib/idle/tuner';
 import { IDLE_TUNE_DEFAULTS } from '@/lib/idle/types';
 import { learnIdleGain } from '@/lib/idle/campaign';
 import { ModeCorner, type ModeLock } from '@/components/ModeCorner';
+import { changedSince, describeUnsaved, sameValue } from '@/lib/unsaved';
 import type { IdleSample } from '@/lib/dme-link/types';
 import { loadCalCatalog, type IndexedCatalog } from '@/lib/calibration/catalog';
 import { readRingTables, solveLlsTv, ringDrift, RING_GAIN_DEFAULTS } from '@/lib/lls/ringGain';
@@ -2599,10 +2600,32 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     calEditsArmed: calEdits.armedEdits,
   };
   type SaveInputs = typeof saveInputs;
-  /** What the last successful save was made of. Null until one happens in this session. */
-  const [savedInputs, setSavedInputs] = useState<SaveInputs | null>(null);
-  const nothingToSave = !!savedInputs
-    && (Object.keys(saveInputs) as (keyof SaveInputs)[]).every(k => savedInputs[k] === saveInputs[k]);
+  /**
+   * What the last successful save was made of, or — until one happens — what opening the session left
+   * on the screen. Opening used to leave this null, so a session that had only been opened read as
+   * unsaved work, and the assistant was refused the next one over it (2026-12-30, tsunagi-m #40).
+   */
+  const [savedInputs, setSavedInputs] = useState<(SaveInputs & { opened?: true }) | null>(null);
+  const changedInputs = savedInputs ? changedSince(savedInputs, saveInputs) : null;
+  /** Nothing here would be lost by opening another session: it is as saved, or as it was opened. */
+  const nothingToLose = changedInputs?.length === 0;
+  /** ...and SAVE has nothing to write. Opened but never saved, the map derived from the stored log is
+   *  not in the session yet, so SAVE still offers it. */
+  const nothingToSave = nothingToLose && (!savedInputs?.opened
+    || (newMap ? sameValue(newMap.data, currentSession?.veMapSnapshot?.data) : calEdits.armedEdits.length > 0));
+  /**
+   * The restore is over one render after handleOpenSession's own: its map, switches and log land
+   * together, and the effect that puts the stored calibration edits back runs in that commit and
+   * lands in the next. The second tick is that next render, and what it holds is the baseline.
+   */
+  const [openedTick, setOpenedTick] = useState(0);
+  const [restoredTick, setRestoredTick] = useState(0);
+  useEffect(() => { if (openedTick) setRestoredTick(openedTick); }, [openedTick]);
+  useEffect(() => {
+    if (restoredTick) setSavedInputs({ ...saveInputs, opened: true });
+    // Only when a restore has finished: later changes are what this is compared against.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoredTick]);
   /**
    * The log opening a session read back from this device: which session, which run, how many
    * samples. That log is already stored, so it is not work to save — but `savedInputs` only learns
@@ -2671,6 +2694,12 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // held the phase it was built with, so SAVE stayed dark over unsaved work.
     calEdits.armedEdits.length]);
   const saveLook = describeSave(saveStatus);
+  /** What opening another session, a reload or a switch to MONITORING would lose. */
+  const unsavedWork = (saveStatus.phase === 'ready' || saveStatus.phase === 'logOnly') && !nothingToLose;
+  /** The same, in words for the assistant to read out. */
+  const unsavedItems = (): string[] => (unsavedWork ? describeUnsaved(changedInputs, {
+    hasMap: !!newMap, edits: calEdits.armedEdits.map(e => e.name), samples: logFileState.rawLogData?.length ?? 0,
+  }) : []);
 
   const buildSettings = (): TuneSettings => ({
     filterConfig, interpolationTable, applyPatch, applyWotDisable, applyTankVentDisable,
@@ -2885,6 +2914,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // DASH, which is the pane the work actually begins in.)
     goToTab(rebuilt ? 'new' : 'current');
     setNarrowPane('dash');
+    setOpenedTick(t => t + 1);
     void adoptNotebookPlan(session.id);
     return true;
   };
@@ -5075,7 +5105,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     switchRefusal: () => {
       if (dmeLink.state === 'tuning') return 'A log is recording. Stop it first (read the stop back to the driver).';
       if (dmeLink.state !== 'disconnected' && dmeLink.state !== 'connected') return `The link is busy (${dmeLink.state}). Wait until it is idle.`;
-      if (saveStatus.phase === 'ready' || saveStatus.phase === 'logOnly') return 'The open session has work that is not saved. tuner_save keeps it first.';
+      if (unsavedWork) return `The open session has work that is not saved: ${unsavedItems().join('; ')}. tuner_save keeps it first.`;
       return null;
     },
     switchToMonitoring: async () => {
@@ -5085,7 +5115,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     openRefusal: (discard) => {
       if (dmeLink.state === 'tuning') return 'A log is recording. Opening another session would end it; stop it first (read it back to the driver).';
       if (dmeLink.state !== 'disconnected' && dmeLink.state !== 'connected') return `The link is busy (${dmeLink.state}). Wait until it is idle.`;
-      if (!discard && (saveStatus.phase === 'ready' || saveStatus.phase === 'logOnly')) return 'The open session has work that is not saved. Opening another would drop it: tuner_save keeps it, or say discard: true to drop it (read back what is lost first).';
+      if (!discard && unsavedWork) return `The open session has work that is not saved: ${unsavedItems().join('; ')}. Opening another would drop it: tuner_save keeps it, or say discard: true to drop it (read back what is lost first).`;
       return null;
     },
     openSession: async (id) => {
@@ -5094,16 +5124,25 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     },
     // NEW SESSION, or NEXT on a row: the session list's own two ways to start one. The stored-BIN check
     // runs here first because handleNext alerts without one, and nobody may be at the screen.
-    newSession: async (parentId) => {
+    newSession: async (parentId, mode) => {
+      if (mode && !selectableModes.includes(mode as ProcessId)) return { refused: `This build has no ${mode} mode. It offers ${selectableModes.join(', ')}.` };
+      // Set once the session is there and open: opening it adopts the mode its record says.
+      const inMode = async (id: string) => {
+        if (!mode) return;
+        await sessionDb.setProcess(id, mode as ProcessId).catch(() => { /* label only */ });
+        setLogProcess(mode as ProcessId);
+      };
       if (parentId) {
         const parent = sessionDb.sessions.find(s => s.id === parentId);
         if (!parent) return { refused: 'That session is not on this device.' };
         const open = parent.id === activeSessionId && !!binaryBuffer;
         if (!open && !(await sessionDb.loadBinaries(parent.id))) return { refused: 'That session has no stored BIN to start from.' };
         const made = await handleNext(parent);
+        if (made) await inMode(made.id);
         return made ? { seq: made.seq, label: made.label, inherited: true } : { refused: 'The new session could not be started from it.' };
       }
       const made = await handleNewSession();
+      if (made) await inMode(made.id);
       return made ? { seq: made.seq, label: made.label, inherited: false } : { refused: 'A new session could not be started.' };
     },
     discardEdits: () => {
@@ -5182,6 +5221,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       if (isArchived) return 'The open session is archived (read-only): it is already what was flashed. NEXT on its row, on the screen, branches a draft to change.';
       return null;
     },
+    unsavedWork: unsavedItems,
     // What SAVE would write, by the same test saveStatus makes — so the read-back and the button agree
     // on whether there is anything to keep.
     saveSummary: () => {
@@ -5348,8 +5388,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       if (!selectableModes.includes('OBSERVE')) return 'This build does not offer OBSERVE.';
       if (modeLock === null) { handleModeChange('OBSERVE'); return null; }
       if (modeLock === 'running') return 'A log is recording.';
-      if (modeLock === 'has-log') return 'this session already holds a log, so its mode is fixed. On the screen: NEW SESSION, then MODE → OBSERVE (the plan stays set).';
-      return 'no open session takes a mode change. On the screen: NEW SESSION, then MODE → OBSERVE (the plan stays set).';
+      if (modeLock === 'has-log') return 'this session already holds a log, so its mode is fixed. Start one for it: tuner_new_session with from (this session) and mode OBSERVE. The plan goes with it.';
+      return 'no open session takes a mode change. Start one for it: tuner_new_session with from (a session with a BIN) and mode OBSERVE, then write the plan there.';
     },
     mark: (label: string) => markNow(label, 'chat'),
   };
@@ -6249,7 +6289,6 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    * store's lists and new builds wait for it.
    */
   const reauthAllowed = (lapsed || neverSignedIn) && online && dmeLink.state === 'disconnected' && !reloading;
-  const unsavedWork = saveStatus.phase === 'ready' || saveStatus.phase === 'logOnly';
   const reauth = useCallback(() => {
     // The rule is checked here as well as at every mount: a handler captured by a render in which it
     // was allowed must not navigate away after a cable has been connected since.

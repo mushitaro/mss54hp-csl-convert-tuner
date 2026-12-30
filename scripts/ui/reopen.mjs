@@ -114,11 +114,18 @@ try {
         await button(/continue/i).first().click();
         await button(/download tuned/i).waitFor();
         await shot('reopened');
+        // Only opened, nothing touched: there is no unsaved work to ask about (tsunagi-m #40).
+        await button(/^saved$/i).first().waitFor({ timeout: 5000 }).catch(() => {});
+        check('reopened, SAVE reads SAVED', await button(/^saved$/i).count() > 0);
         const after = await download();
         check('reopened, it downloads the same BIN', after === before, after);
         await button(/^patch/i).click();
         await input(row).waitFor({ state: 'attached' });
         check(`and ${row} still stands as it was saved`, await input(row).isChecked() === !from);
+        await input(row).locator('xpath=..').click();
+        await page.mouse.click(5, 5);
+        await button(/^save$/i).first().waitFor({ timeout: 5000 }).catch(() => {});
+        check('and one switch moved is something to save again', await button(/^save$/i).count() > 0);
         await context.close();
     }
 } catch (e) {
