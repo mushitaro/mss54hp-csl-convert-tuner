@@ -6404,12 +6404,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // Above the error line: the next operation clears that, and this stays true until the sector has
     // been seen whole.
     const serviceInfo = dmeLink.serviceInfoSuspect ? dialogText().serviceInfoNotice : null;
-    const vinMissing = dmeLink.state === 'connected' && !dmeLink.mockMode
-      && !!dmeLink.identity && !vinReadable(dmeLink.identity.vin)
-      ? dialogText().vinUnreadableNotice : null;
     const notice = serviceInfo
       ?? dmeLink.error
-      ?? vinMissing
       ?? idleSaveError
       // Only where it is the operator's next problem. In a VE session a refused
       // idle calibration is a fact about a tab this mode does not stand up, and it
