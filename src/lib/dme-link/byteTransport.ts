@@ -1,7 +1,8 @@
 import { DmeLinkError } from './types';
-import type { TransferTiming } from './transferTiming';
-import { WebSerialTransport } from './webSerialTransport';
-import { WebUsbFtdiTransport } from './webUsbFtdiTransport';
+import type { ByteTiming } from './transferTiming';
+import { browserSerial } from '../mate/browserSerial';
+import { browserUsb } from '../mate/browserUsb';
+import { AndroidCable, DesktopCable, type DmeCable } from './dmeCable';
 import { WebBleTransport } from './webBleTransport';
 import { DEV_VARIANT_IS_PREVIEW, featureEnabled } from '../features';
 
@@ -15,18 +16,11 @@ import { DEV_VARIANT_IS_PREVIEW, featureEnabled } from '../features';
 export type TransportHazard = 'erase' | 'actuator';
 
 /**
- * The contract `webSerialTransport.ts` has always claimed to implement and never declared.
- *
- * Its header comment said it "mirrors the reference app's IByteTransport contract" while no such
- * TypeScript interface existed, so there was nothing stopping a second backend from drifting. There
- * is a second backend now — WebUSB, for Android — so the contract becomes real.
- *
- * Every member here is one the DS2 layer already calls. This is deliberately a description of the
- * existing surface, not a redesign of it: `WebSerialDmeLink` makes 21 transport calls and not one of
- * them changes.
+ * What a cable of this app's own looks like: the BLE dongle, and the simulated cables of the scripts.
+ * The two USB cables are Mate's and have Mate's shape; `asCable` in dmeCable.ts puts one of these into it.
  */
 export interface ByteTransport {
-    setTiming(timing: TransferTiming | null): void;
+    setTiming(timing: ByteTiming | null): void;
     open(): Promise<void>;
     /**
      * Opens the cable this transport last held, WITHOUT asking the user to pick it.
@@ -163,14 +157,14 @@ export function detectTransportKind(): TransportKind {
     if (typeof navigator === 'undefined' || typeof location === 'undefined') return 'none';
 
     const forced = new URLSearchParams(location.search).get('transport');
-    if (forced === 'webusb') return WebUsbFtdiTransport.isSupported() ? 'web-usb-ftdi' : 'none';
-    if (forced === 'webserial') return WebSerialTransport.isSupported() ? 'web-serial' : 'none';
+    if (forced === 'webusb') return browserUsb() ? 'web-usb-ftdi' : 'none';
+    if (forced === 'webserial') return browserSerial() ? 'web-serial' : 'none';
     const ble = WebBleTransport.isSupported() && bleDongleOffered();
     if (forced === 'webble') return ble ? 'web-ble' : 'none';
 
     if (isIosPlatform()) return ble ? 'web-ble' : 'none';
-    if (isAndroidPlatform()) return WebUsbFtdiTransport.isSupported() ? 'web-usb-ftdi' : 'none';
-    return WebSerialTransport.isSupported() ? 'web-serial' : 'none';
+    if (isAndroidPlatform()) return browserUsb() ? 'web-usb-ftdi' : 'none';
+    return browserSerial() ? 'web-serial' : 'none';
 }
 
 /**
@@ -179,10 +173,10 @@ export function detectTransportKind(): TransportKind {
  * Detection happens here rather than being passed in, so the decision is made at connect time — a
  * phone that gains an OTG adapter between page load and the first tap does not need a reload.
  */
-export function createDmeTransport(): ByteTransport {
+export function createDmeTransport(): DmeCable | ByteTransport {
     switch (detectTransportKind()) {
-        case 'web-serial': return new WebSerialTransport();
-        case 'web-usb-ftdi': return new WebUsbFtdiTransport();
+        case 'web-serial': return new DesktopCable();
+        case 'web-usb-ftdi': return new AndroidCable();
         case 'web-ble': return new WebBleTransport();
         default: throw new DmeLinkError(
             'No serial transport is available in this browser. Chrome or Edge is required on desktop; ' +

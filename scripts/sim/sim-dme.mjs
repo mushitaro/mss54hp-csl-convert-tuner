@@ -11,7 +11,7 @@
  * What it does NOT know, and must not be read as evidence of: what a real DME does after its cable
  * or its supply goes away part-way. `cutAt` only stops answering; the flash keeps what it had.
  */
-import { buildDs2Frame, Ds2Control, Ds2Status } from '../../src/ported/ds2-tool/ds2.ts';
+import { buildDs2Frame, Ds2Control, Ds2Status, Mss54HpDataTuneLayout } from '../../src/ported/ds2-tool/ds2.ts';
 
 const ADDRESS = 0x12;
 export const AIF_POINTER = 0x001D50;
@@ -168,6 +168,48 @@ export class SimDme {
         out.set(this.master, 0);
         out.set(this.slave, 8192);
         return out;
+    }
+}
+
+const { slave, master } = Mss54HpDataTuneLayout;
+const DATA = [slave.address, master.address];
+
+/** The same DME with a tune in it that can be erased and written, and with the blocks of live values. */
+export class SimCar extends SimDme {
+    /** `tune` is 64 KB, the slave's half first, as a partial BIN has it. */
+    constructor(pair, tune, ...rest) {
+        super(pair, ...rest);
+        this.data = [tune.slice(0, 32768), tune.slice(32768)];
+    }
+    /** What a block answers. Any bytes will do here; `overrides` puts a value of one's own in: block → { offset: byte }. */
+    overrides = {};
+    isTune(a) { return DATA.some(base => a >= base && a < base + 32768); }
+    /** The address of a telegram that is acknowledged and not programmed. */
+    ignored = null;
+    sector(a) {
+        const i = DATA.findIndex(base => a >= base && a < base + 32768);
+        return i < 0 ? super.sector(a) : [this.data[i], a - DATA[i]];
+    }
+    byteAt(a) {
+        const s = this.sector(a);
+        return s ? s[0][s[1]] : (Math.imul(a, 2654435761) >>> 13) & 0xFF;
+    }
+    answer(control, p, address) {
+        const ok = (x) => buildDs2Frame(0x12, Ds2Status.ACKNOWLEDGE, Uint8Array.from(x));
+        if (control === Ds2Control.READ_IO_STATUS) {
+            return ok(Array.from({ length: { 3: 35, 19: 90, 83: 52 }[p[0]] ?? 120 }, (_, i) => this.overrides[p[0]]?.[i] ?? ((i * 11 + p[0]) & 127)));
+        }
+        if (control === Ds2Control.WRITE_MEMORY && p[0] === 6 && address >= 0xA00000) {
+            for (const d of this.data) d.fill(0xFF);
+            this.erased = this.session = true;
+            return ok([...p.subarray(0, 4), 0, 1]);
+        }
+        if (control === Ds2Control.WRITE_MEMORY && (p[0] === 14 || p[0] === 15)) return ok([...p.subarray(0, 4), 0, 1]);
+        if (control === Ds2Control.WRITE_MEMORY && p[0] === 2 && address === this.ignored) {
+            const next = address + p.length - 5;
+            return ok([2, (next >> 16) & 255, (next >> 8) & 255, next & 255, p.length - 5, 1]);
+        }
+        return super.answer(control, p, address);
     }
 }
 

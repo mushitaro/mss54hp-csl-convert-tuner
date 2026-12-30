@@ -1,7 +1,7 @@
 import {
     DmeLink, DmeIdentity, LiveMeasurement, EgasMeasurement, InertiaSample, IdleSample, RamProbeResult, RamProbeWindow,
     TransferProgress, DmeLinkError, CancelledCause, FastReadGuard, ServiceBlockErasedCause, ServiceInfoUnverifiedCause,
-    ServiceBlockDump, WriteOptions, WriteVerification,
+    ServiceBlockDump, WriteOptions, WriteVerification, isCancelledCause
 } from './types';
 import {
     AMBIENT_CHARGE_ADDRESS, AMBIENT_TEMP_ADDRESS, IDLE_VALVE_STATE_ADDRESS,
@@ -32,11 +32,17 @@ import {
 } from '@/lib/log-engine/logProfile';
 import { bytesToHex, watchKey } from '@/lib/log-engine/observe';
 import { ServiceBlockPointers } from './serviceBlockReport';
-import { ByteTransport, createDmeTransport, type TransportHazard } from './byteTransport';
+import { type ByteTransport, createDmeTransport, type TransportHazard } from './byteTransport';
+import { asCable, LATENCY_MS, type DmeCable } from './dmeCable';
+import { DmeLine, inWords, observing } from './dmeLine';
+import {
+    ADAPT, BREAK_RECOVERY_ROUNDS, BREAK_SETTLE_MS, BULK, DRAIN_MAX_ROUNDS, DRAIN_QUIET_MS, POLL,
+    RESPONSE_TIMEOUT_MS, RESYNC_SETTLE_MS, RETRY_DELAY_MS, type Asking,
+} from './dmePeer';
+import { LinkError } from '../mate/index';
 import {
     Ds2Frame, Ds2Control, Ds2ProgrammingControl, Ds2BaudRate, Ds2BaudRateSpec, Ds2SupportedBaud, ds2BaudSpecFor,
-    Mss54HpDataTuneLayout, DS2_DEFAULT_ADDRESS,
-    buildDs2Frame, parseDs2Frame, isPositiveResponse,
+    Mss54HpDataTuneLayout, isPositiveResponse,
     buildWriteMemoryPayload,
     TUNE_ADAPTATION_CLEAR, VANOS_ADAPTATION_CLEAR, buildClearAdaptationsPayload, Ds2Status,
     programmingWriteTimeoutFor,
@@ -46,10 +52,8 @@ import {
 } from '@/ported/ds2-tool/ds2';
 import {
     SYSTEM_ADDRESS_INDEX, ZIF_LENGTH, WRITE_RESPONSE_TIMEOUT_MS, ERASE_TIMEOUT_MS, PREP_MARKER_TIMEOUT_MS,
-    loginToDme, readMemoryTelegram, assertWriteAccepted, sendProgrammingControlTelegram,
+    loginToDme, readMemoryTelegram, assertWriteAccepted, sendProgrammingControlTelegram, type Exchange,
 } from '@/ported/ds2-tool/telegramSequences';
-import { classifyEchoMismatch } from './echoMismatch';
-import { LateAnswers } from './lateAnswer';
 import {
     parseSystemAddressTable, findPointer, parseAifEntries, latestPopulatedAifEntry,
     parseZifProgramNumber, detectVariantFromZif, AIF_TOTAL_LENGTH,
@@ -81,22 +85,6 @@ import { LinkEventLog, LinkEventLogSnapshot, describeEncodingChecksum } from './
  *  and carries forward in between. Two of them (`tefc_ed`, `la_freeze_flag`) live in slave RAM this
  *  calibration refuses to serve, so there is no faster way to them at all. */
 
-/** What an exchange is, for the timing report's per-kind breakdown. Short, stable strings: they end
- *  up as JSON keys in the diagnostics store and get compared across runs. */
-function describeExchangeBytes(controlByte: number, payload: Uint8Array): string {
-    if (controlByte === Ds2Control.READ_IO_STATUS && payload.length >= 1) return `block${payload[0]}`;
-    // buildReadMemoryPayload puts the count last, and the count is what decides the response size.
-    if (controlByte === Ds2Control.READ_MEMORY && payload.length === 5) return `ram${payload[4]}`;
-    return `ctrl0x${controlByte.toString(16).padStart(2, '0')}`;
-}
-
-const RESPONSE_TIMEOUT_MS = 2000;
-const CHUNK_RETRY_ATTEMPTS = 5;
-// Base pause between bulk-read chunk attempts, multiplied by the attempt number (see
-// readMemoryChunkWithRetry). The reference Ds2MemoryReader uses a flat 1 s x 4 = 4 s of settling per
-// failing chunk; escalating from 300ms reaches 3 s without making the common single-glitch case wait
-// a full second before its first retry.
-const CHUNK_RETRY_DELAY_MS = 300;
 // Attempts for one flash WRITE telegram, matching the reference Ds2MemoryProgrammer's 5. Only the
 // telegram is retried — a DME that answered and reported "verify failed" is not re-asked, because
 // re-sending that would hide failing flash rather than survive a lost message. See
@@ -117,16 +105,6 @@ const ADAPT_CLEAR_TIMEOUT_MS = 5000;
 // The DME needs a moment to commit the cleared values before they read back true. The reference2
 // ECUWorx tool waits 2s between ADAPT_LOESCHEN and its re-read; match it.
 const ADAPT_SETTLE_MS = 2000;
-// Adaptation exchanges resync-and-retry like the bulk read's chunks do. 3 is enough for a transient
-// K-line glitch; the 300ms pause matches readMemoryChunkWithRetry and, more importantly, lets a late
-// or partial response finish arriving so the purge that follows actually clears it.
-const ADAPT_RETRY_ATTEMPTS = 3;
-const ADAPT_RETRY_DELAY_MS = 300;
-// Attempts for the one exchange the whole datalog rides on (block 3). Deliberately small: a sample
-// must never block long enough to starve the poll cadence, and this is a mitigation for transient
-// glitches, not a cure for a bad line.
-const POLL_RETRY_ATTEMPTS = 2;
-
 /**
  * How many datalog exchanges the timing instrument sizes its lanes for.
  *
@@ -144,33 +122,8 @@ const LIVE_BLOCK_LENGTHS: Record<number, number> = {
     [OPERATING_MEASUREMENTS_BLOCK.selection]: OPERATING_MEASUREMENTS_BLOCK.expectedLength,
     [EGAS_MEASUREMENT_BLOCK.selection]: EGAS_MEASUREMENT_BLOCK.expectedLength,
 };
-// Before the first adaptation exchange, wait for the K-line to fall silent so the echo read isn't
-// racing a prior operation's still-arriving response. One quiet window this long with nothing new
-// received counts as silent; give up after this many rounds rather than blocking forever.
-const DRAIN_QUIET_MS = 150;
-const DRAIN_MAX_ROUNDS = 8;
-// A latched break is a different problem from a stale tail and needs a different remedy. Re-acquiring
-// the reader does not repair a disturbed line: the fresh reader simply re-latches the same break, so
-// cycling it every 150ms is churn, not recovery — the line never gets a quiet stretch long enough to
-// come back. These give it real, escalating silence instead (400 / 800 / 1200 ms).
-const BREAK_SETTLE_MS = 400;
-const BREAK_RECOVERY_ROUNDS = 3;
-// resyncTransport purges (or re-acquires) the reader and the very next thing that happens is a write.
-// Every other DS2 tool leaves an inter-message gap; this one had none. Hygiene rather than a cure —
-// a pre-write pause cannot prevent corruption that happens DURING our own transmission.
-const RESYNC_SETTLE_MS = 30;
-// A DME that answers 0xA1 BUSY is working, not failing, so re-asking must not spend a transport
-// retry. Its own small budget: the clear commits to EEPROM in well under a second, and anything
-// still busy after two seconds is a different problem.
-const BUSY_POLL_INTERVAL_MS = 150;
-const BUSY_POLL_ATTEMPTS = 13;
 // (The keep-alive cadence lives in useDmeLink, which owns the timer. The link only decides whether a
 // given tick is safe to send — see keepAlive.)
-
-/** The questions whose answer is used as data, so that another question's answer must not be taken for it. */
-const BRINGS_DATA: ReadonlySet<number> = new Set([
-    Ds2Control.READ_MEMORY, Ds2Control.READ_IO_STATUS, Ds2Control.READ_SYSTEM_ADDRESSES, Ds2Control.QUERY_ENCODING_CHECKSUM,
-]);
 
 function delay(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -185,10 +138,6 @@ function arraysEqual(a: Uint8Array, b: Uint8Array): boolean {
 function isAllErased(bytes: Uint8Array): boolean {
     for (let i = 0; i < bytes.length; i++) if (bytes[i] !== 0xFF) return false;
     return true;
-}
-
-function toHex(bytes: Uint8Array): string {
-    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ');
 }
 
 /**
@@ -234,13 +183,9 @@ function assertWriteChunkingLegal(blocks: readonly { address: number; length: nu
  * genuine user click that cannot be automated.
  */
 export class WebSerialDmeLink implements DmeLink {
-    private readonly transport: ByteTransport;
-    private readonly lateAnswers: LateAnswers;
-    /**
-     * From the first write telegram until the DME has closed the session. Nothing of our own is put in
-     * between there: what the DME makes of an extra read among its write telegrams has not been seen.
-     */
-    private programming = false;
+    private readonly cable: DmeCable;
+    /** The DS2 conversation on that cable. A new one for every opening: nothing asked before it can be answered in it. */
+    private line: DmeLine;
     private connected = false;
     private aborted = false;
     /**
@@ -252,6 +197,8 @@ export class WebSerialDmeLink implements DmeLink {
      * chunk after the sector is proven.
      */
     private uncancellable = false;
+    /** Cancel Read, for a read that is waiting between two tries. */
+    private cancel = new AbortController();
     /** See DmeLink.setServiceInfoSuspect. */
     private serviceInfoSuspect = false;
     private fastReadGuard: FastReadGuard | null = null;
@@ -305,6 +252,7 @@ export class WebSerialDmeLink implements DmeLink {
         // one that arrives during an operation still latches and is still honoured, because this
         // runs before `fn` rather than during it.
         this.aborted = false;
+        this.cancel = new AbortController();
         this.uncancellable = false;
         try { return await fn(); } finally { this.gateHeld = false; }
     }
@@ -414,7 +362,7 @@ export class WebSerialDmeLink implements DmeLink {
 
     setTimingEnabled(enabled: boolean): void {
         this.timing.setEnabled(enabled);
-        this.transport.setTiming(enabled ? this.timing : null);
+        this.cable.observe(enabled ? observing(this.timing) : null);
     }
 
     /**
@@ -428,7 +376,7 @@ export class WebSerialDmeLink implements DmeLink {
 
     /** On the open handle, and to a rate the hardware at this end is specified for. */
     private canBoostTo(baud: number): boolean {
-        return this.transport.reopenIsInPlace() && (this.transport.supportsBaud?.(baud) ?? true);
+        return this.cable.keepsLineOnBaudChange && (this.cable.supportsBaud?.(baud) ?? true);
     }
 
     getWriteBaud(): Ds2SupportedBaud {
@@ -466,25 +414,32 @@ export class WebSerialDmeLink implements DmeLink {
         readBaud?: Ds2SupportedBaud;
         readChunkSize?: Ds2ReadBlockSize;
         writeBaud?: Ds2SupportedBaud;
-        transport?: ByteTransport;
+        transport?: DmeCable | ByteTransport;
     }) {
         this.readBaud = options?.readBaud ?? 9600;
         this.writeBaud = options?.writeBaud ?? 9600;
         this.readChunkSize = options?.readChunkSize ?? Mss54HpDataTuneLayout.readChunkSize;
-        this.transport = options?.transport ?? createDmeTransport();
-        this.lateAnswers = new LateAnswers(this.transport);
+        this.cable = asCable(options?.transport ?? createDmeTransport());
+        this.line = this.newLine();
     }
 
     abort(): void {
         this.aborted = true;
+        this.cancel.abort();
+    }
+
+    private newLine(): DmeLine {
+        return new DmeLine(this.cable, this.timing,
+            (answers) => this.events.push(`LATE answer to an earlier request thrown away (${answers})`));
     }
 
     async connect(): Promise<DmeIdentity> {
-        await this.transport.open();
+        await this.cable.connect().catch(inWords);
+        this.line = this.newLine();
         try {
             await this.login();
         } catch (e) {
-            await this.transport.close();
+            await this.cable.disconnect();
             throw e;
         }
         this.connected = true;
@@ -493,7 +448,9 @@ export class WebSerialDmeLink implements DmeLink {
 
     async disconnect(): Promise<void> {
         this.connected = false;
-        await this.transport.close();
+        // Whatever still waits for its turn is told so, and the exchange on the wire ends with the cable.
+        this.line.close();
+        await this.cable.disconnect();
     }
 
     /**
@@ -514,26 +471,26 @@ export class WebSerialDmeLink implements DmeLink {
             const t0 = performance.now();
             this.connected = false;
             this.events.push(`LIVE reconnect: ${reason}`);
-            if (!this.transport.reopenGranted) {
+            if (!this.cable.reopenGranted) {
                 throw new DmeLinkError('This transport cannot reopen its cable without the port picker.');
             }
             try {
-                await this.transport.close();
-                await this.transport.reopenGranted();
+                await this.cable.disconnect();
+                await this.cable.reopenGranted().catch(inWords);
+                this.line = this.newLine();
                 await this.login();
             } catch (e) {
-                await this.transport.close();
+                await this.cable.disconnect();
                 this.events.push(`LIVE reconnect failed: ${e instanceof Error ? e.message : String(e)}`);
                 throw e;
             }
             this.connected = true;
-            this.programming = false;
             this.liveSampleIndex = 0;
             this.lambdaDriftRun = 0;
             this.lastSlowLane = {};
-            // The reopen put the FTDI latency timer back to its idle value (WebUsbFtdiTransport.open
+            // The reopen put the FTDI latency timer back to its idle value (UsbCable.connect
             // does that on every open); the run is still a run. Not awaited, as in beginLogTiming.
-            void this.transport.setLatencyTimer?.('log');
+            void this.cable.setLatency?.(LATENCY_MS.log);
             const id = await this.identify();
             this.events.pushTimed('LIVE reconnected', t0);
             return id;
@@ -546,7 +503,7 @@ export class WebSerialDmeLink implements DmeLink {
 
     /** Why this link will not carry the operation, or null. See ByteTransport.refusalFor. */
     refusal(hazard: TransportHazard): string | null {
-        return this.transport.refusalFor?.(hazard) ?? null;
+        return this.cable.refusalFor?.(hazard) ?? null;
     }
 
     /**
@@ -562,86 +519,47 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     /**
-     * Sends a request frame, reads back the mandatory K-line echo, then reads the real response.
+     * One question and its answer. A refusal is an answer; it throws when nothing usable came.
      *
-     * The timing calls here are the only ones on a path shared with the FLASH WRITE. Every one is
-     * void, cannot throw, and is inert outside a bulk read (the instrument only collects between
-     * begin() and finish()) — an instrument must never be able to change what a write does.
+     * Asked once unless `how` says otherwise. Recovery belongs to the layers that own a retry: putting it
+     * here would silently clear a latch mid-flash and let the erase-failure fallback re-issue ERASE after
+     * what may have been a DME reset.
      */
-    private async exchange(controlByte: number, payload: Uint8Array, timeoutMs = RESPONSE_TIMEOUT_MS): Promise<Ds2Frame> {
-        if (controlByte === Ds2Control.WRITE_MEMORY) this.programming = true;
-        // Only after a failure, and only in front of a question that brings data back. A baud switch, a cam
-        // target or the end of the diagnostic mode must go out whether the DME answers or not.
-        if (this.lateAnswers.pending && !this.programming && BRINGS_DATA.has(controlByte)) {
-            const thrownAway = await this.lateAnswers.clear();
-            if (thrownAway > 0) this.events.push(`LATE answer to an earlier request thrown away (${thrownAway} bytes)`);
-        }
-        try {
-            return await this.exchangeOnce(controlByte, payload, timeoutMs);
-        } catch (e) {
-            this.lateAnswers.gaveUpOn(controlByte, payload);
-            throw e;
+    private exchange(controlByte: number, payload: Uint8Array, timeoutMs?: number, how?: Asking): Promise<Ds2Frame> {
+        const signal = how?.cancellable && !this.uncancellable ? this.cancel.signal : undefined;
+        return this.line.ask(controlByte, payload, timeoutMs, how, signal);
+    }
+
+    /**
+     * Asks in a way that repeats. The line repeats what it lost; a refusal, or an answer `work` will not
+     * have, is asked for again here, within the same number of tries and with the same pauses.
+     */
+    private async persist<T>(how: Asking, work: (exchange: Exchange) => Promise<T>): Promise<T> {
+        const before = this.line.failures;
+        for (let refused = 0; ;) {
+            const failed = () => this.line.failures - before + refused;
+            let answered = false;
+            try {
+                return await work(async (control, payload, timeoutMs) => {
+                    const frame = await this.exchange(control, payload, timeoutMs, { ...how, tries: how.apart ? 1 : how.tries - failed() });
+                    answered = true;
+                    return frame;
+                });
+            } catch (e) {
+                if (answered) refused++;
+                else if (!how.apart || isCancelledCause((e as DmeLinkError).cause) || (e instanceof DmeLinkError && e.cause instanceof LinkError && e.cause.code === 'lost')) throw e;
+                const tried = failed();
+                if (tried >= how.tries) throw e;
+                await delay((this.cable.fault ? how.steps.faultRestMs ?? BREAK_SETTLE_MS : how.steps.againAfterMs ?? RETRY_DELAY_MS) * tried);
+                await this.resyncTransport();
+            }
         }
     }
 
-    private async exchangeOnce(controlByte: number, payload: Uint8Array, timeoutMs: number): Promise<Ds2Frame> {
-        this.timing.exchangeStart(performance.now());
-        // Named from the bytes about to go out, so the label can never disagree with the wire. A
-        // datalog's sample is three different shapes of exchange now and one median over all of
-        // them answers nothing — see TransferTiming.label.
-        this.timing.label(describeExchangeBytes(controlByte, payload));
-        const request = buildDs2Frame(DS2_DEFAULT_ADDRESS, controlByte, payload);
-        await this.transport.write(request);
-
-        const echo = await this.transport.readExact(request.length, timeoutMs);
-        // Marked before the mismatch check: the echo bytes are on the wire either way, and the
-        // turnaround measurement wants the arrival time of the last of them.
-        this.timing.echoComplete(performance.now());
-        if (!arraysEqual(echo, request)) {
-            // Report WHICH failure this is rather than leaving it to be guessed. classifyEchoMismatch
-            // separates "a stale response was read in the echo's place" (software desync) from "the
-            // line was pulled low mid-transmission" (electrical) by bit direction — see ds2.ts.
-            //
-            // Deliberately NO resync here. Recovery belongs to the layers that own retry
-            // (adaptationExchangeWithRetry, the poll retry, readMemoryChunkWithRetry); putting it in
-            // this primitive would also silently clear a latch mid-flash and let the erase-failure
-            // fallback re-issue ERASE after what may have been a DME reset.
-            const a = classifyEchoMismatch(request, echo);
-            const latched = this.transport.peekReadError();
-            // The analysis rides along in `cause`, not just flattened into the message. The dialog
-            // needs the verdict as data so it can offer the physical checklist for an electrical
-            // fault instead of "check the connection and retry" — advice that cannot work when
-            // something is pulling the line down.
-            throw new DmeLinkError(
-                `Unexpected K-line echo (sent ${toHex(request)}, got ${toHex(echo)}) — ${a.verdict} ` +
-                `[lag +${a.lag}, ${a.flips1to0} bit(s) 1→0, ${a.flips0to1} bit(s) 0→1, ` +
-                `${a.trailingZeroRun}-byte zero tail, ${this.transport.bufferedLength()} byte(s) still buffered` +
-                `${latched ? `, latched ${latched.name}` : ''}]`,
-                a,
-            );
-        }
-
-        const header = await this.transport.readExact(2, timeoutMs);
-        // Check the address before trusting the length byte. Out of frame, a bogus length would
-        // otherwise consume up to 253 further bytes (swallowing the NEXT response) or stall a whole
-        // timeout before the checksum finally rejected it.
-        if (header[0] !== DS2_DEFAULT_ADDRESS) {
-            throw new DmeLinkError(
-                `DS2 response out of frame: expected address 0x${DS2_DEFAULT_ADDRESS.toString(16)}, got ${toHex(header)}`,
-            );
-        }
-        const declaredLength = header[1];
-        if (declaredLength < 4) throw new DmeLinkError(`Invalid DS2 response length byte ${declaredLength}`);
-        const rest = await this.transport.readExact(declaredLength - 2, timeoutMs);
-
-        const full = new Uint8Array(declaredLength);
-        full.set(header, 0);
-        full.set(rest, 2);
-        // Only a completed exchange is recorded. A chunk that threw above is counted by retry()
-        // instead — mixing a failed exchange into the medians would blend a timeout into the
-        // turnaround figure, which is the one number this whole instrument exists to isolate.
-        this.timing.exchangeEnd(performance.now());
-        return parseDs2Frame(full);
+    /** Changes the rate of this end only. */
+    private async setBaud(baudRate: number): Promise<void> {
+        await this.cable.changeBaudRate(baudRate).catch(inWords);
+        this.currentBaud = baudRate;
     }
 
     /**
@@ -693,8 +611,7 @@ export class WebSerialDmeLink implements DmeLink {
         if (!accepted) return false; // DME rejected the switch — still at the current baud
         // The DME has committed to the new baud, so the local port MUST match it now.
         try {
-            await this.transport.reopen(target.baudRate);
-            this.currentBaud = target.baudRate;
+            await this.setBaud(target.baudRate);
         } catch (e) {
             throw new DmeLinkError(
                 `Baud switch to ${target.baudRate} could not reopen the serial port (${e instanceof Error ? e.message : String(e)}). ` +
@@ -863,40 +780,19 @@ export class WebSerialDmeLink implements DmeLink {
         });
     }
 
-    private async readMemoryChunk(segment: number, address: number, count: number): Promise<Uint8Array> {
+    private readMemoryChunk(segment: number, address: number, count: number): Promise<Uint8Array> {
         return readMemoryTelegram((control, payload) => this.exchange(control, payload), segment, address, count);
     }
 
-    /** Retries a chunk read up to CHUNK_RETRY_ATTEMPTS times, purging the transport between attempts
-     *  to resynchronize, mirroring the reference Ds2MemoryReader.ReadChunkWithRetryAsync. */
+    /** A chunk of a bulk read, asked for up to five times. Cancel Read is honoured between two tries. */
     private async readMemoryChunkWithRetry(segment: number, address: number, count: number): Promise<Uint8Array> {
-        let lastError: unknown;
-        for (let attempt = 1; attempt <= CHUNK_RETRY_ATTEMPTS; attempt++) {
-            this.throwIfCancelled();
-            try {
-                return await this.readMemoryChunk(segment, address, count);
-            } catch (e) {
-                lastError = e;
-                this.timing.retry();
-                if (attempt < CHUNK_RETRY_ATTEMPTS) {
-                    // Delay first, THEN resync. Resyncing first lets the DME's late response arrive
-                    // into the freshly-cleared buffer and desync the next attempt. purge() alone also
-                    // cannot clear a latched break, which is why all five attempts used to burn in
-                    // zero time once the line had glitched.
-                    //
-                    // Escalating, and longer after a break — the same rule adaptationExchangeWithRetry
-                    // already follows, and for the same reason: re-acquiring the reader does not repair
-                    // a disturbed line, only silence does. This path was the one that never learned it.
-                    // A flat 300ms gave a failing chunk 1.2 s of total settling where the reference
-                    // Ds2MemoryReader gives 4 s (1 s x 4); after a break this now matches that exactly
-                    // (400/800/1200/1600), and 3 s otherwise.
-                    const base = this.transport.hasReadError() ? BREAK_SETTLE_MS : CHUNK_RETRY_DELAY_MS;
-                    await delay(base * attempt);
-                    await this.resyncTransport();
-                }
-            }
+        this.throwIfCancelled();
+        const before = this.line.failures;
+        try {
+            return await this.persist(BULK, (exchange) => readMemoryTelegram(exchange, segment, address, count));
+        } finally {
+            for (let n = this.line.failures - before; n > 0; n--) this.timing.retry();
         }
-        throw lastError instanceof Error ? lastError : new DmeLinkError(String(lastError));
     }
 
     /**
@@ -928,20 +824,29 @@ export class WebSerialDmeLink implements DmeLink {
         let lastError: unknown;
         for (let attempt = 1; attempt <= WRITE_CHUNK_RETRY_ATTEMPTS; attempt++) {
             try {
-                return await this.exchange(
+                const frame = await this.exchange(
                     Ds2Control.WRITE_MEMORY,
                     buildWriteMemoryPayload(Ds2ProgrammingControl.WriteSegment, address, data),
                     timeoutMs,
                 );
+                if (attempt > 1) {
+                    // Two telegrams went out and one answer came. The other one, which reads the same, would
+                    // be taken for the answer to the next chunk.
+                    await delay(RETRY_DELAY_MS);
+                    await this.resyncTransport();
+                }
+                return frame;
             } catch (e) {
                 lastError = e;
+                // A cable that has gone does not come back between two tries.
+                if (e instanceof DmeLinkError && e.cause instanceof LinkError && e.cause.code === 'lost') break;
                 if (attempt < WRITE_CHUNK_RETRY_ATTEMPTS) {
                     // Same escalation as the read path, and longer after a break, for the same reason:
                     // re-acquiring the reader does not repair a disturbed line, only silence does.
                     // resyncTransport only touches the READ side — it clears a latched pump error or
                     // drops a stale tail — so it sends nothing to the DME and cannot disturb the
                     // programming session it is running inside.
-                    const base = this.transport.hasReadError() ? BREAK_SETTLE_MS : CHUNK_RETRY_DELAY_MS;
+                    const base = this.cable.fault ? BREAK_SETTLE_MS : RETRY_DELAY_MS;
                     await delay(base * attempt);
                     await this.resyncTransport();
                 }
@@ -969,7 +874,7 @@ export class WebSerialDmeLink implements DmeLink {
             (control, payload, timeout) => this.exchange(control, payload, timeout),
             segment, address, timeoutMs, requireProgrammingOk,
         );
-        if (segment === Ds2ProgrammingControl.FinishSegment && address === 0) this.programming = false;
+        if (segment === Ds2ProgrammingControl.FinishSegment && address === 0) this.line.programming = false;
     }
 
 
@@ -1013,14 +918,16 @@ export class WebSerialDmeLink implements DmeLink {
         let live: Array<{ span: Span; data: Uint8Array }> = [];
         try {
             for (let pass = 1; ; pass++) {
-                const failuresBefore = this.lateAnswers.failures;
+                const failuresBefore = this.line.failures;
                 live = [];
                 for (const span of plan.spans) {
                     live.push({ span, data: await this.readRange(toDs2Address(span.processor, span.start), span.length) });
                 }
-                if (this.lateAnswers.failures === failuresBefore && !this.lateAnswers.pending) break;
+                if (this.line.failures === failuresBefore && !this.line.pending) break;
                 if (pass === 2) throw new Error('the line did not stay clean');
                 this.events.push('FAST READ: a question had to be repeated, reading the spans again');
+                // What is still owed from this pass must not count against the next one.
+                await this.line.settle();
             }
         } catch (e) {
             this.events.push(`FAST READ skipped: could not read the spans to preserve (${(e as Error).message})`);
@@ -1072,7 +979,8 @@ export class WebSerialDmeLink implements DmeLink {
             // The last point a cancel can be honoured at no cost. See `uncancellable`.
             this.throwIfCancelled();
             // An answer still on its way could pass for the erase's.
-            if (this.lateAnswers.pending) throw new Error('an earlier answer may still be on its way');
+            await this.line.settle();
+            if (this.line.pending) throw new Error('an earlier answer may still be on its way');
             this.uncancellable = true;
             await this.sendProgrammingControl(
                 Ds2ProgrammingControl.RecyclingSegment, Ds2ProgrammingControl.RecycleOnlyAddress,
@@ -1124,7 +1032,7 @@ export class WebSerialDmeLink implements DmeLink {
             if (!eraseStarted) {
                 this.uncancellable = false;
                 // Only an erase opens a session, and none was sent.
-                this.programming = false;
+                this.line.programming = false;
                 this.fastReadGuard?.afterVerified();
                 this.events.push(`FAST READ skipped before erase: ${(e as Error).message}`);
                 return false;
@@ -1175,7 +1083,7 @@ export class WebSerialDmeLink implements DmeLink {
         if (switchFailure || (boosted && !(await this.linkRespondsAfterSwitch()))) {
             const wasAccepted = this.lastSwitchOutcome ?? 'accepted';
             try { await this.trySwitchBaud(Ds2BaudRate.Baud9600); } catch { }
-            try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+            try { await this.setBaud(9600); } catch { }
             // Guarded like the two above it: this whole block is the recovery, and a throw from
             // inside a recovery leaves the caller with the transport's complaint instead of the
             // fact that matters — that the read is going to happen at 9600.
@@ -1269,7 +1177,7 @@ export class WebSerialDmeLink implements DmeLink {
     async rebootDme(): Promise<boolean> {
         try {
             await this.exchange(Ds2Control.REBOOT, new Uint8Array(0), WRITE_RESPONSE_TIMEOUT_MS);
-            this.programming = false;
+            this.line.programming = false;
             this.events.push('DS2 reboot sent');
             return true;
         } catch (e) {
@@ -1347,7 +1255,7 @@ export class WebSerialDmeLink implements DmeLink {
             // Ask the DME to come back too, then force the local side regardless. Same order and same
             // best-effort reasoning as the restore in the finally below.
             try { await this.trySwitchBaud(Ds2BaudRate.Baud9600); } catch { }
-            try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+            try { await this.setBaud(9600); } catch { }
             await this.resyncTransport();
             boosted = false;
             // AFTER the restore: trySwitchBaud writes lastSwitchOutcome itself, so setting this first
@@ -1407,7 +1315,7 @@ export class WebSerialDmeLink implements DmeLink {
                 try {
                     await this.trySwitchBaud(Ds2BaudRate.Baud9600);
                 } catch {
-                    try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+                    try { await this.setBaud(9600); } catch { }
                 }
             }
         }
@@ -1532,7 +1440,7 @@ export class WebSerialDmeLink implements DmeLink {
         let writeTimeout = WRITE_RESPONSE_TIMEOUT_MS;
         this.lastSwitchOutcome = null;
         if (this.writeBaud !== 9600) {
-            if (!this.transport.reopenIsInPlace()) {
+            if (!this.cable.keepsLineOnBaudChange) {
                 this.lastSwitchOutcome = 'not attempted — this transport cannot change baud without reopening the port';
                 log.push(`BAUD boost skipped: ${this.lastSwitchOutcome}`);
             } else if (await this.trySwitchBaud(ds2BaudSpecFor(this.writeBaud))) {
@@ -1545,7 +1453,7 @@ export class WebSerialDmeLink implements DmeLink {
                     // Ask it back down, then force the local side regardless — same order and same
                     // best-effort reasoning as the read path's fallback.
                     try { await this.trySwitchBaud(Ds2BaudRate.Baud9600); } catch { }
-                    try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+                    try { await this.setBaud(9600); } catch { }
                     await this.resyncTransport();
                     // AFTER the restore: trySwitchBaud writes lastSwitchOutcome itself, so setting
                     // this first would have the fallback's own outcome overwrite the real one.
@@ -1644,7 +1552,7 @@ export class WebSerialDmeLink implements DmeLink {
                 try {
                     await this.trySwitchBaud(Ds2BaudRate.Baud9600);
                 } catch {
-                    try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+                    try { await this.setBaud(9600); } catch { }
                 }
                 log.push('BAUD restored to 9600');
             }
@@ -1970,7 +1878,7 @@ export class WebSerialDmeLink implements DmeLink {
         let boosted = false;
         let writeTimeout = WRITE_RESPONSE_TIMEOUT_MS;
         if (boostTo !== 9600) {
-            if (!this.transport.reopenIsInPlace()) {
+            if (!this.cable.keepsLineOnBaudChange) {
                 this.lastSwitchOutcome = 'not attempted — this transport cannot change baud without reopening the port';
             } else if (await this.trySwitchBaud(ds2BaudSpecFor(boostTo)).catch(() => false)) {
                 if (await this.linkRespondsAfterSwitch()) {
@@ -1979,7 +1887,7 @@ export class WebSerialDmeLink implements DmeLink {
                 } else {
                     const accepted = this.lastSwitchOutcome ?? 'accepted';
                     try { await this.trySwitchBaud(Ds2BaudRate.Baud9600); } catch { }
-                    try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+                    try { await this.setBaud(9600); } catch { }
                     try { await this.resyncTransport(); } catch { }
                     // AFTER the restore, for the reason the data write states: trySwitchBaud writes
                     // this field itself, so setting it first loses the outcome that matters.
@@ -2034,7 +1942,7 @@ export class WebSerialDmeLink implements DmeLink {
                 try {
                     await this.trySwitchBaud(Ds2BaudRate.Baud9600);
                 } catch {
-                    try { await this.transport.reopen(Ds2BaudRate.Baud9600.baudRate); this.currentBaud = 9600; } catch { }
+                    try { await this.setBaud(9600); } catch { }
                 }
                 this.events.push(`${describe}: baud restored to 9600`);
             }
@@ -2146,7 +2054,7 @@ export class WebSerialDmeLink implements DmeLink {
         // on a chip that may not have the knob, and a run must not wait on it or fail with it. Paired
         // with the restore in endLogTiming, which every run reaches — the poll loop's `finally` calls
         // it on the clean exit and on the failed one alike.
-        void this.transport.setLatencyTimer?.('log');
+        void this.cable.setLatency?.(LATENCY_MS.log);
 
         // Sized from the exchanges the run will actually make. It used to be hard-wired to the EGAS
         // block because the inertia run was the only caller; a VE sample is two exchanges of 35 and
@@ -2196,7 +2104,7 @@ export class WebSerialDmeLink implements DmeLink {
     /** Closes the datalog timing window and returns what it collected, or null if DIAG was off.
      *  Also puts the transport's latency timer back — see beginLogTiming. */
     endLogTiming(error?: unknown): TransferTimingReport | null {
-        void this.transport.setLatencyTimer?.('idle');
+        void this.cable.setLatency?.(LATENCY_MS.idle);
         return this.timing.finish(error);
     }
 
@@ -2455,19 +2363,7 @@ export class WebSerialDmeLink implements DmeLink {
         this.assertConnected();
         if (this.startTime === 0) this.startTime = performance.now();
 
-        let frame: Ds2Frame | null = null;
-        let lastError: unknown;
-        for (let attempt = 1; attempt <= POLL_RETRY_ATTEMPTS; attempt++) {
-            try {
-                await this.resyncTransport();
-                frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([EGAS_MEASUREMENT_BLOCK.selection]));
-                lastError = undefined;
-                break;
-            } catch (e) {
-                lastError = e;
-            }
-        }
-        if (!frame) throw lastError instanceof Error ? lastError : new DmeLinkError(String(lastError));
+        const frame = await this.persist(POLL, (exchange) => exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([EGAS_MEASUREMENT_BLOCK.selection])));
         if (!isPositiveResponse(frame)) throw new DmeLinkError('EGAS block (selection 83) read rejected by DME');
         // No length assertion beyond the decoder's own. An all-zero 52 bytes is the NORMAL answer on
         // a car that has never faulted, and throwing on it would turn a healthy result into an error.
@@ -3013,45 +2909,17 @@ export class WebSerialDmeLink implements DmeLink {
         };
     }
 
-    /**
-     * Block 3, with the retry the sample depends on.
-     *
-     * The resync is conditional on the FIRST attempt and unconditional on a retry. It exists because
-     * this used to be the one user-initiated first exchange with no purge, so it inherited any desync
-     * an earlier failed operation left behind — reasoning about recovering from a mess, which holds
-     * on a retry. On the happy path there is nothing to purge (the previous sample consumed its whole
-     * response), and on WebUSB `purge()` is a USB control transfer paid several times a second for a
-     * buffer that is already empty. `bufferedLength() > 0 || hasReadError()` is the same test the
-     * read path uses, so a latched error or a stale tail still triggers it.
-     */
+    /** Block 3, which every sample needs, on the POLL budget. */
     private async pollStandardBlock(): Promise<Uint8Array> {
-        let frame: Ds2Frame | null = null;
-        let error: unknown;
-        for (let attempt = 1; attempt <= POLL_RETRY_ATTEMPTS; attempt++) {
-            try {
-                if (attempt > 1 || this.transport.bufferedLength() > 0 || this.transport.hasReadError()) {
-                    await this.resyncTransport();
-                }
-                frame = await this.exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([STANDARD_MEASUREMENT_BLOCK.selection]));
-                error = undefined;
-                break;
-            } catch (e) {
-                error = e;
-            }
-        }
-        if (!frame) throw error instanceof Error ? error : new DmeLinkError(String(error));
+        const frame = await this.persist(POLL, (exchange) => exchange(Ds2Control.READ_IO_STATUS, new Uint8Array([STANDARD_MEASUREMENT_BLOCK.selection])));
         if (!isPositiveResponse(frame)) throw new DmeLinkError('Standard measurement block read rejected by DME');
         return frame.payload;
     }
 
     /**
-     * A RAM read on the POLL budget: two attempts, no delay, resync only if the transport says so.
-     *
-     * Deliberately not `readMemoryChunkWithRetry`. That one is the bulk-read budget — five attempts
-     * with escalating 300-1600 ms settles, up to about four seconds — which is right for a chunk of
-     * a 65 KB image that must not be re-read from the start, and catastrophic inside a poll loop
-     * running four times a second. It also checks and honours the `aborted` latch, which belongs to
-     * Cancel Read and has nothing to do with a datalog.
+     * A RAM read on the POLL budget. Deliberately not `readMemoryChunkWithRetry`: up to about four seconds
+     * of settling is right for a chunk of a 65 KB image and catastrophic inside a poll loop running four
+     * times a second, and Cancel Read has nothing to do with a datalog.
      */
     private async pollRamChunk(read: { segment: number; address: number; count: number }): Promise<Uint8Array> {
         // The public readRam checks this; the poll path did not, so a list that reached here without
@@ -3060,18 +2928,7 @@ export class WebSerialDmeLink implements DmeLink {
         if (!isRamReadInRange(read.segment, read.address, read.count)) {
             throw new DmeLinkError(`RAM read 0x${read.address.toString(16)} +${read.count} is outside every declared window`);
         }
-        let error: unknown;
-        for (let attempt = 1; attempt <= POLL_RETRY_ATTEMPTS; attempt++) {
-            try {
-                if (attempt > 1 || this.transport.bufferedLength() > 0 || this.transport.hasReadError()) {
-                    await this.resyncTransport();
-                }
-                return await this.readMemoryChunk(read.segment, read.address, read.count);
-            } catch (e) {
-                error = e;
-            }
-        }
-        throw error instanceof Error ? error : new DmeLinkError(String(error));
+        return this.persist(POLL, (exchange) => readMemoryTelegram(exchange, read.segment, read.address, read.count));
     }
 
     private assertAdaptationsAvailable() {
@@ -3098,7 +2955,7 @@ export class WebSerialDmeLink implements DmeLink {
     private async drainUntilQuiet(): Promise<void> {
         let breakRounds = 0;
         for (let round = 0; round < DRAIN_MAX_ROUNDS; round++) {
-            const wasBroken = this.transport.hasReadError();
+            const wasBroken = this.cable.fault !== null;
             // Stop cycling the reader once a few real settle windows haven't helped. Continuing would
             // only churn: nine cancel/re-acquire cycles in two seconds is what made a break on this
             // path survive every automatic attempt while a manual retry seconds later succeeded.
@@ -3111,7 +2968,7 @@ export class WebSerialDmeLink implements DmeLink {
             await delay(wasBroken ? BREAK_SETTLE_MS * breakRounds : DRAIN_QUIET_MS);
             // Quiet means both empty AND no error: a break latches the pump and stops new bytes, so
             // an empty buffer alone would read as "quiet" on a dead line.
-            if (this.transport.bufferedLength() === 0 && !this.transport.hasReadError()) return;
+            if (this.cable.queued === 0 && !this.cable.fault) return;
         }
         try { await this.resyncTransport(); } catch { }
     }
@@ -3121,8 +2978,7 @@ export class WebSerialDmeLink implements DmeLink {
      *  retries, so neither a leftover response nor a break carries into the next request — or into a
      *  later START TUNE, which was the real-vehicle symptom. */
     private async resyncTransport(): Promise<void> {
-        if (this.transport.hasReadError()) await this.transport.recoverRead();
-        else this.transport.purge();
+        await this.line.resync();
     }
 
     /**
@@ -3140,24 +2996,9 @@ export class WebSerialDmeLink implements DmeLink {
     private async adaptationExchangeWithRetry(
         control: number, payload: Uint8Array, timeoutMs: number, describe: string,
     ): Promise<Ds2Frame> {
-        let lastError: unknown;
-        for (let attempt = 1; attempt <= ADAPT_RETRY_ATTEMPTS; attempt++) {
-            try {
-                // Inside the try on purpose: resyncTransport can throw (device gone), and outside it
-                // that throw would escape the loop entirely, discarding the remaining attempts and
-                // replacing the actual DS2 diagnosis with a recovery error.
-                await this.resyncTransport();
-                // Let the line settle after the purge before transmitting into it.
-                await delay(RESYNC_SETTLE_MS);
-
-                // BUSY is the DME saying "still working", not "no". Re-ask on its own budget so a
-                // slow EEPROM commit cannot burn the transport retries that exist for line faults.
-                let frame = await this.exchange(control, payload, timeoutMs);
-                for (let busy = 0; frame.controlOrStatus === Ds2Status.BUSY && busy < BUSY_POLL_ATTEMPTS; busy++) {
-                    await delay(BUSY_POLL_INTERVAL_MS);
-                    frame = await this.exchange(control, payload, timeoutMs);
-                }
-
+        try {
+            return await this.persist(ADAPT, async (exchange) => {
+                const frame = await exchange(control, payload, timeoutMs);
                 if (!isPositiveResponse(frame)) {
                     const status = frame.controlOrStatus;
                     throw new DmeLinkError(
@@ -3166,25 +3007,13 @@ export class WebSerialDmeLink implements DmeLink {
                     );
                 }
                 return frame;
-            } catch (e) {
-                lastError = e;
-                // Escalating, and longer after a break: a flat 300ms gave the line barely a second of
-                // total settling across all three attempts, which is why the automatic retries kept
-                // failing where a manual retry a few seconds later worked.
-                //
-                // Skipped after the final attempt — there is nothing left to settle for, and paying it
-                // anyway delayed the user's error by up to 1.2 s. readMemoryChunkWithRetry already
-                // guards this the same way.
-                if (attempt < ADAPT_RETRY_ATTEMPTS) {
-                    const base = this.transport.hasReadError() ? BREAK_SETTLE_MS : ADAPT_RETRY_DELAY_MS;
-                    await delay(base * attempt);
-                }
-            }
+            });
+        } catch (e) {
+            // Leave the line usable for whatever runs next — most importantly a START TUNE poll. Guarded so
+            // that a failed cleanup does not take the place of what went wrong.
+            try { await this.resyncTransport(); } catch { }
+            throw e;
         }
-        // Leave the transport usable for whatever runs next — most importantly a START TUNE poll.
-        // Guarded so a failed cleanup can't overwrite lastError one line before we report it.
-        try { await this.resyncTransport(); } catch { }
-        throw lastError instanceof Error ? lastError : new DmeLinkError(String(lastError));
     }
 
     /** Reads one adaptation block. Same request shape as a live-measurement poll — control 0x0B with
