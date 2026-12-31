@@ -187,6 +187,8 @@ export function patchesMissing(p: FlowArgs['patches'], road: boolean): string[] 
 export const patchesBeforeRoad = (p: FlowArgs['patches'], road: boolean): string[] =>
     (p && !patchesMissing(p, road).length ? patchesMissing(p, true) : []);
 
+const WHAT_FOR: Record<string, string> = { 'WOT TH': '全開でも λ で燃料を合わせる', 'DS2 VMAX': '20 km/h を超えてもカム角の指令を受ける' };
+
 /** The ones it does carry, in the same names. */
 const patchesIn = (p: NonNullable<FlowArgs['patches']>): string[] =>
     [...(p.patch ? ['PATCH'] : []), ...(p.tankVent ? ['TANK VENT'] : []), ...(p.wotTh ? ['WOT TH'] : []), ...(p.ds2Vmax ? ['DS2 VMAX'] : [])];
@@ -196,10 +198,10 @@ export function patchWords(p: FlowArgs['patches'], road: boolean): string {
     if (!p) return '';
     const missing = patchesMissing(p, road), inCar = patchesIn(p);
     if (!missing.length) {
-        // The whole state from the start (the owner, 2026-12-26), so that the WRITE before the road is
-        // announced and does not appear out of nowhere (2026-12-31).
+        // The WRITE before the road is announced ahead of it, each name with what it is for (the owner,
+        // 2026-12-31: a WRITE out of nowhere, and "DS2 VMAX" with no explanation).
         const later = patchesBeforeRoad(p, road);
-        return `${inCar.join('、')} は、車に入っています。${later.length ? `${later.join('、')} は、まだ入っていません。停車中のテストには要りません。走行中のテストの前に、1 回書き込みます。` : ''}`;
+        return `${inCar.join('、')} は、車に入っています。${later.length ? `停車中のテストは、このまま始められます。走行中のテストの前に、${later.map(n => `${n}（${WHAT_FOR[n]}）`).join('と ')}を、1 回書き込みます。` : ''}`;
     }
     // Each new switch with what it is for (the owner, 2026-12-31: nothing starts without an explanation).
     const because = [
