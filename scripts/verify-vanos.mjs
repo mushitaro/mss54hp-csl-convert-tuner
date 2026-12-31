@@ -27,6 +27,11 @@ import { validate } from '../src/lib/vanos/jsonSchema.ts';
 import { LOG_PROFILES, VANOS_CAM_READ_NAME, VANOS_SPEED_READ_NAME, selectableModes } from '../src/lib/log-engine/logProfile.ts';
 import { FEATURES, MODE_TABS, MODE_WRITES, featureEnabled } from '../src/lib/features.ts';
 
+import { followPlanFor } from '../src/lib/vanos/estimateV2.ts';
+import { readVanosMap } from '../src/lib/vanos/vanosMaps.ts';
+import { drivenSource, drivenTestCells } from '../src/lib/vanos/drivenCells.ts';
+import { inBox, inCellPlace } from '../src/lib/vanos/follow.ts';
+
 let failed = 0;
 function check(name, ok, detail = '') {
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && detail ? `  (${detail})` : ''}`);
@@ -224,6 +229,35 @@ console.log('\n[the v1 estimate on this PC, read and not copied]');
     } else {
         console.log('  SKIP  OpenWAM-data is not on this PC');
     }
+}
+
+console.log('\n[the range of a driven plan]');
+{
+    // Every part-load point of the real maps, as the drive names it (RO to two decimals), alone and
+    // beside a point of the same row that is not measured. The app may command from one breakpoint
+    // below the cell to one above, so a car a little to either side of it is followed.
+    const image = new Uint8Array(readFileSync(new URL('../public/mock/csl-0401-community-patch-v1.partial.bin', here)));
+    const maps = { intake: readVanosMap(image, 'intake'), exhaust: readVanosMap(image, 'exhaust') };
+    let points = 0;
+    const cut = [], split = [];
+    for (const cam of ['intake', 'exhaust']) {
+        const { rpm, load } = maps[cam];
+        for (let r = 1; r + 1 < load.length && load[r + 1] < 85; r++) for (let c = 1; c + 1 < rpm.length; c++) {
+            points++;
+            const cell = (col, more = {}) => ({ cam, rpm: rpm[col], ro: Math.round(load[r] * 100) / 100, car: 20, otherCar: 20, visitsSeen: 3, samplesSeen: 20, ...more });
+            for (const beside of [false, true]) {
+                const cells = drivenTestCells([cell(c), ...(beside ? [cell(c + 1, { notSteady: true })] : [])], []);
+                const f = followPlanFor(drivenSource(maps, { rpm: [], load: [], values: [] }, cells), cam, [cells[0]], { referenceOnly: true }).follow;
+                const near = (a, b) => (3 * a + b) / 4;
+                const sides = [near(load[r], load[r - 1]), near(load[r], load[r + 1])];
+                const where = `${cam} ${rpm[c]} rpm RO ${load[r].toFixed(2)}`;
+                if (!sides.every(y => inBox(f, rpm[c], y))) cut.push(where);
+                if (!inCellPlace(f, f.cells[0], rpm[c], load[r]) || f.grid.ro.some((y, k) => k && y - f.grid.ro[k - 1] < 0.1)) split.push(where);
+            }
+        }
+    }
+    check(`all ${points} points are followed on both sides of their RO`, points > 200 && cut.length === 0, `${cut.length} cut, e.g. ${cut[0]}`);
+    check('and none has a second line of the grid beside its own', split.length === 0, `${split.length}, e.g. ${split[0]}`);
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASS');

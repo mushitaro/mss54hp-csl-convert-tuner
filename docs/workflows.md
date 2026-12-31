@@ -97,7 +97,9 @@ opening anything**.
   DME applies 1.000 everywhere, which keeps the VE log clear of the exhaust-temperature enrichment
   and the lambda ramp that follows each step of it. K HOLD arms with PATCH and can be turned off on
   its own (for the DRREL and full-load VE runs); FINALIZE switches the patches off and the WRITE that
-  follows puts the stock floor back. These change
+  follows puts the stock floor back. In a VANOS session PATCH also arms **DS2 VMAX**: the DME refuses
+  every actuator command above `K_DS2_VMAX` (20 km/h as delivered), and the road test sends one; it is
+  back to 20 km/h once PATCH is off and written. These change
   what the DME *does*, not what a table says.
 - **RESTORE** — putting a table back to the bytes the binary was loaded with. One row per table,
   each named in the ECU's own vocabulary, and locked against the write of the same table: whichever

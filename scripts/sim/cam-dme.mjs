@@ -19,10 +19,11 @@
  * Not from the car: how fast a cam turns (80 °KW/s) and how long the DME keeps a silent session (2.5 s).
  */
 import { SimDme, healthyPair } from './sim-dme.mjs';
-import { buildDs2Frame, Ds2Control, Ds2Status, VanosPin } from '../../src/ported/ds2-tool/ds2.ts';
+import { buildDs2Frame, Ds2Control, Ds2ProgrammingControl, Ds2Status, Mss54HpDataTuneLayout, VanosPin } from '../../src/ported/ds2-tool/ds2.ts';
 import {
     STANDARD_MEASUREMENT_BLOCK, OPERATING_MEASUREMENTS_BLOCK,
 } from '../../src/ported/ds2-tool/liveValueBlocks.ts';
+import { DS2_VMAX } from '../../src/config/constants.ts';
 import { byteLength } from '../../src/ported/ds2-tool/blockDecoder.ts';
 import { Mss54HpRamSignals } from '../../src/lib/dme-link/ramMap.ts';
 
@@ -41,9 +42,12 @@ function block(def, values) {
 }
 
 export class CamDme extends SimDme {
-    constructor({ pair = healthyPair('TESTVIN000001'), now = () => performance.now(), vmax = {} } = {}) {
+    /** `tune`: the 64 KB data partition (slave half, then master), read and written as a car's is. Without one
+     *  the limits are `vmax`; with one they are the two bytes of it, as in the car. */
+    constructor({ pair = healthyPair('TESTVIN000001'), now = () => performance.now(), vmax = {}, tune = null } = {}) {
         super(pair);
         this.now = now;
+        this.tune = tune;
         this.vmax = { slave: 20, master: 20, ...vmax };
         this.engine = { rpm: 850, ro: 0.3, kmh: 0, coolant: 92, oilLatch: true };
         /** Where the car's own map has the cams; a test may replace it. */
@@ -74,7 +78,29 @@ export class CamDme extends SimDme {
         }
     }
 
-    tooFast() { return this.engine.rpm > 0 && this.engine.kmh > Math.min(this.vmax.slave, this.vmax.master); }
+    tooFast() {
+        const limits = this.tune ? DS2_VMAX.ADDRESSES.map(a => this.tune[a]) : Object.values(this.vmax);
+        return this.engine.rpm > 0 && this.engine.kmh > Math.min(...limits);
+    }
+
+    /** The data partition beside the service blocks. */
+    sector(address) {
+        const { slave, master } = Mss54HpDataTuneLayout;
+        for (const [area, from] of [[slave, 0], [master, slave.length]]) {
+            if (this.tune && address >= area.address && address < area.address + area.length) return [this.tune.subarray(from, from + area.length), address - area.address];
+        }
+        return super.sector(address);
+    }
+    program(p, address, ok, refuse) {
+        if (this.engine.rpm > 0) return refuse();           // the DME takes no write while the engine turns
+        if (p[0] === 6 && this.tune && address === Ds2ProgrammingControl.DataProgrammingSessionAddress) {
+            this.tune.fill(0xFF);
+            this.session = true;
+            this.flashes = (this.flashes ?? 0) + 1;
+            return ok([6, (address >> 16) & 255, (address >> 8) & 255, address & 255, 0, 1]);
+        }
+        return super.program(p, address, ok, refuse);
+    }
 
     ram() {
         const R = Mss54HpRamSignals, e = this.engine, soll = this.map(e);

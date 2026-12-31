@@ -5768,7 +5768,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       restoreve: 've', restorewarmup: 've',
       // K HOLD rides with 've' with the rest of PATCH: it is what the stable VE workflow measures
       // part load under, so a build that offers VE offers the hold.
-      patch: 've', map: 've', ltft: 've', tankvent: 've', wotth: 've', khold: 've',
+      patch: 've', map: 've', ltft: 've', tankvent: 've', wotth: 've', khold: 've', ds2vmax: 'vanos',
       vanos: 'vanos', vanosprevious: 'vanos', vanosbefore: 'vanos',
     };
     /**
