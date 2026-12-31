@@ -60,6 +60,8 @@ const patchesOf = (f: FlashRecord) => ({
     applyWotDisable: !!f.settings.applyWotDisable,
     applyTankVentDisable: !!f.settings.applyTankVentDisable,
     applyRfKorrHold: !!f.settings.applyRfKorrHold,
+    // Not coerced: the BASE of an older record may carry the raised limit from elsewhere.
+    applyDs2Vmax: f.settings.applyDs2Vmax,
 });
 
 /**
@@ -134,6 +136,7 @@ export interface SeededToggles {
     applyWotDisable?: boolean;
     applyTankVentDisable?: boolean;
     applyRfKorrHold?: boolean;
+    applyDs2Vmax?: boolean;
     writeWarmup?: boolean;
     restoreWotFuel?: boolean;
     restoreVe?: boolean;
@@ -146,7 +149,7 @@ export interface SeededToggles {
  * What a reopened (or recovered) session's toggles start at.
  *
  *     draft, settings current     every toggle from the settings — the operator's pending intent
- *     draft, settings older       the four logic patches detected from the car image; the rest of
+ *     draft, settings older       the logic patches detected from the car image; the rest of
  *                                 the settings (RF KORR, WARMUP, the restores) kept, since nothing
  *                                 derived has gone out from a draft — and ALPHA-N OFF
  *     draft, no settings          everything detected / defaulted, as a fresh load (ALPHA-N OFF)
@@ -205,6 +208,8 @@ export function seedToggles(
         // Absent reads off — no session saved before the field could have carried the patch.
         applyTankVentDisable: !!s.applyTankVentDisable,
         applyRfKorrHold: !!s.applyRfKorrHold,
+        // Absent stays absent, so the load reads the car's bytes.
+        applyDs2Vmax: s.applyDs2Vmax,
         ...rest,
         // The operator's saved arm. Absent is no choice, so OFF — the seeding reading, not the
         // reproduction one (TuneSettings.writeVe); see the header.
@@ -212,12 +217,13 @@ export function seedToggles(
     };
 }
 
-/** The four switches NEXT carries over. */
+/** The switches NEXT carries over. */
 export interface LogicToggles {
     applyPatch: boolean;
     applyWotDisable: boolean;
     applyTankVentDisable: boolean;
     applyRfKorrHold: boolean;
+    applyDs2Vmax: boolean;
 }
 
 /**
@@ -235,6 +241,7 @@ export function sessionToggles(
         applyWotDisable: seed?.applyWotDisable ?? det.applyWotDisable,
         applyTankVentDisable: seed?.applyTankVentDisable ?? det.applyTankVentDisable,
         applyRfKorrHold: seed?.applyRfKorrHold ?? !!det.applyRfKorrHold,
+        applyDs2Vmax: seed?.applyDs2Vmax ?? !!det.applyDs2Vmax,
     };
 }
 
@@ -263,7 +270,7 @@ export interface NextStart {
  * `which: 'car'` makes `parentSessionId` the parent itself, so the tree, the badge ("from #N") and
  * the high-Δ guard's ancestor walk all go to the session this one actually continues.
  *
- * Only the four logic switches and the filter settings travel. The derived rows — ALPHA-N included,
+ * Only the logic switches and the filter settings travel. The derived rows — ALPHA-N included,
  * which opens OFF as on any fresh load — belong to the parent's drive, the high-Δ guard is the
  * parent's own measurement and is read through the ancestor walk rather than copied, and the
  * calibration edits are already inside the bytes if they were written.
@@ -287,6 +294,7 @@ export function nextStart(
             applyWotDisable: from.toggles.applyWotDisable,
             applyTankVentDisable: from.toggles.applyTankVentDisable,
             applyRfKorrHold: from.toggles.applyRfKorrHold,
+            applyDs2Vmax: from.toggles.applyDs2Vmax,
             writeWarmup: false,
             restoreWotFuel: false,
             restoreVe: false,

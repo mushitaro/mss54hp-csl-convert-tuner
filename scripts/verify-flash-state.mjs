@@ -39,6 +39,7 @@ console.log('\n[road state is every tuning-only patch, not two of them]');
     // K HOLD leaves the DME without its cold-exhaust enrichment — the same kind of switch, and the
     // one FINALIZE exists to take back out.
     check('K HOLD is NOT road state', !isRoadState(flash({ settings: { applyRfKorrHold: true } })));
+    check('DS2 VMAX is NOT road state', !isRoadState(flash({ settings: { applyDs2Vmax: true } })));
     // Retired, but a record that flashed it described a car that was not in its road state then.
     check('a legacy RF GATE record is not road state either',
         !isRoadState(flash({ settings: { applyRfKorrGateDrop: true } })));

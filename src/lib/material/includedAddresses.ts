@@ -34,6 +34,8 @@ export const INCLUDED_ADDRESSES: AddressTable = {
     KL_SA_N40_HYS_GANG: { at: { addr: 0x0E2A }, x: { addr: 0x0E2A, bits: 8, math: 'X', n: 8 }, y: { addr: 0x0E32, bits: 8, math: 'x*40', n: 8 } },
     KL_SMG_MOT_J_MOTOR: { at: { addr: 0x2ACC }, x: { addr: 0x2ACC, bits: 8, math: 'x*40', n: 3 }, y: { addr: 0x2ACF, bits: 8, math: 'x/128', n: 3 } },
     KL_TI_N_ZWD_LL: { at: { addr: 0x00B2 }, x: { addr: 0x00B2, bits: 8, math: 'x*40', n: 6 }, y: { addr: 0x00B8, bits: 8, math: 'x/128', n: 6 } },
+    K_DS2_VMAX: { at: { addr: 0xF004, bits: 8, math: 'x' } },
+    K_DS2_VMAX_S: { at: { addr: 0x6004, bits: 8, math: 'x' } },
     K_EVAN1_DRUCK: { at: { addr: 0x181E, bits: 16, signed: true, math: 'x/10' } },
     K_EVAN1_DRUCK_HYS: { at: { addr: 0x1820, bits: 16, signed: true, math: 'x/10' } },
     K_EVAN1_SOLL_MAX: { at: { addr: 0x180A, bits: 16, signed: true, math: 'x/10' } },

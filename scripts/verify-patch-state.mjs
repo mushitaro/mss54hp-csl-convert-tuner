@@ -136,7 +136,7 @@ console.log('\n[a session with no tuneSettings can still say what is in the car]
     // — absent here — because the replay of a drive recorded on it must see it.
     check('and re-arms nothing else',
         Object.keys(armed).sort().join(',')
-        === 'applyPatch,applyRfKorrGateDrop,applyRfKorrHold,applyTankVentDisable,applyWotDisable',
+        === 'applyDs2Vmax,applyPatch,applyRfKorrGateDrop,applyRfKorrHold,applyTankVentDisable,applyWotDisable',
         Object.keys(armed).join(','));
     check('a record without the retired drop leaves it undefined', armed.applyRfKorrGateDrop === undefined);
     const legacyDrop = armedPatchesFromHistory({

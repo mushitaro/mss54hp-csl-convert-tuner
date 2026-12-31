@@ -2,7 +2,7 @@ import type { EcuNumericDef } from '@/lib/ecu-items/types';
 import { quantise } from '@/lib/ecu-items/quantise';
 import { SEALED_CAL_SYMBOLS } from '@/lib/idle/seal';
 import { findEcuItem } from '@/lib/ecu-items/catalog';
-import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, WOT_FUEL_ROWS, COMMUNITY_WOT_FUEL_RAW, MAP_DIMENSIONS, RF_KORR_GATE_FLOOR } from '@/config/constants';
+import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, DS2_VMAX, WOT_FUEL_ROWS, COMMUNITY_WOT_FUEL_RAW, MAP_DIMENSIONS, RF_KORR_GATE_FLOOR } from '@/config/constants';
 import type { CalParamDef } from './types';
 import type { DecodedRun } from './decode';
 
@@ -207,7 +207,7 @@ export interface RunSpan {
 /**
  * Bytes the PATCH group writes BOTH DIRECTIONS on every build
  * (enable/disableMapCorrection, setWOTThreshold, setTankVentDisable,
- * setRfKorrGateFloor in
+ * setRfKorrGateFloor, setDs2Vmax in
  * useBinaryFile.buildPatchedBuffer). An edit here would either be overwritten
  * silently or silently contradict patchStatus — so these are permanent locks,
  * not conflicts.
@@ -221,6 +221,7 @@ export function managedSpans(): RunSpan[] {
         { address: EXPERIMENTAL_CONFIG.ADDRESS_WOT_THRESHOLD_MAP, length: 16 * 2, owner: 'WOT LIMIT' }, // KF_BZ_WDK_VL z
         { address: RF_KORR_GATE_FLOOR.VALUES_ADDRESS, length: RF_KORR_GATE_FLOOR.POINTS * 2,
           owner: 'K HOLD' },                                                           // kl_rf_korr_rf_min y
+        ...DS2_VMAX.ADDRESSES.map(address => ({ address, length: 1, owner: 'DS2 VMAX' })),  // K_DS2_VMAX, K_DS2_VMAX_S
     ];
 }
 

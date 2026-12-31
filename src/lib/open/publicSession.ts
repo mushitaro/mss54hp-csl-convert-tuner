@@ -42,7 +42,7 @@ export type RawKind = keyof typeof RAW_CHANNELS;
 
 /** How the values were calculated (TuneSettings): switches, and the log filter's numbers. */
 export const SETTING_FLAGS = [
-    'applyPatch', 'applyWotDisable', 'applyTankVentDisable', 'applyRfKorrHold', 'applyRfKorrGateDrop', 'writeWarmup', 'writeWot', 'restoreWotFuel',
+    'applyPatch', 'applyWotDisable', 'applyTankVentDisable', 'applyRfKorrHold', 'applyDs2Vmax', 'applyRfKorrGateDrop', 'writeWarmup', 'writeWot', 'restoreWotFuel',
     'restoreVe', 'restoreWarmup', 'writeRfKorr', 'writeVe', 'writeIdle', 'writeLls',
 ] as const;
 export const FILTER_SETTINGS = [

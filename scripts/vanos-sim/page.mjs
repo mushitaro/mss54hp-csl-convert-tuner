@@ -62,6 +62,8 @@ export class SimPage {
         this.wantPatch = null;
         /** The manifest's WOT TH switch (page.tsx applyWotDisable); null = as the car image has it. */
         this.wantWotDisable = null;
+        /** The manifest's DS2 VMAX switch (page.tsx applyDs2Vmax); null = as the car image has it. */
+        this.wantDs2Vmax = null;
         this.shown = [];
 
         this.onMark = (text) => { this.marks.push({ t: clock.now, text }); };
@@ -179,7 +181,7 @@ export class SimPage {
         const image = this.carImage ?? this.binaryBuffer;
         if (!image) return null;
         const p = readLogicPatches(image);
-        return { patch: p.applyPatch, tankVent: p.applyTankVentDisable, wotTh: p.applyWotDisable };
+        return { patch: p.applyPatch, tankVent: p.applyTankVentDisable, wotTh: p.applyWotDisable, ds2Vmax: !!p.applyDs2Vmax };
     }
     renderFlow() {
         this.flowHost.render({
@@ -309,12 +311,22 @@ export class SimPage {
             writePrep: () => ({
                 patches: () => {
                     const p = readLogicPatches(page.carImage ?? page.binaryBuffer);
+                    const patchIn = p.applyPatch && p.applyTankVentDisable;
+                    if (patchIn && page.flow.facts.patchesMissing.includes('DS2 VMAX')) return [
+                        { id: 'patch', name: 'DS2 VMAX', on: !!page.toggles(new Uint8Array(page.binaryBuffer)).applyDs2Vmax, inCar: false, needed: true },
+                        { id: 'wot_th', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyWotDisable, inCar: p.applyWotDisable, needed: !p.applyWotDisable },
+                    ];
                     return [
                         { id: 'patch', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch, inCar: p.applyPatch && p.applyTankVentDisable, needed: page.missingPatches.length > 0 },
                         { id: 'wot_th', on: page.toggles(new Uint8Array(page.binaryBuffer)).applyWotDisable, inCar: p.applyWotDisable, needed: !p.applyWotDisable },
                     ];
                 },
-                setPatchOn: (id) => { if (id === 'wot_th') page.wantWotDisable = true; else page.wantPatch = true; },
+                setPatchOn: (id) => { 
+                    if (id === 'wot_th') { page.wantWotDisable = true; return; }
+                    const p = readLogicPatches(page.carImage ?? page.binaryBuffer);
+                    page.wantDs2Vmax = true;
+                    if (!(p.applyPatch && p.applyTankVentDisable)) page.wantPatch = true;
+                },
                 alphaN: () => null,
                 setAlphaNOn: () => {},
                 showWrite: () => { page.shown.push('dash'); },
@@ -360,7 +372,7 @@ export class SimPage {
         const p = readLogicPatches(ab(image));
         return {
             applyPatch: this.wantPatch ?? p.applyPatch, applyWotDisable: this.wantWotDisable ?? p.applyWotDisable, applyTankVentDisable: this.wantPatch ?? p.applyTankVentDisable,
-            applyRfKorrHold: this.wantPatch ?? !!p.applyRfKorrHold, writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
+            applyRfKorrHold: this.wantPatch ?? !!p.applyRfKorrHold, applyDs2Vmax: this.wantDs2Vmax ?? !!p.applyDs2Vmax, writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
         };
     }
     writeExtras({ vanosArmed, ownEdits = [], conflictSpans = [] }) {

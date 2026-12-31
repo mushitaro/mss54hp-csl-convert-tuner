@@ -590,7 +590,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     currentMap, binaryBuffer, patchStatus,
     applyPatch, setApplyPatch, applyWotDisable, setApplyWotDisable,
     applyTankVentDisable, setApplyTankVentDisable,
-    applyRfKorrHold, setApplyRfKorrHold,
+    applyRfKorrHold, setApplyRfKorrHold, applyDs2Vmax, setApplyDs2Vmax,
     writeWarmup, setWriteWarmup, restoreWotFuel, setRestoreWotFuel, writeRfKorr, setWriteRfKorr,
     restoreVe, setRestoreVe, restoreWarmup, setRestoreWarmup,
   } = binaryFileState;
@@ -903,10 +903,10 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
    */
   const togglesNow = useMemo<LogicPatches>(
     () => ({
-      applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
+      applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, applyDs2Vmax,
       applyRfKorrGateDrop: !!patchStatus?.rfKorrGateDropped,
     }),
-    [applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, patchStatus?.rfKorrGateDropped]);
+    [applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, applyDs2Vmax, patchStatus?.rfKorrGateDropped]);
   /**
    * The patches the loaded log was recorded on. Null when there is no log.
    *
@@ -1412,6 +1412,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       applyWotDisable: !!p.applyWotDisable,
       applyTankVentDisable: !!p.applyTankVentDisable,
       applyRfKorrHold: !!p.applyRfKorrHold,
+      applyDs2Vmax: p.applyDs2Vmax,
     });
     downloadBlob(image, `${fileSafe(session.label)}_PatchON.bin`, MIME_BIN);
   };
@@ -1476,6 +1477,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // enrichment and more part-load advance, and finalising is where it comes back out. OFF writes
     // the car's own floor back — the BASE's when the car image holds the hold (BinaryPatcher.fallback).
     setApplyRfKorrHold(false);
+    // DS2 VMAX is the road test's: the DME's own limit on actuator commands comes back with the rest.
+    setApplyDs2Vmax(false);
     setWriteWarmup(false);
     setRestoreWotFuel(false);
   };
@@ -2591,6 +2594,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     wotThreshold: applyWotDisable,
     tankVent: applyTankVentDisable,
     kHold: applyRfKorrHold,
+    ds2Vmax: applyDs2Vmax,
     warmup: writeWarmup,
     restoreWot: restoreWotFuel,
     writeVe: binaryFileState.writeVe,
@@ -2703,7 +2707,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
 
   const buildSettings = (): TuneSettings => ({
     filterConfig, interpolationTable, applyPatch, applyWotDisable, applyTankVentDisable,
-    applyRfKorrHold, writeWarmup, restoreWotFuel,
+    applyRfKorrHold, applyDs2Vmax, writeWarmup, restoreWotFuel,
     restoreVe, restoreWarmup,
     // The armed value, not the raw toggle: `rfKorrArmed` is what actually reached the bytes, and a
     // session must record what it did rather than what was switched on at the time.
@@ -2806,6 +2810,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         applyWotDisable: session.tuneSettings.applyWotDisable,
         applyTankVentDisable: session.tuneSettings.applyTankVentDisable,
         applyRfKorrHold: session.tuneSettings.applyRfKorrHold,
+        applyDs2Vmax: session.tuneSettings.applyDs2Vmax,
         // The retired RF GATE drop, as the record has it. No toggle takes it; the log replay below
         // does, because a drive recorded on that floor ran through it.
         applyRfKorrGateDrop: session.tuneSettings.applyRfKorrGateDrop,
@@ -3111,6 +3116,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         applyWotDisable: session.tuneSettings.applyWotDisable,
         applyTankVentDisable: session.tuneSettings.applyTankVentDisable,
         applyRfKorrHold: session.tuneSettings.applyRfKorrHold,
+        applyDs2Vmax: session.tuneSettings.applyDs2Vmax,
         // The retired RF GATE drop, as the record has it. No toggle takes it; the log replay below
         // does, because a drive recorded on that floor ran through it.
         applyRfKorrGateDrop: session.tuneSettings.applyRfKorrGateDrop,
@@ -3225,12 +3231,12 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   const handleNext = async (parent: TuningSession, from?: { carImage: ArrayBuffer }): Promise<TuningSession | null> => {
     const parentOpen = parent.id === activeSessionId && !!binaryBuffer;
     let carImage: ArrayBuffer;
-    let toggles: { applyPatch: boolean; applyWotDisable: boolean; applyTankVentDisable: boolean; applyRfKorrHold: boolean };
+    let toggles: { applyPatch: boolean; applyWotDisable: boolean; applyTankVentDisable: boolean; applyRfKorrHold: boolean; applyDs2Vmax: boolean };
     let config = filterConfig;
     let table = interpolationTable;
     if (parentOpen) {
       carImage = from?.carImage ?? binaryFileState.carImage ?? binaryBuffer!;
-      toggles = { applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold };
+      toggles = { applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, applyDs2Vmax };
     } else {
       const bins = await sessionDb.loadBinaries(parent.id);
       if (!bins) { alert(dialogText().noStoredBinary); return null; }
@@ -3257,6 +3263,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       applyWotDisable: start.settings.applyWotDisable,
       applyTankVentDisable: start.settings.applyTankVentDisable,
       applyRfKorrHold: start.settings.applyRfKorrHold,
+      applyDs2Vmax: start.settings.applyDs2Vmax,
     });
     if (!map) return null;
     logFileState.adopt(start.settings.filterConfig, start.settings.interpolationTable);
@@ -4190,6 +4197,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // drift that never happened on all of them. Coerced, not compared loosely.
     cmp('TANK VENT', !!s.applyTankVentDisable, applyTankVentDisable);
     cmp('K HOLD', !!s.applyRfKorrHold, applyRfKorrHold);
+    if (s.applyDs2Vmax !== undefined) cmp('DS2 VMAX', s.applyDs2Vmax, applyDs2Vmax);
     cmp('WRITE WARMUP', s.writeWarmup, writeWarmup);
     cmp('RESTORE WOT FUEL', s.restoreWotFuel ?? false, restoreWotFuel);
     cmp('RESTORE VE', s.restoreVe ?? false, restoreVe);
@@ -4308,7 +4316,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       const answer = await askVanosWrite({
         summary: writeSummary(vanosKind, vanosPlan, new Uint8Array(carBefore), new Uint8Array(patchedBuffer), vanosChange.axesOf),
         ...vanosDiff.inWrite(vanosChange.rows),
-        verifyMode, patchOn: applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold,
+        verifyMode, patchOn: applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold || applyDs2Vmax,
         also: armedRows.map(x => x.label),
         boostBaud: dmeLink.writeBaud !== 9600 ? dmeLink.writeBaud : null,
         android: isAndroidPlatform(),
@@ -4333,7 +4341,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         // said "no tune" over a derived table would be the label defect in the one place it is
         // most expensive.
         tuned: claimsTune,
-        patchOn: applyPatch || applyWotDisable,
+        patchOn: applyPatch || applyWotDisable || applyDs2Vmax,
         drift,
         // Stated here rather than left to the selector alone. The mode changes what "verified"
         // will mean in the dialog that follows, and the moment to say so is before the erase.
@@ -4769,7 +4777,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       return buildImage({
         source: carBytes, base: binaryBuffer, newMap,
         toggles: {
-          applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold,
+          applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, applyDs2Vmax,
           writeWarmup, restoreWotFuel, restoreVe, restoreWarmup,
           writeVe: binaryFileState.writeVe,
         },
@@ -4780,7 +4788,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       return 'failed' as const;
     }
   }, [gateLive, binaryBuffer, carBytes, newMap, applyPatch, applyWotDisable, applyTankVentDisable,
-    applyRfKorrHold, writeWarmup, restoreWotFuel, restoreVe, restoreWarmup, binaryFileState.writeVe,
+    applyRfKorrHold, applyDs2Vmax, writeWarmup, restoreWotFuel, restoreVe, restoreWarmup, binaryFileState.writeVe,
     writeExtras]);
   const writeChangesCar = pendingBuild === 'failed' || (!!pendingBuild && !sameBytes(pendingBuild, carBytes));
 
@@ -4907,7 +4915,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     connected: dmeLink.state === 'connected' || dmeLink.state === 'tuning',
     record: { running: dmeLink.state === 'tuning', refusal: startRefusal, start: () => { void handleStartTune(); } },
     // What the car's bytes carry of the patches the VANOS test needs (Motion design §3.9.1).
-    patches: patchStatus && vanosCarBytes ? { patch: bytesPatched, tankVent: bytesTankVentShut, wotTh: patchStatus.wotDisabled } : null,
+    patches: patchStatus && vanosCarBytes ? { patch: bytesPatched, tankVent: bytesTankVentShut, wotTh: patchStatus.wotDisabled, ds2Vmax: patchStatus.ds2VmaxRaised } : null,
   });
   const vanosConnected = dmeLink.state !== 'disconnected' && dmeLink.state !== 'connecting';
   const vanosView = useVanosFieldTest({
@@ -5073,16 +5081,25 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     writePrep: () => (patchStatus ? {
       patches: () => {
         const missing = missingPatches(LOG_PROFILES[logProcess], { patched: bytesPatched, tankVentShut: bytesTankVentShut });
+        const patchIn = bytesPatched && bytesTankVentShut;
+        // Only the road test's speed limit is still to write: the switch is that one, by its own name.
+        if (patchIn && logProcess === 'VANOS' && vanosFlow.facts.patchesMissing.includes('DS2 VMAX')) return [
+          { id: 'patch' as const, name: 'DS2 VMAX', on: applyDs2Vmax, inCar: false, needed: true },
+          { id: 'wot_th' as const, on: applyWotDisable, inCar: patchStatus.wotDisabled, needed: !patchStatus.wotDisabled },
+        ];
         return [
           // One switch writes PATCH and TANK VENT: "in the car" means both (until 2026-12-26 this
           // read PATCH alone, and a car with TANK VENT open was told PATCH was in).
-          { id: 'patch' as const, on: applyPatch, inCar: bytesPatched && bytesTankVentShut, needed: missing.length > 0 },
+          { id: 'patch' as const, on: applyPatch, inCar: patchIn, needed: missing.length > 0 },
           // The VANOS work asks for it with PATCH (Motion design §3.9.1): λ stays closed-loop at full load.
           { id: 'wot_th' as const, on: applyWotDisable, inCar: patchStatus.wotDisabled, needed: logProcess === 'VANOS' && !patchStatus.wotDisabled },
         ];
       },
       setPatchOn: (id) => {
-        if (id === 'patch') { setApplyPatch(true); setApplyTankVentDisable(true); setApplyRfKorrHold(true); } else setApplyWotDisable(true);
+        if (id === 'wot_th') { setApplyWotDisable(true); return; }
+        if (logProcess === 'VANOS') setApplyDs2Vmax(true);
+        // A car that has PATCH keeps its K HOLD as the person set it.
+        if (!(bytesPatched && bytesTankVentShut)) { setApplyPatch(true); setApplyTankVentDisable(true); setApplyRfKorrHold(true); }
       },
       alphaN: () => (newMap ? { cells: coverage.flat().filter(c => c.state === 'written').length, on: binaryFileState.writeVe } : null),
       setAlphaNOn: () => { setWriteAlphaN(true); },
@@ -5504,7 +5521,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   const writePatchLabel = writeRoute === 'A1' ? 'WRITE RF KORR'
     : binaryFileState.tunedLlsTv?.length ? 'WRITE LLS'
       : binaryFileState.tunedIdleTv ? 'WRITE IDLE'
-        : (applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold) ? 'WRITE PATCH-ON'
+        : (applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold || applyDs2Vmax) ? 'WRITE PATCH-ON'
           // Calibration edits alone: the artifact is the BASE plus those cells, and the label says so.
           : calEdits.armedEdits.length > 0 ? 'WRITE CAL'
             : 'WRITE PATCH-OFF';
@@ -5751,7 +5768,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       restoreve: 've', restorewarmup: 've',
       // K HOLD rides with 've' with the rest of PATCH: it is what the stable VE workflow measures
       // part load under, so a build that offers VE offers the hold.
-      patch: 've', map: 've', ltft: 've', tankvent: 've', wotth: 've', khold: 've',
+      patch: 've', map: 've', ltft: 've', tankvent: 've', wotth: 've', khold: 've', ds2vmax: 'vanos',
       vanos: 'vanos', vanosprevious: 'vanos', vanosbefore: 'vanos',
     };
     /**
@@ -6035,7 +6052,11 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
             // that decision does, stated as readouts rather than as second decisions. K HOLD comes
             // on with it too, but as a toggle of its own: the DRREL and full-load drives keep PATCH
             // and take only the hold back out.
-            onToggle: (on) => { setApplyPatch(on); setApplyTankVentDisable(on); setApplyRfKorrHold(on); },
+            // DS2 VMAX follows it in a VANOS session, so the road test needs no second write.
+            onToggle: (on) => {
+              setApplyPatch(on); setApplyTankVentDisable(on); setApplyRfKorrHold(on);
+              if (!on || logProcess === 'VANOS') setApplyDs2Vmax(on);
+            },
           },
           { id: 'map', label: 'MAP', kind: 'readout', status: applyPatch ? 'OFF' : 'ON', statusTone: applyPatch ? 'warn' : 'muted' },
           { id: 'ltft', label: 'LTFT MIN', kind: 'readout', status: applyPatch ? '100' : 'OEM', statusTone: applyPatch ? 'warn' : 'muted' },
@@ -6075,6 +6096,15 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
             statusTone: applyRfKorrHold ? 'danger' : 'muted',
             onToggle: setApplyRfKorrHold,
           },
+          // The DME takes no actuator command above 20 km/h (DS2_VMAX), and only the VANOS road test
+          // sends one, so the row is there in a VANOS session, or while the car carries it.
+          ...(logProcess === 'VANOS' || applyDs2Vmax || patchStatus?.ds2VmaxRaised ? [{
+            id: 'ds2vmax', label: 'DS2 VMAX', kind: 'toggle' as const,
+            checked: applyDs2Vmax, disabled: !patchStatus,
+            lockReason: !patchStatus ? manifestText.needBinary : manifestText.ds2VmaxNote,
+            status: applyDs2Vmax ? '255' : 'OEM', statusTone: applyDs2Vmax ? 'warn' as const : 'muted' as const,
+            onToggle: setApplyDs2Vmax,
+          }] : []),
         ],
       },
     ];
@@ -6105,7 +6135,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     // without these the row stays disabled after a run that earned it.
     llsEdits, llsMovedCells, llsSummary?.rolling,
     binaryFileState.tunedLlsTv, binaryFileState.setTunedLlsTv,
-    applyRfKorrHold, setApplyRfKorrHold,
+    applyRfKorrHold, setApplyRfKorrHold, applyDs2Vmax, setApplyDs2Vmax,
     shapeCells, binaryFileState.writeShape, binaryFileState.setWriteShape,
     setWriteAlphaN, binaryFileState.writeVe, newMap,
     writeWarmup, setWriteWarmup, derivedTablesLocked, manifestText,
@@ -7529,7 +7559,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
                     tune, so they cannot apply in this no-tune state anyway.
                     The same expression drives the _PatchON suffix in buildFileName, so the button and
                     the file it produces cannot disagree about whether this BIN is patched. */}
-                {binaryBuffer && (!newMap || !downloadCarriesTune) && (applyPatch || applyWotDisable) && dmeLink.state !== 'tuning' && (
+                {binaryBuffer && (!newMap || !downloadCarriesTune) && (applyPatch || applyWotDisable || applyDs2Vmax) && dmeLink.state !== 'tuning' && (
                   <button
                     onClick={handleDownloadBin}
                     className="group inline-flex items-center gap-1.5"

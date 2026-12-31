@@ -32,6 +32,8 @@ jobs:
         run: npm run verify:read-time
       - name: A late answer is not taken for the next question's
         run: npm run verify:late-answer
+      - name: The cam command goes out while a record runs
+        run: npm run verify:vanos-link
       - name: Ported code stays in its folder, with its credit
         run: npm run verify:ported
       - name: No calibration address is written in the source

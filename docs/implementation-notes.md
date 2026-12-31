@@ -1611,8 +1611,9 @@ message for "cancel": the failure text contained the word, so the warning was sw
 
 After `npm run build`, `DEFINITION_FILE=<the .xdf> node scripts/ui/recovery.mjs` works the app's own screens through a restore cut short
 and the recovery from it, over a fake FTDI cable. `scripts/ui/reopen.mjs` (command in its header) moves WOT TH
-and K HOLD over a finished log, saves, reopens and compares the downloads. Both need Playwright, so CI does not
-run them.
+and K HOLD over a finished log, saves, reopens and compares the downloads. `scripts/ui/vanos-test.mjs` (after `npm run build:preview`) runs the VANOS
+test from READ to the road over the same cable, with a DME that refuses a cam angle as the real one does. All
+three need Playwright, so CI does not run them.
 `npm run verify:fast-read-safety` and `verify:service-recovery` cover this against `scripts/sim/sim-dme.mjs`,
 a DME that really erases. **None of it has been tried on a car.**
 

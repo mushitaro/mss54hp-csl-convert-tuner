@@ -125,7 +125,7 @@ export interface FlowArgs {
         start(): void;
     };
     /** What the car's BIN carries of the patches the VANOS test needs; null when no BIN is read. */
-    patches: { patch: boolean; tankVent: boolean; wotTh: boolean } | null;
+    patches: { patch: boolean; tankVent: boolean; wotTh: boolean; ds2Vmax: boolean } | null;
 }
 
 interface View { prepared: Prepared | null; running: FlowKind | null; unplug: UnplugPhase | null; last: FlowOutcome | null }
@@ -147,23 +147,37 @@ export function flowFacts(a: Pick<FlowArgs, 'camTest' | 'tabs' | 'hasBin' | 'pat
     const cells = a.tabs.order.filter(o => o.today.offered && o.cell.ro < TEST_MATCH.fullLoadRo).length;
     return {
         hasBin: a.hasBin, hasSimulation: !!a.tabs.sim, matches: a.tabs.matches, hasDriving: a.tabs.today !== null,
-        patchesMissing: patchesMissing(a.patches),
+        patchesMissing: patchesMissing(a.patches, roadNext(a.camTest)),
         idle: a.camTest.idleState, unplugOwed: a.camTest.needsUnplugCheck, unplugFailed: a.camTest.unplugFailed, followChecked: a.camTest.followChecked, cells,
     };
 }
 
-/** The manifest's names of the patches the car does not carry (PATCH writes TANK VENT with it). */
-export function patchesMissing(p: FlowArgs['patches']): string[] {
+/** The checks made while parked are behind this car: what comes next is sent while it drives. */
+const roadNext = (t: Pick<FlowArgs['camTest'], 'idleState' | 'needsUnplugCheck' | 'unplugFailed'>) => t.idleState === 'passed' && !t.needsUnplugCheck && !t.unplugFailed;
+
+/**
+ * The manifest's names of the patches the car does not carry (PATCH writes TANK VENT with it).
+ *
+ * DS2 VMAX is asked for when the road test is next: the DME refuses a cam command above 20 km/h
+ * without it, and the parked test does not need it. It is named with the others when they have to be
+ * written anyway, so that one WRITE covers both.
+ */
+export function patchesMissing(p: FlowArgs['patches'], road: boolean): string[] {
     if (!p) return [];
-    return [...(p.patch ? [] : ['PATCH']), ...(p.tankVent ? [] : ['TANK VENT']), ...(p.wotTh ? [] : ['WOT TH'])];
+    const base = [...(p.patch ? [] : ['PATCH']), ...(p.tankVent ? [] : ['TANK VENT']), ...(p.wotTh ? [] : ['WOT TH'])];
+    return p.ds2Vmax || (!base.length && !road) ? base : [...base, 'DS2 VMAX'];
 }
 
+/** The ones it does carry, in the same names. */
+const patchesIn = (p: NonNullable<FlowArgs['patches']>): string[] =>
+    [...(p.patch ? ['PATCH'] : []), ...(p.tankVent ? ['TANK VENT'] : []), ...(p.wotTh ? ['WOT TH'] : []), ...(p.ds2Vmax ? ['DS2 VMAX'] : [])];
+
 /** The patch step in the words to say: which are in the car and which are not. */
-export function patchWords(p: FlowArgs['patches']): string {
+export function patchWords(p: FlowArgs['patches'], road: boolean): string {
     if (!p) return '';
-    const missing = patchesMissing(p);
-    const inCar = ['PATCH', 'TANK VENT', 'WOT TH'].filter(n => !missing.includes(n));
-    if (!missing.length) return 'PATCH、TANK VENT、WOT TH は、車に入っています。';
+    const missing = patchesMissing(p, road), inCar = patchesIn(p);
+    if (!missing.length) return `${inCar.join('、')} は、車に入っています。`;
+    if (missing.join() === 'DS2 VMAX') return 'DS2 VMAX が車に入っていません。このままでは、20 km/h を超えると DME がカム角の指令を断ります。走行中のテストの前に、オンにして書き込みます。書き込むのは、画面の WRITE を押す人です。';
     return `${missing.join('、')} が車に入っていません${inCar.length ? `（${inCar.join('、')} は入っています）` : ''}。VANOS のテストの前に、オンにして書き込みます。書き込むのは、画面の WRITE を押す人です。`;
 }
 
@@ -256,7 +270,7 @@ class FlowHost {
         const step = flowStep(facts);
         const want: FlowKind | null = kind ?? (step === 'idleTest' || step === 'idleRetry' ? 'idleTest'
             : step === 'unplugCheck' ? 'unplugCheck' : step === 'followCheck' ? 'followCheck' : step === 'measure' ? 'measure' : null);
-        if (!want) return this.no(step === 'mismatch' && a.tabs.match ? mismatchWords(a.tabs.match) : step === 'patch' ? patchWords(a.patches) : NOT_A_TEST[step] ?? '次に行うテストがありません。');
+        if (!want) return this.no(step === 'mismatch' && a.tabs.match ? mismatchWords(a.tabs.match) : step === 'patch' ? patchWords(a.patches, roadNext(a.camTest)) : NOT_A_TEST[step] ?? '次に行うテストがありません。');
         if (!a.hasBin) return this.no(NOT_A_TEST.bin!);
         if (!a.camTest.hasCar) return this.no('セッションを開いてから始めてください。動作テストの結果は、車ごとに保存します。');
         this.tick();
@@ -284,7 +298,7 @@ class FlowHost {
         // A car that failed the pulled-cable check hears that first: nothing else it lacks matters.
         if (a.camTest.unplugFailed) return this.no(NOT_A_TEST.unplugFailed!);
         if (a.tabs.match && !a.tabs.match.matches) return this.no(mismatchWords(a.tabs.match));
-        if (facts.patchesMissing.length) return this.no(patchWords(a.patches));
+        if (facts.patchesMissing.length) return this.no(patchWords(a.patches, roadNext(a.camTest)));
         if (a.tabs.today === null) return this.no(NOT_A_TEST.record!);
         if (!a.camTest.idlePassed) return this.no(a.camTest.unplugFailed ? NOT_A_TEST.unplugFailed! : a.camTest.needsUnplugCheck ? '先に、ケーブルを抜いたときの確認を行います。' : '先に、停車中の動作テストを行います。');
         if (want === 'measure' && !a.camTest.followChecked) return this.no('先に、走行中の動作テスト（カム角は変更しません）を行います。');
@@ -559,8 +573,8 @@ export function useVanosFlow(args: FlowArgs) {
     useEffect(() => { host.set(args); host.tick(); });
 
     const { camTest, tabs, hasBin, connected, patches } = args;
-    const patchKey = patches ? `${patches.patch}${patches.tankVent}${patches.wotTh}` : '';
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `patches` is a new object each render; its three flags are the key
+    const patchKey = patches ? `${patches.patch}${patches.tankVent}${patches.wotTh}${patches.ds2Vmax}` : '';
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `patches` is a new object each render; its flags are the key
     const facts = useMemo(() => flowFacts({ camTest, tabs, hasBin, patches }), [camTest, tabs, hasBin, patchKey]);
     const step = flowStep(facts);
 
@@ -581,8 +595,8 @@ export function useVanosFlow(args: FlowArgs) {
         patches: () => {
             const p = host.args?.patches ?? null;
             if (!p) return null;
-            const missing = patchesMissing(p);
-            return { inCar: ['PATCH', 'TANK VENT', 'WOT TH'].filter(n => !missing.includes(n)), missing, words: patchWords(p) };
+            const road = roadNext(host.args!.camTest);
+            return { inCar: patchesIn(p), missing: patchesMissing(p, road), words: patchWords(p, road) };
         },
         undone: () => host.args?.camTest.undone ?? null,
         undoLast: () => host.args?.camTest.undoLast() ?? null, restoreLast: () => host.args?.camTest.restoreLast() ?? null,

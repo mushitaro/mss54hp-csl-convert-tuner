@@ -573,6 +573,24 @@ export const TANK_VENT_TMOT = {
 } as const;
 
 /**
+ * DS2 VMAX: the road speed above which the DME takes no actuator command (DS2 `0x0C`), in km/h, one
+ * byte in each processor.
+ *
+ * Both dispatchers test it before the command is looked at (0x10A4 – 0x1164): engine turning and
+ * speed above the constant is answered `0xA2`, and one processor that refuses is a refusal (0x1182).
+ * As delivered both are 20, so the VANOS road test, which sends a cam angle while the car drives,
+ * has every command refused above 20 km/h. The parked test does not meet it.
+ *
+ * Raised is 0xFF in BOTH: one alone changes nothing, so "raised" is asked of the two together, and a
+ * car with only one of them moved is somebody's calibration and is left alone.
+ */
+export const DS2_VMAX = {
+    get ADDRESSES() { return [addressOf('K_DS2_VMAX'), addressOf('K_DS2_VMAX_S')] as const; },
+    STOCK_RAW: 20,
+    RAISED_RAW: 0xFF,
+} as const;
+
+/**
  * `kl_rf_korr_rf_min` — the filling floor, per rpm, above which `rf_korr` may engage at all.
  *
  * Master, 6 x u16 at `0xE90C`, `x/1000`; the rpm breakpoints sit at `0xE900` and are NOT touched.

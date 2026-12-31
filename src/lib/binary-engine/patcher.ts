@@ -1,5 +1,5 @@
 import { BinaryParser } from './parser';
-import { APP_CONFIG, EXPERIMENTAL_CONFIG, CSL_STOCK_WOT_THRESHOLD_MAP, TANK_VENT_GAIN, TANK_VENT_TMOT,
+import { APP_CONFIG, EXPERIMENTAL_CONFIG, CSL_STOCK_WOT_THRESHOLD_MAP, TANK_VENT_GAIN, TANK_VENT_TMOT, DS2_VMAX,
     COMMUNITY_WOT_FUEL_RAW, WOT_FUEL_ROWS, CSL_STOCK_MAP_DATA, CSL_STOCK_WARMUP_MAP,
     RF_KORR_GATE_FLOOR } from '@/config/constants';
 import type { VEMap } from '@/lib/types';
@@ -456,6 +456,24 @@ export class BinaryPatcher extends BinaryParser {
     }
 
     /**
+     * DS2 VMAX: the speed limit on actuator commands raised in both processors, or put back.
+     *
+     * `undefined` leaves the bytes as loaded: a record from before the switch cannot say, and its
+     * image has to rebuild to the bytes that were flashed. Off restores only what `DS2_VMAX` calls
+     * raised, so a car with one byte of its own keeps it.
+     */
+    public setDs2Vmax(raise: boolean | undefined): void {
+        if (raise === undefined) return;
+        const asLoaded = DS2_VMAX.ADDRESSES.map(a => this.original[a]);
+        const ours = asLoaded.every(v => v === DS2_VMAX.RAISED_RAW);
+        DS2_VMAX.ADDRESSES.forEach((a, i) => {
+            if (raise) this.setUint8(a, DS2_VMAX.RAISED_RAW);
+            else if (ours) this.restoreByte(a, DS2_VMAX.RAISED_RAW, DS2_VMAX.STOCK_RAW);
+            else this.setUint8(a, asLoaded[i]);
+        });
+    }
+
+    /**
      * Sets `kl_rf_korr_rf_min` to K HOLD, to the retired drop, or back to stock.
      *
      * The Y block only — the rpm breakpoints at 0xE900 stay BMW's, because the patch moves WHERE in
@@ -551,6 +569,9 @@ export interface LogicPatches {
     /** `kl_rf_korr_rf_min` held at 2.000 — K HOLD, see `RF_KORR_GATE_FLOOR`. Optional because
      *  every session stored before it predates it, and absent has to keep meaning "stock floor". */
     applyRfKorrHold?: boolean;
+    /** The DME's 20 km/h limit on actuator commands raised: `DS2_VMAX`. Absent is "not said", and
+     *  the bytes stay as they are. No log is read by it. */
+    applyDs2Vmax?: boolean;
     /**
      * The retired RF GATE drop (0.400). READ-ONLY history: nothing in the app sets it any more, but
      * flash records and tune settings written while the toggle existed carry it, and a log recorded
@@ -580,6 +601,7 @@ export function bytesAsRun(base: ArrayBuffer, patches: LogicPatches): ArrayBuffe
     patcher.setWOTThreshold(patches.applyWotDisable);
     patcher.setTankVentDisable(patches.applyTankVentDisable);
     patcher.setRfKorrGateFloor(rfKorrFloorMode(patches));
+    patcher.setDs2Vmax(patches.applyDs2Vmax);
     return patcher.getBuffer();
 }
 
@@ -607,6 +629,7 @@ export function bytesAsRecorded(base: ArrayBuffer, recorded: Partial<LogicPatche
         applyWotDisable: recorded?.applyWotDisable ?? det.applyWotDisable,
         applyTankVentDisable: recorded?.applyTankVentDisable ?? det.applyTankVentDisable,
         applyRfKorrHold: recorded?.applyRfKorrHold ?? det.applyRfKorrHold,
+        applyDs2Vmax: recorded?.applyDs2Vmax ?? det.applyDs2Vmax,
         applyRfKorrGateDrop: recorded?.applyRfKorrGateDrop ?? det.applyRfKorrGateDrop,
     });
 }
@@ -638,6 +661,7 @@ export function patchOnImage(base: ArrayBuffer, patches: LogicPatches): ArrayBuf
     // that flashed RF GATE rebuilds with the floor back at stock, so this file is one a build could
     // still produce today, and the session list's PATCH-ON row names only what it carries.
     patcher.setRfKorrGateFloor(patches.applyRfKorrHold ? 'hold' : 'stock');
+    patcher.setDs2Vmax(patches.applyDs2Vmax);
     // Last, after every other byte has moved — the same order buildPatchedBuffer uses.
     patcher.applyChecksumCorrection();
     return patcher.getBuffer();
@@ -665,6 +689,7 @@ export function readLogicPatches(image: ArrayBuffer): LogicPatches {
         applyWotDisable: parser.getWOTThresholdStatus(),
         applyTankVentDisable: parser.getTankVentDisabled(),
         applyRfKorrHold: parser.getRfKorrGateFloorHeld(),
+        applyDs2Vmax: parser.getDs2VmaxRaised(),
         applyRfKorrGateDrop: parser.getRfKorrGateFloorDropped(),
     };
 }
@@ -685,6 +710,7 @@ export interface PatchStatus {
     tankVentDisabled: boolean;
     tankVentLearnStopped: boolean;
     rfKorrHeld: boolean;
+    ds2VmaxRaised: boolean;
     rfKorrGateDropped: boolean;
 }
 
@@ -697,6 +723,7 @@ export function readPatchStatus(image: ArrayBuffer): PatchStatus {
         tankVentDisabled: parser.getTankVentDisabled(),
         tankVentLearnStopped: parser.getTankVentLearnStopped(),
         rfKorrHeld: parser.getRfKorrGateFloorHeld(),
+        ds2VmaxRaised: parser.getDs2VmaxRaised(),
         rfKorrGateDropped: parser.getRfKorrGateFloorDropped(),
     };
 }

@@ -82,7 +82,7 @@ console.log('\n[the write gate still holds — inputs built from public/mock, as
     /** What uploadBinary seeds from these bytes: the logic patches as they read, every write row OFF. */
     const seeded = {
         applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable,
-        applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold,
+        applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold, applyDs2Vmax: !!p.applyDs2Vmax,
         writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
     };
     const map = new BinaryParser(MOCK).getVETable();

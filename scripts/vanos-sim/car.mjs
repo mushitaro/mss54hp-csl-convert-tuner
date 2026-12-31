@@ -33,10 +33,11 @@
  * without traffic ends it, and with it the override; ending the diagnostic mode ends it at once.
  */
 import { describeVanosAck, VanosPin } from '../../src/ported/ds2-tool/ds2.ts';
+import { CAM_COMMAND_REJECTED } from '../../src/lib/dme-link/camRefusal.ts';
 import { readVanosMap, vanosMapTarget } from '../../src/lib/vanos/vanosMaps.ts';
 import { readRfGrid } from '../../src/lib/vanos/change.ts';
 import { ONE_OPENING, factorAt, readRoFactor } from '../../src/lib/vanos/opening.ts';
-import { APP_CONFIG } from '../../src/config/constants.ts';
+import { APP_CONFIG, DS2_VMAX } from '../../src/config/constants.ts';
 import { REGION_DEFAULTS } from '../../src/lib/vanos/drivenRegion.ts';
 import { readRfPtKorrCurves, rfPtKorrFor } from '../../src/lib/ve-calculator/chargeTemp.ts';
 
@@ -273,6 +274,8 @@ export class SimCar {
                 // With what the car was doing then (its own truth): the road speed and where its map had the cam.
                 car.sent.push({ t: car.t, cam, angle, kmh: car.speed, map: car.target(cam) });
                 if (car.faults.throwOnSend && car.sent.length >= car.faults.throwOnSend) { car.faults.throwOnSend = 0; throw new Error('echo mismatch'); }
+                // Either processor of the car's own program refuses above its limit (DS2_VMAX), before anything else.
+                if (car.speed > Math.min(...DS2_VMAX.ADDRESSES.map(a => car.image[a]))) return CAM_COMMAND_REJECTED;
                 if (car.faults.refuse) { car.faults.refuse = false; return describeVanosAck(4); }
                 if (!car.faults.ignoreCommand) car.cmd[cam] = angle;
                 return describeVanosAck(0);

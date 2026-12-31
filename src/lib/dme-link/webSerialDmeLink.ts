@@ -17,6 +17,7 @@ import {
     VANOS_ADDRESS, decodeVanos, type VanosChannels,
     LAMBDA_SENSOR_ADDRESS, decodeLambdaSensors, type LambdaSensorChannels,
 } from './slowLane';
+import { CAM_COMMAND_REJECTED } from './camRefusal';
 import type { SpotWindow } from './spotCheck';
 import {
     INERTIA_RAM_READ, LAMBDA_TRIM_RAM_READ, RAM_PROBE_READS,
@@ -284,12 +285,54 @@ export class WebSerialDmeLink implements DmeLink {
      *
      * Public operations take it exclusively; keepAlive skips rather than queues, because a tester-
      * present frame is only worth sending when the line is otherwise idle.
+     *
+     * Two kinds of holder take turns instead, because they have to live together: the samples of a
+     * record, which follow each other without a gap, and the commands a person or a controller sends
+     * while that record runs. Until 2026-12-31 they turned each other away like any two operations,
+     * and since a sample holds the gate practically all the time, the cam test never got one angle
+     * onto the wire. See `withCommand` and `withSample`.
      */
-    private gateHeld = false;
+    private gateHeld: false | 'operation' | 'sample' | 'command' = false;
+    /** Commands waiting for the holder to let them in, in the order they were asked for. */
+    private readonly waitingCommands: (() => Promise<void>)[] = [];
+    /** Settles when the command holding the gate is done. */
+    private commandDone: Promise<unknown> = Promise.resolve();
 
-    private async withGate<T>(fn: () => Promise<T>): Promise<T> {
+    /**
+     * One short telegram beside a running record. With the gate free it is an operation like any other;
+     * with a sample (or another command) in progress it goes out at the next gap between two telegrams,
+     * which is at most one telegram away. Anything else in progress turns it away: a cam is not moved
+     * behind a READ or a WRITE.
+     */
+    private withCommand<T>(fn: () => Promise<T>): Promise<T> {
+        if (this.gateHeld === 'operation') {
+            return Promise.reject(new DmeLinkError('Another DME operation is already in progress'));
+        }
+        if (this.gateHeld) {
+            return new Promise<T>((resolve, reject) => {
+                this.waitingCommands.push(() => fn().then(resolve, reject));
+            });
+        }
+        const done = this.withGate(fn, 'command');
+        this.commandDone = done.catch(() => { });
+        return done;
+    }
+
+    /** One sample of a record. It waits for a command in progress: turned away, the record would take
+     *  that for a lost link and start reconnecting. */
+    private async withSample<T>(fn: () => Promise<T>): Promise<T> {
+        while (this.gateHeld === 'command') await this.commandDone;
+        return this.withGate(fn, 'sample');
+    }
+
+    /** The gap between two telegrams: whoever holds the gate as a sample or a command calls it. */
+    private async letCommandsIn(): Promise<void> {
+        for (let next = this.waitingCommands.shift(); next; next = this.waitingCommands.shift()) await next();
+    }
+
+    private async withGate<T>(fn: () => Promise<T>, as: 'operation' | 'sample' | 'command' = 'operation'): Promise<T> {
         if (this.gateHeld) throw new DmeLinkError('Another DME operation is already in progress');
-        this.gateHeld = true;
+        this.gateHeld = as;
         // Every operation starts un-cancelled, and this is the only place that says so.
         //
         // `aborted` is latched by Cancel Read and checked by `readRange` and the chunk retry on
@@ -306,7 +349,15 @@ export class WebSerialDmeLink implements DmeLink {
         // runs before `fn` rather than during it.
         this.aborted = false;
         this.uncancellable = false;
-        try { return await fn(); } finally { this.gateHeld = false; }
+        try {
+            return await fn();
+        } finally {
+            // Before the gate is given back, also after a failed sample: a command that waited is
+            // answered by the link as it now is, never left hanging. Nothing may come between the last
+            // look at the queue and the release, or a command could join a queue nobody serves.
+            while (this.waitingCommands.length) await this.letCommandsIn();
+            this.gateHeld = false;
+        }
     }
     /**
      * Baud rate to use for the bulk read. 9600 by default — proven, and it sends no switch at all.
@@ -2106,7 +2157,7 @@ export class WebSerialDmeLink implements DmeLink {
      * (DmeLiveValueCatalog.cs). Two DS2 round-trips per sample.
      */
     async pollLiveMeasurement(): Promise<LiveMeasurement> {
-        return this.withGate(() => this.pollLiveMeasurementInner());
+        return this.withSample(() => this.pollLiveMeasurementInner());
     }
 
     /** Engine speed from the same block a datalog sample comes from — block 3 carries RPM, and the
@@ -2374,10 +2425,10 @@ export class WebSerialDmeLink implements DmeLink {
     }
 
     async pollInertiaSample(): Promise<InertiaSample> {
-        return this.withGate(() => this.pollInertiaSampleInner());
+        return this.withSample(() => this.pollInertiaSampleInner());
     }
     async pollIdleSample(): Promise<IdleSample> {
-        return this.withGate(() => this.pollIdleSampleInner());
+        return this.withSample(() => this.pollIdleSampleInner());
     }
 
     async readRam(segment: number, address: number, count: number): Promise<Uint8Array> {
@@ -2804,6 +2855,7 @@ export class WebSerialDmeLink implements DmeLink {
 
         for (const exchange of this.liveExchanges) {
             if (!due(exchange)) continue;
+            if (this.waitingCommands.length) await this.letCommandsIn();
 
             if (exchange.kind === 'ram') {
                 try {
@@ -3283,14 +3335,16 @@ export class WebSerialDmeLink implements DmeLink {
     /**
      * Command one bank-1 VANOS cam to an absolute angle (signed whole °KW). See `DmeLink`.
      *
-     * Under the gate like every user-initiated exchange, so it cannot interleave with a poll. The
-     * response echoes the pin in payload[0] and carries the I/O feedback code in payload[1].
+     * A record is always running when this is called, so it takes turns with the samples
+     * (`withCommand`): between two telegrams, never inside one. The response echoes the pin in
+     * payload[0] and carries the I/O feedback code in payload[1].
      */
     async setVanosTarget(pin: VanosPinValue, angleDegKw: number): Promise<VanosAck> {
-        return this.withGate(async () => {
+        return this.withCommand(async () => {
             this.assertConnected();
             this.assertAllowed('actuator');
             const frame = await this.exchange(Ds2Control.SET_IO_STATUS, buildVanosTargetPayload(pin, angleDegKw));
+            if (frame.controlOrStatus === Ds2Status.REJECTED) return CAM_COMMAND_REJECTED;
             if (!isPositiveResponse(frame)) {
                 throw new DmeLinkError(`DME rejected the VANOS command (status 0x${frame.controlOrStatus.toString(16)})`);
             }
@@ -3299,9 +3353,9 @@ export class WebSerialDmeLink implements DmeLink {
         });
     }
 
-    /** DS2 0x9F, under the gate. See `DmeLink.endDiagnosticMode`. A refusal throws; the caller decides. */
+    /** DS2 0x9F, between two telegrams of the record. See `DmeLink.endDiagnosticMode`. A refusal throws; the caller decides. */
     async endDiagnosticMode(): Promise<void> {
-        return this.withGate(async () => {
+        return this.withCommand(async () => {
             this.assertConnected();
             const frame = await this.exchange(Ds2Control.END_DIAGNOSTIC_MODE, new Uint8Array(0));
             if (!isPositiveResponse(frame)) {
@@ -3322,7 +3376,7 @@ export class WebSerialDmeLink implements DmeLink {
         // as anything a user could act on. Everything about a heartbeat is best-effort, including
         // losing the race for the gate.
         try {
-            return await this.withGate(async () => {
+            return await this.withCommand(async () => {
                 const frame = await this.exchange(Ds2Control.KEEP_ALIVE, new Uint8Array(0));
                 return isPositiveResponse(frame);
             });

@@ -29,6 +29,7 @@ export function isRoadState(flash: FlashRecord): boolean {
         && !flash.settings.applyWotDisable
         && !flash.settings.applyTankVentDisable
         && !flash.settings.applyRfKorrHold
+        && !flash.settings.applyDs2Vmax
         && !flash.settings.applyRfKorrGateDrop;
 }
 
@@ -124,6 +125,7 @@ export interface ArmedPatches {
     applyWotDisable?: boolean;
     applyTankVentDisable?: boolean;
     applyRfKorrHold?: boolean;
+    applyDs2Vmax?: boolean;
     /** The retired RF GATE drop, as an old record has it. No toggle reads it; the log replay does
      *  (`bytesAsRun` via `rfKorrFloorMode`), because a drive recorded on it ran through that floor. */
     applyRfKorrGateDrop?: boolean;
@@ -151,9 +153,9 @@ export function patchOnFlash(session: Pick<TuningSession, 'flashHistory'>): Arme
     for (let i = session.flashHistory.length - 1; i >= 0; i--) {
         const f = session.flashHistory[i];
         if (f.practice) continue;
-        const { applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold } = f.settings;
-        if (applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold) {
-            return { applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold };
+        const { applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, applyDs2Vmax } = f.settings;
+        if (applyPatch || applyWotDisable || applyTankVentDisable || applyRfKorrHold || applyDs2Vmax) {
+            return { applyPatch, applyWotDisable, applyTankVentDisable, applyRfKorrHold, applyDs2Vmax };
         }
     }
     return null;
@@ -199,6 +201,7 @@ export function armedPatchesFromHistory(
         applyWotDisable: last.settings.applyWotDisable,
         applyTankVentDisable: last.settings.applyTankVentDisable,
         applyRfKorrHold: last.settings.applyRfKorrHold,
+        applyDs2Vmax: last.settings.applyDs2Vmax,
         applyRfKorrGateDrop: last.settings.applyRfKorrGateDrop,
     };
 }

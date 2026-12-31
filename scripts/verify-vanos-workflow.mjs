@@ -89,11 +89,11 @@ const tablesOf = (img) => Object.values(CHANGE_TABLES).map(g => Buffer.from(img.
 
 // ── one world: a car, a page around it, a driver and a voice ──────────────────────────────────────
 const voices = [];
-/** The mock BIN with the patches the VANOS test needs written (PATCH with TANK VENT and K HOLD, and
- *  WOT TH): what every car here holds except the first, which starts without them and goes through
+/** The mock BIN with the patches the VANOS test needs written (PATCH with TANK VENT and K HOLD,
+ *  WOT TH, and DS2 VMAX for the road): what every car here holds except the first, which starts without them and goes through
  *  the patch step (0b). */
 const PATCHED = new Uint8Array(patchOnImage(BASE.buffer.slice(BASE.byteOffset, BASE.byteOffset + BASE.byteLength),
-    { applyPatch: true, applyWotDisable: true, applyTankVentDisable: true, applyRfKorrHold: true, applyRfKorrGateDrop: false }));
+    { applyPatch: true, applyWotDisable: true, applyTankVentDisable: true, applyRfKorrHold: true, applyDs2Vmax: true, applyRfKorrGateDrop: false }));
 /** `image`: what this car holds and the session's BASE was read from (the patched mock BIN unless given). */
 function world(opts = {}) {
     const carOpts = { ...opts }; delete carOpts.sessionId; delete carOpts.image;
@@ -177,20 +177,20 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
     check('0.6', '「準備して」と言われた AI が、アプリから読むもの：シミュレーションと車が同じかどうか（VIN は「同じ」とだけ返り、番号は返らない）と、次に行うこと。この車には PATCH が入っていないので、次に行うことは PATCH の書き込み',
         f0?.mismatch?.matches === true && f0.mismatch.vin === 'same' && f0.step === 'patch' && typeof f0.do === 'string' && !JSON.stringify(st0).includes(car.vin),
         `次に行うこと ${f0?.step}、VIN ${f0?.mismatch?.vin}、VANOS の違うセル ${f0?.mismatch?.vanosCells}、VE テーブルの違うセル ${f0?.mismatch?.veCells}`);
-    check('0.6a', 'PATCH の状態を、AI が最初に読み上げられる：入っていない項目（PATCH、TANK VENT、WOT TH）を名前で言う文が、状態の答えに入っている（運営者、2026-12-26：PATCH の確認が会話に出なかった）',
-        f0?.patches?.missing?.join() === 'PATCH,TANK VENT,WOT TH' && f0.patches.inCar.length === 0 && /PATCH、TANK VENT、WOT TH が車に入っていません/.test(f0.patches.words) && /patches\.words/.test(f0.do),
+    check('0.6a', 'PATCH の状態を、AI が最初に読み上げられる：入っていない項目（PATCH、TANK VENT、WOT TH、DS2 VMAX）を名前で言う文が、状態の答えに入っている（運営者、2026-12-26：PATCH の確認が会話に出なかった）',
+        f0?.patches?.missing?.join() === 'PATCH,TANK VENT,WOT TH,DS2 VMAX' && f0.patches.inCar.length === 0 && /PATCH、TANK VENT、WOT TH、DS2 VMAX が車に入っていません/.test(f0.patches.words) && /patches\.words/.test(f0.do),
         `「${f0?.patches?.words}」`);
     const early = await voice.call('tuner_vanos_prepare');
     check('0.6b', 'PATCH が入っていない間は、AI がテストの準備を頼んでも始まらず、入っていない項目を答える。車には何も送らない',
-        early.prepared === false && /PATCH、TANK VENT、WOT TH が車に入っていません/.test(early.said) && car.sent.length === 0, `「${early.said}」`);
+        early.prepared === false && /PATCH、TANK VENT、WOT TH、DS2 VMAX が車に入っていません/.test(early.said) && car.sent.length === 0, `「${early.said}」`);
     const logEarly = await voice.call('tuner_start_log').catch(e => ({ error: String(e.message ?? e) }));
     check('0.6c', 'PATCH が入っていない間は、AI が記録を始めようとしても始まらない（アプリの START TUNE と同じ答え）',
         !page.recording && /PATCH/.test(JSON.stringify(logEarly)), JSON.stringify(logEarly).slice(0, 160));
     const askP = await voice.call('tuner_prepare_write', { what: 'patch' });
     const onP = await voice.call('tuner_prepare_write', { what: 'patch', confirmed: true });
-    check('0.6d', '「はい」：AI が PATCH をオンにする（TANK VENT も一緒にオンになる）。書き込みは始まらない',
+    check('0.6d', '「はい」：AI が PATCH をオンにする（TANK VENT と DS2 VMAX も一緒にオンになる）。書き込みは始まらない',
         askP.prepared === false && /オンにしますか/.test(askP.ask ?? '') && onP.prepared === true && onP.wrote === false
-        && page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch === true && page.toggles(new Uint8Array(page.binaryBuffer)).applyTankVentDisable === true && !car.events.some(e => e.what === 'flash'),
+        && page.toggles(new Uint8Array(page.binaryBuffer)).applyPatch === true && page.toggles(new Uint8Array(page.binaryBuffer)).applyTankVentDisable === true && page.toggles(new Uint8Array(page.binaryBuffer)).applyDs2Vmax === true && !car.events.some(e => e.what === 'flash'),
         `「${askP.ask}」→「${onP.said}」`);
     page.shown.length = 0;
     const askW = await voice.call('tuner_prepare_write', { what: 'wot_th' });
@@ -202,8 +202,8 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
         `「${onW.said}」`);
     const w0 = await page.write();          // the person presses WRITE and confirms on the screen
     const inCar0 = readLogicPatches(car.image.buffer.slice(0));
-    check('0.9', '人が WRITE を押すと、PATCH、TANK VENT、WOT TH が車に書かれる。二つの VANOS マップと VE テーブルは 1 バイトも変わらない。書き込みが終わると接続が切れる',
-        w0.written && w0.readbackSame && inCar0.applyWotDisable === true && inCar0.applyPatch === true && inCar0.applyTankVentDisable === true && tablesOf(car.image) === tablesOf(BASE) && page.connected === false,
+    check('0.9', '人が WRITE を一度押すと、PATCH、TANK VENT、WOT TH、DS2 VMAX が車に書かれる。二つの VANOS マップと VE テーブルは 1 バイトも変わらない。書き込みが終わると接続が切れる',
+        w0.written && w0.readbackSame && inCar0.applyWotDisable === true && inCar0.applyPatch === true && inCar0.applyTankVentDisable === true && inCar0.applyDs2Vmax === true && tablesOf(car.image) === tablesOf(BASE) && page.connected === false,
         `読み返し ${w0.readbackSame}、接続 ${page.connected ? 'あり' : '切れた'}`);
     const tooEarly = await voice.call('tuner_connect');
     check('0.10', 'キーを OFF にして戻す前に AI が接続しようとすると、接続できなかったと答える（接続したことにしない）', /Not connected/.test(tooEarly.error ?? '') && page.connected === false, tooEarly.error ?? JSON.stringify(tooEarly));
@@ -213,8 +213,8 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
     check('0.11', 'キーを OFF にして 10 秒待ち、ON に戻して「戻した」と言うと、AI が接続し直す（人は CONNECTION を押さない）', re.connected === true && page.connected === true, re.error ?? re.note ?? '');
     {
         const f1 = (await voice.call('tuner_status')).vanos?.flow;
-        check('0.11a', '書き込んだあとは、三つとも入っていると AI が言え、次に行うことは走行データの記録になる',
-            f1?.patches?.missing?.length === 0 && f1.patches.words === 'PATCH、TANK VENT、WOT TH は、車に入っています。' && f1.step === 'record', `「${f1?.patches?.words}」次に行うこと ${f1?.step}`);
+        check('0.11a', '書き込んだあとは、四つとも入っていると AI が言え、次に行うことは走行データの記録になる',
+            f1?.patches?.missing?.length === 0 && f1.patches.words === 'PATCH、TANK VENT、WOT TH、DS2 VMAX は、車に入っています。' && f1.step === 'record', `「${f1?.patches?.words}」次に行うこと ${f1?.step}`);
     }
     check('0.12', 'PATCH を書いて BIN 全体のハッシュが変わっても、シミュレーションはそのまま使える（比べるのは二つの VANOS マップ、VE テーブル、VIN だけ）',
         page.carSha !== sha(BASE) && page.tabs.sim?.base === sha(BASE) && page.tabs.matches === true && page.tabs.match.earlier === null,

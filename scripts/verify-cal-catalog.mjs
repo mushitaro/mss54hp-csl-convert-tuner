@@ -199,6 +199,9 @@ const expectLocked = [
     ['K_TE_TVTE_GA', 'app-managed'],
     // TANK VENT's second byte (2026-10-18): setTankVentDisable writes it in both directions too.
     ['K_TE_TMOT', 'app-managed'],
+    // DS2 VMAX (2026-12-31): one byte in each processor, both on every build.
+    ['K_DS2_VMAX', 'app-managed'],
+    ['K_DS2_VMAX_S', 'app-managed'],
     // Joined the app-managed set with the RF GATE patch: buildPatchedBuffer writes this curve in
     // BOTH directions on every build, so a CALIBRATION edit here would be overwritten silently.
     ['kl_rf_korr_rf_min', 'app-managed'],

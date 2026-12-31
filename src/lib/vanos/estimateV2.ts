@@ -297,9 +297,17 @@ export function planFor(est: VanosEstimateV2, cell: TestCell, limits: Pick<CamCo
 
 type PlanLimits = Pick<CamControllerOptions, 'windowDeg' | 'maxStepPct' | 'maxTotalPct'>;
 
-/** One breakpoint outside `v` on an axis, or `fallback` when the axis has none there. */
+/** A breakpoint and the name it goes by are one place when they are this close: a driven cell is named
+ *  to two decimals (2.4), the BIN stores 2.3987. The maps' own rows are 0.25 RO apart at the least. */
+const SAME_LINE = 0.01;
+
+/**
+ * One breakpoint outside `v` on an axis, or `fallback` when the axis has none there. The breakpoint
+ * `v` itself is named by is not outside it: taken as the next one (4.8004 above 4.8, 2.3987 under 2.4),
+ * it ended the range on the cell's own line, and a car driven on that side of it got no command.
+ */
 const outside = (axis: readonly number[], v: number, side: -1 | 1, fallback: number) => {
-    const xs = side < 0 ? axis.filter(x => x < v - 1e-6) : axis.filter(x => x > v + 1e-6);
+    const xs = side < 0 ? axis.filter(x => x < v - SAME_LINE) : axis.filter(x => x > v + SAME_LINE);
     return xs.length ? (side < 0 ? Math.max(...xs) : Math.min(...xs)) : fallback;
 };
 
@@ -334,7 +342,9 @@ export function followPlanFor(
     // one kind (drivenCells.ts `planGroup`); were both handed in, each is put by its own place.
     const mine = offered.filter(c => c.cam === cam && c.ro < fullLoadRo);
     const named: FollowSpec['named'] = mine.length && mine.every(c => c.source === 'driving') ? 'map' : 'table';
-    const onGrid = (c: Pick<TestCell, 'rpm' | 'ro' | 'source'>) => { const o = openingsOf(est.roFactor, c); return named === 'map' ? o.mapRo : o.tableRo; };
+    // A driven cell stands on the map's row it is named after, not a hundredth beside it.
+    const rowOf = (ro: number) => est.maps[cam].car.y_axis.find(y => Math.abs(y - ro) <= SAME_LINE) ?? ro;
+    const onGrid = (c: Pick<TestCell, 'rpm' | 'ro' | 'source'>) => { const o = openingsOf(est.roFactor, c); return named === 'map' ? rowOf(o.mapRo) : o.tableRo; };
     type Draft = Omit<FollowCell, 'row' | 'col'> & { gridRo: number };
     const drafts: Draft[] = [];
     for (const cell of mine) {

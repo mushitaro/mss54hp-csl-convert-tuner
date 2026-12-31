@@ -17,7 +17,7 @@
  */
 import { BinaryPatcher, patchOnImage, readLogicPatches } from '../src/lib/binary-engine/patcher.ts';
 import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
-import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, CSL_STOCK_WOT_THRESHOLD_MAP, RF_KORR_GATE_FLOOR } from '../src/config/constants.ts';
+import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, DS2_VMAX, CSL_STOCK_WOT_THRESHOLD_MAP, RF_KORR_GATE_FLOOR } from '../src/config/constants.ts';
 import { analyzeDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 
 let fails = 0;
@@ -156,6 +156,22 @@ console.log('\n[tank vent: a half-gain calibration is not "sort of disabled"]');
     q.setTankVentDisable(false);
     check('a BIN that arrives at 0xFF falls back to 69 °C',
         new Uint8Array(q.getBuffer())[TANK_VENT_TMOT.ADDRESS] === TANK_VENT_TMOT.STOCK_RAW);
+}
+
+console.log('\n[DS2 VMAX: one byte in each processor, raised together and put back together]');
+{
+    const [M, S] = DS2_VMAX.ADDRESSES;
+    const run = (over, ...ons) => { const p = patcherOn(fresh(over)); ons.forEach(on => p.setDs2Vmax(on)); return new Uint8Array(p.getBuffer()); };
+    const pair = (b) => `${b[M]},${b[S]}`;
+    const raised = (b) => new BinaryParser(b.buffer).getDs2VmaxRaised();
+    const own = { [M]: 20, [S]: 20 };
+    check('the two addresses are the two processors\'', M >= 0x8000 && S < 0x8000 && (M & 0x7FFF) === 0x7004 && S === 0x6004, `${M} ${S}`);
+    check('ON writes 0xFF to both and moves nothing else', (() => { const a = fresh(own), b = run(own, true); return pair(b) === '255,255' && a.every((v, i) => v === b[i] || i === M || i === S); })());
+    check('...and reads back as raised', raised(run(own, true)) && !raised(run(own)));
+    check('OFF after ON puts the car\'s own 30 and 20 back', pair(run({ [M]: 30, [S]: 20 }, true, false)) === '30,20');
+    check('OFF over a BIN that arrives raised gives the stock 20', pair(run({ [M]: 255, [S]: 255 }, false)) === '20,20');
+    check('one byte raised is not the patch: it reads as not raised, and OFF leaves it', !raised(run({ [M]: 255, [S]: 20 })) && pair(run({ [M]: 255, [S]: 20 }, false)) === '255,20');
+    check('a record that says nothing leaves a raised BIN as it is', pair(run({ [M]: 255, [S]: 255 }, undefined)) === '255,255');
 }
 
 console.log('\n[rf_korr floor: twelve bytes, same rule — and HOLD is the patch\'s own work]');

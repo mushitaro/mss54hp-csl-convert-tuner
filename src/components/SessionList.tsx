@@ -26,14 +26,14 @@ const SHEET_TEXT = {
     ja: {
         next: '（車に入っている BIN から。スイッチとフィルタ設定を引き継ぐ）',
         finalize: '（4 つのパッチを外して WRITE へ）',
-        finalizeTitle: 'このセッションを開き、PATCH・WOT TH・TANK VENT・K HOLD を OFF にします。'
+        finalizeTitle: 'このセッションを開き、PATCH・WOT TH・TANK VENT・K HOLD・DS2 VMAX を OFF にします。'
             + 'ハブで WRITE を押すまで何も送りません。',
         empty: 'まだ何も保存されていません',
     },
     en: {
         next: '(from the BIN in the car, switches and filter settings carried over)',
         finalize: '(four patches off, then WRITE)',
-        finalizeTitle: 'Opens this session and switches PATCH, WOT TH, TANK VENT and K HOLD off. '
+        finalizeTitle: 'Opens this session and switches PATCH, WOT TH, TANK VENT, K HOLD and DS2 VMAX off. '
             + 'Nothing is sent until you press WRITE on the hub.',
         empty: 'Nothing stored yet',
     },
@@ -44,7 +44,7 @@ const SHEET_TEXT = {
  *  the retired drop. */
 const anyPatch = (p: Partial<LogicPatches>): boolean =>
     !!(p.applyPatch || p.applyWotDisable || p.applyTankVentDisable || p.applyRfKorrHold
-        || p.applyRfKorrGateDrop);
+        || p.applyDs2Vmax || p.applyRfKorrGateDrop);
 
 interface Props {
     sessions: TuningSession[];
@@ -240,6 +240,7 @@ function describeFlashHistory(history: FlashRecord[]): string {
             f.settings.applyWotDisable ? 'WOT TH ON' : null,
             f.settings.applyTankVentDisable ? 'TANK VENT SHUT' : null,
             f.settings.applyRfKorrHold ? 'K HOLD' : null,
+            f.settings.applyDs2Vmax ? 'DS2 VMAX' : null,
             // The retired RF GATE drop is not named: the patch is gone from the app, and an old
             // record that carried it still keeps (FINAL) off its line through `isRoadState`.
         ].filter(Boolean).join(' · ');
@@ -421,12 +422,12 @@ const Contents: React.FC<{ session: TuningSession }> = ({ session }) => {
     // flashState already trusts them.
     const patches = session.tuneSettings ?? armedPatchesFromHistory(session) ?? {};
     const patched = !!(patches.applyPatch || patches.applyWotDisable || patches.applyTankVentDisable
-        || patches.applyRfKorrHold || patches.applyRfKorrGateDrop);
+        || patches.applyRfKorrHold || patches.applyDs2Vmax || patches.applyRfKorrGateDrop);
     const { practice } = flashCounts(session);
     return (
         <span className="inline-flex items-center gap-1.5 text-[9px] font-mono leading-none whitespace-nowrap">
             <Token on={!!session.baseOrigin} title="BASE bytes are stored for this session">BASE</Token>
-            <Token on={patched} title="The logic patches are in effect for this session (PATCH / WOT TH / TEV / K HOLD)">PATCH</Token>
+            <Token on={patched} title="The logic patches are in effect for this session (PATCH / WOT TH / TEV / K HOLD / DS2 VMAX)">PATCH</Token>
             <Token on={session.hasLog} title="A drive was recorded into this session">LOG</Token>
             <Token on={wroteTune(session)} title="This session wrote a tune to the ECU">TUNED</Token>
             {/* Still in the ECU, as opposed to written at some point and since patched over. The
@@ -715,7 +716,7 @@ export const SessionList: React.FC<Props> = ({
                                                 {isFinal && (
                                                     <span
                                                         className="text-[8px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded px-1 py-px shrink-0"
-                                                        title="This session's tune was flashed with PATCH, WOT TH, TANK VENT and K HOLD all off — it is in the ECU in its road state."
+                                                        title="This session's tune was flashed with PATCH, WOT TH, TANK VENT, K HOLD and DS2 VMAX all off — it is in the ECU in its road state."
                                                     >
                                                         FINAL
                                                     </span>
@@ -1155,6 +1156,7 @@ export const SessionList: React.FC<Props> = ({
                                                                         wrotePatchOn.applyWotDisable ? 'WOT TH' : null,
                                                                         wrotePatchOn.applyTankVentDisable ? 'TEV' : null,
                                                                         wrotePatchOn.applyRfKorrHold ? 'K HOLD' : null,
+                                                                        wrotePatchOn.applyDs2Vmax ? 'DS2 VMAX' : null,
                                                                     ].filter(Boolean).join(' · ')}
                                                                 </span>
                                                             </button>

@@ -99,6 +99,8 @@ interface ManifestCopy {
     /** K HOLD. It needs PATCH, because PATCH is what keeps LAA from learning the band's error. */
     kHoldNeedsPatch: string;
     kHoldNote: string;
+    /** DS2 VMAX: what the DME refuses, and what the switch does about it. */
+    ds2VmaxNote: string;
 
     /** CALIBRATION tab edits riding the WRITE group. `owner` is the armed writer's row label. */
     calLockedByWriter: (owner: string) => string;
@@ -241,6 +243,9 @@ const EN: ManifestCopy = {
     kHoldNeedsPatch: 'Arm PATCH first.',
     kHoldNote: 'Holds rf_korr at 1.000, so the rf_korr ramp-down cannot contaminate the VE log. '
         + 'Turn it off for the drives that tune DRREL and full-load VE.',
+    ds2VmaxNote: 'For the VANOS road test. As delivered the DME refuses every actuator command above '
+        + '20 km/h, so no cam angle can be tested on the road. ON lets it take them at any speed. '
+        + 'OFF or FINALIZE puts the limit back.',
 
     calLockedByWriter: owner => `${owner} is armed on these same bytes and writes the whole run. `
         + 'Disarm it, or revert this edit — writing both into one flash is not a request with an answer.',
@@ -379,6 +384,8 @@ const JA: ManifestCopy = {
     kHoldNeedsPatch: '先に PATCH を arm してください。',
     kHoldNote: 'rf_korr を 1.000 に固定し、VE のログを rf_korr の減量で汚さない。'
         + 'DRREL と全開 VE を詰める走行では切る。',
+    ds2VmaxNote: '走りながらカム角を測るときに使う。純正の DME は、20 km/h を超えると作動テストの指令を断るため、'
+        + 'カム角を送れない。オンにすると、どの車速でも受ける。OFF か FINALIZE で元の制限に戻る。',
 
     calLockedByWriter: owner => `${owner} が同じバイトに arm されていて、ラン全体を書きます。`
         + 'あちらを外すか、この編集を revert してください — 両方を1回のフラッシュに書く、という'
