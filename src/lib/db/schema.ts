@@ -84,6 +84,9 @@ export interface TuneSettings {
      * additive optional field here.
      */
     applyRfKorrHold?: boolean;
+    /** DS2 VMAX: the DME's 20 km/h limit on actuator commands raised (`DS2_VMAX`). Absent is a
+     *  record from before the switch: the bytes say. */
+    applyDs2Vmax?: boolean;
     /**
      * The retired RF GATE drop — `kl_rf_korr_rf_min` at 0.400.
      *
@@ -195,7 +198,7 @@ export interface FlashRecord {
     at: number;
     sha256: string;
     settings: Pick<TuneSettings, 'applyPatch' | 'applyWotDisable' | 'applyTankVentDisable'
-        | 'applyRfKorrHold' | 'applyRfKorrGateDrop' | 'writeWarmup' | 'writeWot' | 'restoreWotFuel'>;
+        | 'applyRfKorrHold' | 'applyDs2Vmax' | 'applyRfKorrGateDrop' | 'writeWarmup' | 'writeWot' | 'restoreWotFuel'>;
     /** Did these bytes carry a derived map, or only the patches? `settings` cannot answer that — a
      *  patch-armed BASE and a patch-armed tune record identically — and the flash count is now a mix
      *  of both, so the history has to say which each one was.

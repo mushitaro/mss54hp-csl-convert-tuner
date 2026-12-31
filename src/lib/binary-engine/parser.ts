@@ -1,4 +1,4 @@
-import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, RF_KORR_GATE_FLOOR, LAMBDA_SHUTDOWN, COMMUNITY_WOT_FUEL_RAW,
+import { APP_CONFIG, EXPERIMENTAL_CONFIG, TANK_VENT_GAIN, TANK_VENT_TMOT, DS2_VMAX, RF_KORR_GATE_FLOOR, LAMBDA_SHUTDOWN, COMMUNITY_WOT_FUEL_RAW,
     CSL_STOCK_MAP_DATA, CSL_STOCK_WARMUP_MAP } from '@/config/constants';
 import type { LambdaLimits } from '@/lib/log-engine/lambdaGates';
 import type { LtftLearnWindow } from '@/lib/log-engine/trimNeutrality';
@@ -52,6 +52,11 @@ export class BinaryParser {
      */
     public getTankVentLearnStopped(): boolean {
         return this.getUint8(TANK_VENT_TMOT.ADDRESS) === TANK_VENT_TMOT.DISABLED_RAW;
+    }
+
+    /** Whether both processors take an actuator command at any road speed (`DS2_VMAX`). */
+    public getDs2VmaxRaised(): boolean {
+        return DS2_VMAX.ADDRESSES.every(a => this.getUint8(a) === DS2_VMAX.RAISED_RAW);
     }
 
     /** The six words of `kl_rf_korr_rf_min`'s Y block, raw. */

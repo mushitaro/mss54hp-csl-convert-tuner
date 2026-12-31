@@ -23,7 +23,7 @@ export type PatchId = 'patch' | 'wot_th';
 export interface WritePrepBridge {
     /** The PATCH switches: on in the app (the next WRITE carries it), in the car, and whether a
      *  record of this session's mode asks for it first. */
-    patches(): { id: PatchId; on: boolean; inCar: boolean; needed: boolean }[];
+    patches(): { id: PatchId; /** The manifest's name, when it is not the id's own. */ name?: string; on: boolean; inCar: boolean; needed: boolean }[];
     setPatchOn(id: PatchId): void;
     /** The ALPHA-N correction derived from this session's record: the cells it changes and whether
      *  its WRITE row is on. Null when no record has derived one. */
@@ -71,7 +71,7 @@ export async function prepareWrite(w: WritePrepBridge | null, change: () => Vano
     if (what === 'wot_th' || what === 'patch') {
         const p = w.patches().find(x => x.id === what);
         if (!p) throw new Error(`No PATCH switch "${what}" on this screen.`);
-        const name = PATCH_JA[what];
+        const name = p.name ?? PATCH_JA[what];
         if (p.inCar) return { prepared: false, said: `${name} は、もう車に入っています。`, inCar: true };
         if (!yes) {
             return {

@@ -30,6 +30,8 @@ export type ToggleOverrides = {
   applyTankVentDisable?: boolean;
   /** K HOLD — `kl_rf_korr_rf_min` at 2.000. Omitted falls back to detection, like the patches above. */
   applyRfKorrHold?: boolean;
+  /** DS2 VMAX: the 20 km/h limit on actuator commands raised. Omitted falls back to detection. */
+  applyDs2Vmax?: boolean;
   writeWarmup?: boolean;
   /** @deprecated Retired with generateWOTMap. Read nowhere; see restoreWotFuel. */
   writeWot?: boolean;
@@ -156,6 +158,9 @@ export function useBinaryFile() {
    *  Default OFF and seeded from the bytes on load, like TANK VENT; the hub arms it with PATCH.
    *  Every OFF is a real restore to stock — see BinaryPatcher.setRfKorrGateFloor. */
   const [applyRfKorrHold, setApplyRfKorrHold] = useState<boolean>(false);
+  /** DS2 VMAX: the speed limit on actuator commands raised in both processors, for the VANOS road
+   *  test. Default OFF and seeded from the bytes on load, like K HOLD. See DS2_VMAX. */
+  const [applyDs2Vmax, setApplyDs2Vmax] = useState<boolean>(false);
   const [writeWarmup, setWriteWarmup] = useState<boolean>(false); // Default OFF
   /** Put `KF_TI_N_RF_VL` back to the community reference. Default OFF like every other write —
    *  but unlike the others this one only ever RESTORES, so arming it cannot invent a calibration. */
@@ -251,6 +256,7 @@ export function useBinaryFile() {
       setApplyWotDisable(overrides?.applyWotDisable ?? det.wotDisabled);
       setApplyTankVentDisable(overrides?.applyTankVentDisable ?? det.tankVentDisabled);
       setApplyRfKorrHold(overrides?.applyRfKorrHold ?? det.rfKorrHeld);
+      setApplyDs2Vmax(overrides?.applyDs2Vmax ?? det.ds2VmaxRaised);
       // These two leave no detectable trace in the bytes, so there is nothing to fall back on:
       // default them OFF on every load. Otherwise they persist from the previous session and
       // silently inject derived warmup/WOT tables into an unrelated binary.
@@ -318,6 +324,7 @@ export function useBinaryFile() {
         applyWotDisable: settings?.applyWotDisable ?? applyWotDisable,
         applyTankVentDisable: settings?.applyTankVentDisable ?? applyTankVentDisable,
         applyRfKorrHold: settings?.applyRfKorrHold ?? applyRfKorrHold,
+        applyDs2Vmax: settings?.applyDs2Vmax ?? applyDs2Vmax,
         writeWarmup: settings?.writeWarmup ?? writeWarmup,
         restoreWotFuel: settings?.restoreWotFuel ?? restoreWotFuel,
         restoreVe: settings?.restoreVe ?? restoreVe,
@@ -338,13 +345,13 @@ export function useBinaryFile() {
     // derivedBaseName for every marker it takes back off.
     baseName = derivedBaseName(baseName);
 
-    // PATCH or WOT TH: both rewrite DME logic in place, so either one alone means these bytes are
+    // PATCH, WOT TH or DS2 VMAX: each rewrites DME logic in place, so any one alone means these bytes are
     // patched and the name has to say so. This is the same expression that decides whether the
     // DOWNLOAD PATCH-ON button appears, which is what keeps the button and the file it produces from
     // contradicting each other. writeWarmup / restoreWotFuel are excluded on purpose — they inject derived
     // TABLES rather than patching logic, and they are already implied by the `Tune_` prefix, since
     // buildPatchedBuffer only ever applies them when there is a map to derive them from.
-    const patchSuffix = (applyPatch || applyWotDisable) ? '_PatchON' : '_PatchOFF';
+    const patchSuffix = (applyPatch || applyWotDisable || applyDs2Vmax) ? '_PatchON' : '_PatchOFF';
     // Its own marker, not folded into _PatchON. The MAP/LTFT and WOT patches are reversible from
     // the driver's seat and affect nothing outside the tune; this one leaves an emissions device
     // switched off. A file that gets emailed around, or found on a disk a year later, should say so
@@ -407,6 +414,7 @@ export function useBinaryFile() {
     // omission here already shipped once (`_TEVOFF` on an unrelated binary).
     setApplyTankVentDisable(false);
     setApplyRfKorrHold(false);
+    setApplyDs2Vmax(false);
     setWriteRfKorr(false);
     // Back to the DEFAULT — this list exists so the next BASE starts where a fresh load would, and
     // a fresh load leaves VE unarmed (2026-10-24; it armed it before). Whatever the default is, it
@@ -431,6 +439,8 @@ export function useBinaryFile() {
     setApplyTankVentDisable,
     applyRfKorrHold,
     setApplyRfKorrHold,
+    applyDs2Vmax,
+    setApplyDs2Vmax,
     setApplyWotDisable,
     writeWarmup,
     setWriteWarmup,

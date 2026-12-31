@@ -170,7 +170,7 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
 const STEP_DO: Record<FlowStep, string> = {
     bin: 'No BIN yet: connect (tuner_connect); reading the BIN is on the screen.',
     mismatch: 'The simulation is not this car\'s. Say what differs (flow.mismatch.words). No test can be started.',
-    patch: 'A patch the VANOS test needs is not in the car. Read flow.patches.words aloud (it names what is in and what is missing) and ask once whether to turn the missing ones on and show WRITE. After a yes, call tuner_prepare_write with confirmed: true for each missing one: what "patch" for PATCH or TANK VENT (one switch writes both), what "wot_th" for WOT TH. A person presses WRITE. After the write: key off, 10 s, key on, tuner_connect.',
+    patch: 'A patch the VANOS test needs is not in the car. Read flow.patches.words aloud (it names what is in and what is missing) and ask once whether to turn the missing ones on and show WRITE. After a yes, call tuner_prepare_write with confirmed: true for each missing one: what "patch" for PATCH, TANK VENT or DS2 VMAX (one switch turns on what is missing of them), what "wot_th" for WOT TH. A person presses WRITE. After the write: key off, 10 s, key on, tuner_connect.',
     record: 'No driving recorded yet: propose recording an ordinary drive (tuner_start_log), then tuner_vanos_coverage.',
     idleTest: 'Propose the parked test: tuner_vanos_prepare, read `readOut` and `ask` aloud, wait for a yes, then tuner_vanos_start with confirmed: true.',
     idleRetry: 'The parked test was slow once. tuner_vanos_prepare makes the second try (the other way of letting go); read it out and wait for a yes.',

@@ -18,6 +18,7 @@
  *       held on after the pull       -> unplugFailed   no road test: nothing lets go of the cam when
  *                                                      the cable falls out
  *     first road run not passed      -> followCheck    START, no angle changed
+ *       (DS2 VMAX not in the car: patch first, since the DME takes no angle above 20 km/h without it)
  *     cells of this driving          -> measure        START
  *     none                           -> nothingToday   drive and record more
  *
@@ -42,7 +43,7 @@ export interface FlowFacts {
     /** The simulation is this car's: the VANOS maps, the VE table and the VIN. Null: not known yet. */
     matches: boolean | null;
     /** The patches the VANOS test needs that the car's BIN does not carry, in the manifest's names
-     *  (PATCH, TANK VENT, WOT TH). Empty when all are in, or when no BIN is read. */
+     *  (PATCH, TANK VENT, WOT TH, DS2 VMAX). Empty when all are in, or when no BIN is read. */
     patchesMissing: string[];
     /** The recorded driving has been read (and crossed with the simulation, when there is one). */
     hasDriving: boolean;

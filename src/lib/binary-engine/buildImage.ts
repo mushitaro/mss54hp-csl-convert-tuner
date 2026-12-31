@@ -102,6 +102,7 @@ export interface BuildToggles {
   applyWotDisable: boolean;
   applyTankVentDisable: boolean;
   applyRfKorrHold: boolean;
+  applyDs2Vmax: boolean;
   writeWarmup: boolean;
   restoreWotFuel: boolean;
   restoreVe: boolean;
@@ -259,6 +260,9 @@ export function buildImageReport({ source, base, newMap, toggles, extras }: Buil
   // those were held or carry the retired drop, and STOCK_RAW when the BASE's were too. Never 'drop':
   // that patch is retired, so no build writes it, whatever a stored record says.
   patcher.setRfKorrGateFloor(toggles.applyRfKorrHold ? 'hold' : 'stock');
+
+  // The DME's speed limit on actuator commands, for the VANOS road test. Both directions as well.
+  patcher.setDs2Vmax(toggles.applyDs2Vmax);
 
   // The back-calculated EGT correction. Threaded in explicitly rather than read off hook state
   // for the same reason the toggles are: a caller that rebuilds inside one handler would otherwise

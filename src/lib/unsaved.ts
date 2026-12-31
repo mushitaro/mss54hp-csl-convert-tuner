@@ -20,7 +20,7 @@ export function changedSince<T extends object>(then: T, now: T): (keyof T)[] {
 }
 
 const SWITCHES: Record<string, string> = {
-    patch: 'PATCH', wotThreshold: 'WOT TH', tankVent: 'TANK VENT', kHold: 'K HOLD',
+    patch: 'PATCH', wotThreshold: 'WOT TH', tankVent: 'TANK VENT', kHold: 'K HOLD', ds2Vmax: 'DS2 VMAX',
     warmup: 'WARMUP', restoreWot: 'WOT FUEL', writeVe: 'ALPHA-N', rfKorrArmed: 'RF KORR',
 };
 

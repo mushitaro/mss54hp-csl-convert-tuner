@@ -42,7 +42,7 @@ const seeded = (image) => {
     const p = readLogicPatches(image);
     return {
         applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable,
-        applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold,
+        applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold, applyDs2Vmax: !!p.applyDs2Vmax,
         writeWarmup: false, restoreWotFuel: false, restoreVe: false, restoreWarmup: false, writeVe: false,
     };
 };

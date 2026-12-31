@@ -27,6 +27,8 @@ export const logicPatchesOf = (bag: Partial<LogicPatches> | null | undefined): L
     applyWotDisable: !!bag?.applyWotDisable,
     applyTankVentDisable: !!bag?.applyTankVentDisable,
     applyRfKorrHold: !!bag?.applyRfKorrHold,
+    // Kept as said: no log is read by it, and absent has to stay "not said" (setDs2Vmax).
+    ...(bag?.applyDs2Vmax === undefined ? {} : { applyDs2Vmax: bag.applyDs2Vmax }),
     applyRfKorrGateDrop: !!bag?.applyRfKorrGateDrop,
 });
 

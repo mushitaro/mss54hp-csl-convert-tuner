@@ -41,7 +41,7 @@ import { BinaryParser } from '../src/lib/binary-engine/parser.ts';
 import {
     resolveCarImage, settingsAreCurrent, seedToggles, sessionToggles, nextStart, storedWriteRfKorr,
 } from '../src/lib/db/carImage.ts';
-import { APP_CONFIG, EXPERIMENTAL_CONFIG, RF_KORR_GATE_FLOOR, TANK_VENT_GAIN, TANK_VENT_TMOT } from '../src/config/constants.ts';
+import { APP_CONFIG, EXPERIMENTAL_CONFIG, DS2_VMAX, RF_KORR_GATE_FLOOR, TANK_VENT_GAIN, TANK_VENT_TMOT } from '../src/config/constants.ts';
 import { analyzeDataChecksum, correctDataChecksum } from '../src/ported/ds2-tool/dmeDataChecksum.ts';
 import { DEFAULT_FILTER_CONFIG } from '../src/lib/log-engine/filterDefaults.ts';
 
@@ -70,6 +70,7 @@ const seeded = (image) => {
     return toggles({
         applyPatch: p.applyPatch, applyWotDisable: p.applyWotDisable,
         applyTankVentDisable: p.applyTankVentDisable, applyRfKorrHold: !!p.applyRfKorrHold,
+        applyDs2Vmax: !!p.applyDs2Vmax,
     });
 };
 const build = (source, base, t, newMap = null, extras = {}) => buildImage({ source, base, newMap, toggles: t, extras });
@@ -78,6 +79,7 @@ const PATCH_ON = { applyPatch: true, applyWotDisable: false, applyTankVentDisabl
 const patchOn = patchOnImage(MOCK, PATCH_ON);
 const kHold = patchOnImage(MOCK, { ...NONE, applyPatch: true, applyRfKorrHold: true });
 const wotTh = patchOnImage(MOCK, { ...NONE, applyWotDisable: true });
+const vmax = patchOnImage(MOCK, { ...NONE, applyDs2Vmax: true });
 /** The pre-2026-10-18 TANK VENT: the valve shut, K_TE_TMOT stock — what a READ off such a car gives. */
 const oldValveOnly = (() => {
     const b = u8(MOCK).slice();
@@ -99,7 +101,7 @@ check('the old valve-only car validates, valve shut, K_TE_TMOT stock',
 // ---- 2. idempotence -------------------------------------------------------------------------------
 
 console.log('\n[idempotence: an image built with its own toggles and nothing else armed comes back unchanged]');
-for (const [name, image] of [['stock', MOCK], ['PATCH-ON', patchOn], ['K HOLD', kHold], ['WOT TH', wotTh]]) {
+for (const [name, image] of [['stock', MOCK], ['PATCH-ON', patchOn], ['K HOLD', kHold], ['WOT TH', wotTh], ['DS2 VMAX', vmax]]) {
     // Both ways a car image meets a build: a draft that never wrote (the car IS the BASE), and a
     // session whose car image moved on from a stock BASE.
     const asDraft = build(image, image, seeded(image));
