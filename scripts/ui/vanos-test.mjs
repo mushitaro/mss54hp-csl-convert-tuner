@@ -96,6 +96,7 @@ try {
         await toggle('PATCH');
         await toggle('WOT TH');
         check('PATCH turns DS2 VMAX on with it', await toggled('DS2 VMAX'));
+        await page.waitForTimeout(400);     // the knobs slide
         await shot('2-patch');
         await page.mouse.click(5, 700);
         await button('WRITE PATCH-ON').click();
