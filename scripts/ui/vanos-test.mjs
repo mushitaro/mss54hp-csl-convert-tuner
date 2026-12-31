@@ -97,6 +97,7 @@ try {
         await button('STOP').click();
         await button('CHECK').waitFor();
         check('after STOP the ring is the parked test, not WRITE', !await button('WRITE').isVisible());
+        check('the parked screen already says that a WRITE comes before the road', /WRITE のあと/.test(await page.locator('body').innerText()));
         await shot('1-after-stop');
     });
     await step('parked: the cam moves 5 degrees and comes back', async () => {

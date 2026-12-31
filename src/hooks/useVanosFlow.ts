@@ -99,9 +99,10 @@ export interface FlowLive {
     cancel(): FlowOutcome;
     idle(): IdleRecord | null;
     mismatch(): SimMatch | null;
-    /** The patches the VANOS test needs: which the car carries, and the sentence that says so.
+    /** The patches the VANOS test needs: which the car carries, which the next step lacks, which only
+     *  the road test will want, and the sentence that says so.
      *  Null when no BIN is read. */
-    patches(): { inCar: string[]; missing: string[]; words: string } | null;
+    patches(): { inCar: string[]; missing: string[]; beforeRoad: string[]; words: string } | null;
     undone(): UndoneStretch | null;
     undoLast(): UndoneStretch | null;
     restoreLast(): UndoneStretch | null;
@@ -182,6 +183,10 @@ export function patchesMissing(p: FlowArgs['patches'], road: boolean): string[] 
     return !base.length && !road ? [] : [...base, ...(p.wotTh ? [] : ['WOT TH']), ...(p.ds2Vmax ? [] : ['DS2 VMAX'])];
 }
 
+/** What the road test will want written first, while the step at hand needs no write: the same two. */
+export const patchesBeforeRoad = (p: FlowArgs['patches'], road: boolean): string[] =>
+    (p && !patchesMissing(p, road).length ? patchesMissing(p, true) : []);
+
 /** The ones it does carry, in the same names. */
 const patchesIn = (p: NonNullable<FlowArgs['patches']>): string[] =>
     [...(p.patch ? ['PATCH'] : []), ...(p.tankVent ? ['TANK VENT'] : []), ...(p.wotTh ? ['WOT TH'] : []), ...(p.ds2Vmax ? ['DS2 VMAX'] : [])];
@@ -190,7 +195,12 @@ const patchesIn = (p: NonNullable<FlowArgs['patches']>): string[] =>
 export function patchWords(p: FlowArgs['patches'], road: boolean): string {
     if (!p) return '';
     const missing = patchesMissing(p, road), inCar = patchesIn(p);
-    if (!missing.length) return `${inCar.join('、')} は、車に入っています。`;
+    if (!missing.length) {
+        // The whole state from the start (the owner, 2026-12-26), so that the WRITE before the road is
+        // announced and does not appear out of nowhere (2026-12-31).
+        const later = patchesBeforeRoad(p, road);
+        return `${inCar.join('、')} は、車に入っています。${later.length ? `${later.join('、')} は、まだ入っていません。停車中のテストには要りません。走行中のテストの前に、1 回書き込みます。` : ''}`;
+    }
     // Each new switch with what it is for (the owner, 2026-12-31: nothing starts without an explanation).
     const because = [
         ...(missing.includes('WOT TH') ? ['WOT TH が無いと、全開のときに λ で燃料を合わせなくなり、空気量の変化を比べられません。'] : []),
@@ -690,7 +700,7 @@ export function useVanosFlow(args: FlowArgs) {
             const p = host.args?.patches ?? null;
             if (!p) return null;
             const road = roadNext(host.args!.camTest);
-            return { inCar: patchesIn(p), missing: patchesMissing(p, road), words: patchWords(p, road) };
+            return { inCar: patchesIn(p), missing: patchesMissing(p, road), beforeRoad: patchesBeforeRoad(p, road), words: patchWords(p, road) };
         },
         undone: () => host.args?.camTest.undone ?? null,
         undoLast: () => host.args?.camTest.undoLast() ?? null, restoreLast: () => host.args?.camTest.restoreLast() ?? null,
@@ -698,6 +708,8 @@ export function useVanosFlow(args: FlowArgs) {
 
     return {
         step, facts,
+        /** The road test will want a WRITE first (the parked tests' screens say so ahead of it). */
+        writeBeforeRoad: patchesBeforeRoad(patches, roadNext(camTest)).length > 0,
         /** The confirmation on screen, or null. */
         prepared: view.prepared,
         /** The test that is starting or (the pulled-cable check) waiting on the driver. */

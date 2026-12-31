@@ -30,7 +30,9 @@
  *
  * The patch step is the design's own (§3.9.1: the assistant reads out which patches are missing
  * before anything else) and was not built: on the first car's drive (2026-12-26) WOT TH was not in
- * the car and nobody was told.
+ * the car and nobody was told. The design also starts no test until all of them are in (§3.11); here
+ * the two that only the road test uses are named at the start and written before the road, because
+ * that rule kept a car without WOT TH from its parked test (2026-12-31).
  */
 
 export type FlowStep =

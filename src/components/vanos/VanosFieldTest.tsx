@@ -168,7 +168,7 @@ function CheckScreen({ view, t }: ScreenProps) {
                 { state: 'done', text: t.row.driving, value: cells },
                 { state: first ? 'now' : 'done', text: t.row.idle, value: first ? now : sec(last?.rungS) },
                 ...pulled,
-                { state: first || pull ? 'later' : 'now', text: t.row.road, value: first || pull ? '' : t.row.nextDrive },
+                { state: first || pull ? 'later' : 'now', text: t.row.road, value: first || pull ? (flow.writeBeforeRoad ? t.row.afterWrite : '') : t.row.nextDrive },
             ]} />
         </>
     );

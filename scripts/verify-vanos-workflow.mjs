@@ -214,7 +214,7 @@ section('0b 準備：AI が PATCH をオンにして WRITE の画面を出し、
     {
         const f1 = (await voice.call('tuner_status')).vanos?.flow;
         check('0.11a', '書き込んだあとは、四つとも入っていると AI が言え、次に行うことは走行データの記録になる',
-            f1?.patches?.missing?.length === 0 && f1.patches.words === 'PATCH、TANK VENT、WOT TH、DS2 VMAX は、車に入っています。' && f1.step === 'record', `「${f1?.patches?.words}」次に行うこと ${f1?.step}`);
+            f1?.patches?.missing?.length === 0 && f1.patches.beforeRoad.length === 0 && f1.patches.words === 'PATCH、TANK VENT、WOT TH、DS2 VMAX は、車に入っています。' && f1.step === 'record', `「${f1?.patches?.words}」次に行うこと ${f1?.step}`);
     }
     check('0.12', 'PATCH を書いて BIN 全体のハッシュが変わっても、シミュレーションはそのまま使える（比べるのは二つの VANOS マップ、VE テーブル、VIN だけ）',
         page.carSha !== sha(BASE) && page.tabs.sim?.base === sha(BASE) && page.tabs.matches === true && page.tabs.match.earlier === null,

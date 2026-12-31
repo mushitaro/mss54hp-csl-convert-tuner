@@ -267,8 +267,9 @@ for (const { tag, kind, name, base } of CARS) {
             const st = await voice.call('tuner_status');
             const f = st.vanos?.flow;
             // WOT TH and DS2 VMAX are the road test's: nothing before it waits for them (2026-12-31, the car of 16:38).
-            check(`${tag}1.1`, '「チューニングを始めたい」と言われた AI が最初に読むもの。この車は PATCH と TANK VENT が入っていて、WOT TH と DS2 VMAX が入っていない（2026-12-26・31 の車と同じ）。走行のテストの前まで、書き込みは求めず、走行の記録に進む',
-                f?.step === 'record' && f.patches?.missing?.length === 0 && f.patches.inCar.join() === 'PATCH,TANK VENT',
+            check(`${tag}1.1`, '「チューニングを始めたい」と言われた AI が最初に読むもの。この車は PATCH と TANK VENT が入っていて、WOT TH と DS2 VMAX が入っていない（2026-12-26・31 の車と同じ）。入っていないものと、いつ書き込むかを最初に言う。走行のテストの前まで、書き込みは求めず、走行の記録に進む',
+                f?.step === 'record' && f.patches?.missing?.length === 0 && f.patches.inCar.join() === 'PATCH,TANK VENT'
+                && f.patches.beforeRoad.join() === 'WOT TH,DS2 VMAX' && /WOT TH、DS2 VMAX は、まだ入っていません。停車中のテストには要りません。走行中のテストの前に、1 回書き込みます。/.test(f.patches.words) && /patches\.words/.test(f.do),
                 `次に行うこと ${f?.step}。「${f?.patches?.words}」`);
         }
 
