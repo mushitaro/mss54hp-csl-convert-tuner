@@ -38,9 +38,10 @@
  * ## Going back to the map
  *
  * There is no "release" telegram. The slave drops the override on the background cycle after
- * `b_diag` falls — when the diagnostic session ends (disassembly, `FUN_0002c4a2`). Whether a
- * datalog that keeps polling keeps that session alive is not known yet: it is item ③ of the first
- * idle test. So the stop path is a ladder, and records which rung worked:
+ * `b_diag` falls — when the diagnostic session ends (disassembly, `FUN_0002c4a2`). Every valid
+ * telegram sets `b_diag` (0xD9C), so a record that keeps polling keeps the cam held whatever the
+ * keep-alive does: rung 1 works only with nothing polling, and 0x9F, which clears it 250 ticks
+ * later (0x1C3E), is the rung that works during a record. The ladder records which one did:
  *
  *     1. stop the keep-alive, wait `releaseWaitMs` for the cams to be back
  *     2. if the link can end the diagnostic mode (0x9F), do it, wait again
