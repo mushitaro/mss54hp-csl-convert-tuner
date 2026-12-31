@@ -7,8 +7,8 @@
  *
  *     no BIN                         -> bin            READ
  *     the simulation is not this car -> mismatch       nothing can be measured
- *     a patch the test needs is not  -> patch          the assistant says which, turns them on when
- *       in the car                                     asked and shows WRITE; a person presses it
+ *     a patch the log needs is not   -> patch          the assistant says which, turns them on when
+ *       in the car (PATCH, TANK VENT)                  asked and shows WRITE; a person presses it
  *     no driving recorded yet        -> record         LOG, no angle changed
  *     parked test not passed         -> idleTest       CHECK
  *       slow the first way           -> idleRetry      CHECK again, letting go the other way
@@ -18,7 +18,8 @@
  *       held on after the pull       -> unplugFailed   no road test: nothing lets go of the cam when
  *                                                      the cable falls out
  *     first road run not passed      -> followCheck    START, no angle changed
- *       (DS2 VMAX not in the car: patch first, since the DME takes no angle above 20 km/h without it)
+ *       (WOT TH or DS2 VMAX not in the car: patch first, one WRITE before the road; the parked
+ *       test needs neither)
  *     cells of this driving          -> measure        START
  *     none                           -> nothingToday   drive and record more
  *
@@ -42,8 +43,8 @@ export interface FlowFacts {
     hasSimulation: boolean;
     /** The simulation is this car's: the VANOS maps, the VE table and the VIN. Null: not known yet. */
     matches: boolean | null;
-    /** The patches the VANOS test needs that the car's BIN does not carry, in the manifest's names
-     *  (PATCH, TANK VENT, WOT TH, DS2 VMAX). Empty when all are in, or when no BIN is read. */
+    /** The patches the next step needs that the car's BIN does not carry, in the manifest's names
+     *  (useVanosFlow `patchesMissing`). Empty when all are in, or when no BIN is read. */
     patchesMissing: string[];
     /** The recorded driving has been read (and crossed with the simulation, when there is one). */
     hasDriving: boolean;

@@ -247,6 +247,8 @@ export interface CamState {
      *  One sample period (0.43 s) is as fine as it can be told (the screen shows the two apart, so
      *  a slow return can be put down to the DME or to the cam: owner, 2026-12-23). */
     releasedOverrideMs: number | null;
+    /** The samples stood away around the release, so its times say how long the page stood still. */
+    releasedAcrossGap?: boolean;
     /**
      * After a stop nothing could confirm (a lost link, an ended record, samples that stopped): what
      * the samples that came later showed, two in a row. 'back' = no override bit and the cams at the
@@ -393,6 +395,8 @@ export class CamTestController {
     private fOverrideSeen = false;
     private fNoOverride = 0;
     private fFirstAcceptMs: number | null = null;
+    /** While a let-go waits: looks whether samples come at all. */
+    private silenceHandle: unknown = null;
     private fRelease: { atMs: number; reason: LetGoReason } | null = null;
     private mapGapRun = 0;
     /** While following: when the car last said the cams were where the command says. */
@@ -517,6 +521,18 @@ export class CamTestController {
     }
 
     /** The limits in force, for the screen (the exhaust temperature limit is fixed in the app). */
+    /** The last three samples came close together, the last of them just now: the page is not standing still. */
+    samplesFlow(): boolean {
+        const x = [...this.readings.slice(-3).map(r => r.atMs), this.d.now()];
+        return x.length === 4 && x.every((t, i) => i === 0 || t - x[i - 1] <= this.o.freshMs);
+    }
+
+    /** Waits for that, a few seconds at most. */
+    async waitFlow(): Promise<void> {
+        const until = this.d.now() + this.o.arrivalTimeoutMs;
+        while (!this.samplesFlow() && !this.stopInterrupt && this.d.now() < until) await this.d.sleep(50);
+    }
+
     get limits(): StopLimits { return { ...STOP_LIMITS, ...this.o.limits }; }
 
     /** The link went away. Same path as everything else. */
@@ -568,7 +584,7 @@ export class CamTestController {
             return this.refuse('notParked', has(v) ? '計画は停車中にセットしてください。' : '車速が読めていません。接続して記録を始めてから、停車中にセットしてください。');
         }
         this.set({
-            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAfterMs: null, releasedRungMs: null, releasedOverrideMs: null, follow: null,
+            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAcrossGap: false, releasedAfterMs: null, releasedRungMs: null, releasedOverrideMs: null, follow: null,
             sent: { intake: null, exhaust: null },
             message: `計画をセットしました（${plan.steps.length} ステップ）。「次へ」でステップ 1 へ進みます。`,
         });
@@ -606,7 +622,7 @@ export class CamTestController {
         }
         this.fPrev = null; this.fSteady = 0; this.fEngagement = 0; this.fRelease = null; this.fStats = { followed: 0, tracked: 0 }; this.fTick = null;
         this.set({
-            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAfterMs: null, releasedRungMs: null,
+            phase: 'armed', plan, step: 0, command: null, stopReason: null, releasedBy: null, seenLater: null, releasedAcrossGap: false, releasedAfterMs: null, releasedRungMs: null,
             sent: { intake: null, exhaust: null },
             follow: { cam: spec.cam, engagements: 0, lastLetGo: null, letGoes: 0, worstReturnMs: null },
             message: `計画をセットしました（${plan.steps.length} ステップ、${spec.cells.length} か所）。「次へ」でステップ 1 へ進みます。`,
@@ -847,6 +863,13 @@ export class CamTestController {
 
         if (this.s.phase === 'releasing') { this.awaitRelease(); this.fPrev = null; this.fSteady = 0; return; }
 
+        // The samples were away while the cam was held (the page stood still before the keep-alive's
+        // tick could look): the DME may have let go meanwhile. Let go here too, and start afresh.
+        if (this.s.phase === 'following' && this.fPrevAt !== null && r.atMs - this.fPrevAt > this.o.blindMs) {
+            this.letGo('noSamples');
+            this.fPrev = null; this.fSteady = 0;
+            return;
+        }
         const soll = cam === 'intake' ? r.evanSoll : r.avanSoll;
         const map = has(soll) ? soll : this.d.mapTarget?.(r)?.[cam];
         if (!has(r.rpm) || !has(r.rawLoad) || !has(map)) {
@@ -965,6 +988,7 @@ export class CamTestController {
         this.fSending = true;
         const epoch = this.epoch;
         const stretch = this.fEngagement;
+        const from = this.d.now();
         try {
             const ack = await this.d.link.setVanosTarget(pinOf(cam), angle);
             if (epoch !== this.epoch) return;
@@ -978,7 +1002,11 @@ export class CamTestController {
             const patch = { sent: { ...this.s.sent, [cam]: angle }, command };
             if (first) this.set(patch); else this.quiet(patch);
         } catch (e) {
-            if (epoch === this.epoch) await this.stop('exception', e instanceof Error ? e.message : String(e));
+            if (epoch !== this.epoch) return;
+            // No answer for as long as samples may be apart is a gap like theirs: the cam is handed back and
+            // looked at, and `letGo` ends the run if nothing comes. An answer that was wrong is a stop.
+            if (this.d.now() - from > this.o.follow.maxGapMs) { if (this.s.phase === 'following') this.letGo('noSamples'); }
+            else await this.stop('exception', e instanceof Error ? e.message : String(e));
         } finally {
             this.fSending = false;
         }
@@ -991,7 +1019,17 @@ export class CamTestController {
      */
     private letGo(reason: LetGoReason): void {
         this.stopKeepAlive();
-        this.fRelease = { atMs: this.d.now(), reason };
+        const rel = { atMs: this.d.now(), reason };
+        this.fRelease = rel;
+        // Nothing is commanded any more, so a page that stands still again is waited for. No sample at all
+        // in the time an arrival gets: nothing can be confirmed, and it is a stop.
+        this.clearSilence();
+        this.silenceHandle = this.d.setInterval(() => {
+            if (this.fRelease !== rel) return this.clearSilence();
+            if (this.latest && this.latest.atMs > rel.atMs) return;
+            this.clearSilence();
+            void this.stop('noSamples');
+        }, this.o.arrivalTimeoutMs);
         const f = this.s.follow!;
         this.set({
             phase: 'releasing', command: null, follow: { ...f, lastLetGo: { reason, returnMs: null } },
@@ -1031,9 +1069,20 @@ export class CamTestController {
             const after = this.readings.filter(x => x.atMs > rel.atMs);
             const free = after.find(overrideGone);
             const back = (free ?? after.slice(-2)[0])?.atMs ?? this.d.now();
-            const returnMs = Math.max(0, back - rel.atMs);
             const f = this.s.follow!;
             this.fRelease = null;
+            this.clearSilence();
+            // Timed only when the samples were close enough together to say when it was: across a gap
+            // the first sample after it says that the cam is back, not how long it took.
+            const before = this.readings.filter(x => x.atMs < back).at(-1)?.atMs ?? rel.atMs;
+            if (back - Math.max(before, rel.atMs) > this.o.follow.maxGapMs) {
+                this.set({
+                    phase: 'waiting', sent: { intake: null, exhaust: null }, follow: { ...f, lastLetGo: { reason: rel.reason, returnMs: null } },
+                    message: `${LET_GO_WORDS[rel.reason]}。カムは DME のマップに戻っています。次にアクセル一定で範囲を通るのを待っています。`,
+                });
+                return;
+            }
+            const returnMs = Math.max(0, back - rel.atMs);
             const st = this.s.plan?.steps[this.s.step - 1];
             this.set({
                 phase: 'waiting', sent: { intake: null, exhaust: null },
@@ -1042,8 +1091,12 @@ export class CamTestController {
             });
             return;
         }
-        if (this.d.now() - rel.atMs > this.o.followReleaseWaitMs) {
+        // The time samples were coming: a gap in them says nothing about the cam.
+        const at = [rel.atMs, ...this.readings.filter(x => x.atMs > rel.atMs).map(x => x.atMs)];
+        const seenMs = at.reduce((a, t, i) => (i > 0 && t - at[i - 1] <= this.o.follow.maxGapMs ? a + t - at[i - 1] : a), 0);
+        if (seenMs > this.o.followReleaseWaitMs) {
             this.fRelease = null;
+            this.clearSilence();
             void this.stop('notReleased');
         }
     }
@@ -1069,6 +1122,7 @@ export class CamTestController {
         this.epoch++;
         this.stopKeepAlive();
         this.stopFollow();
+        this.clearSilence();
         this.fRelease = null; this.fPrev = null; this.fSteady = 0;
         const commanded = this.s.sent.intake !== null || this.s.sent.exhaust !== null || this.s.command !== null;
         const why = `${STOP_WORDS[reason]}${detail ? `（${detail}）` : ''}`;
@@ -1132,6 +1186,8 @@ export class CamTestController {
         }
 
         if (this.d.link.endDiagnosticMode) {
+            // The parked test times this way: from a moment when samples are coming.
+            if (reason === 'testEnd') await this.waitFlow();
             try { await this.d.link.endDiagnosticMode(); } catch { /* the next rung still runs */ }
             const endedAt = this.d.now();
             v = await this.waitReturn(endedAt);
@@ -1227,6 +1283,7 @@ export class CamTestController {
         this.epoch++;
         this.stopKeepAlive();
         this.stopFollow();
+        this.clearSilence();
     }
 
     // ── Internals ────────────────────────────────────────────────────────────────────────────────
@@ -1237,8 +1294,10 @@ export class CamTestController {
         const after = Math.max(0, back - stoppedAt);
         // When the DME dropped the command: the first sample after the rung with no override bit.
         const gone = this.readings.find(r => r.atMs > rungAt && overrideGone(r))?.atMs ?? back;
+        const around = [...this.readings.filter(r => r.atMs <= rungAt).slice(-2), ...this.readings.filter(r => r.atMs > rungAt && r.atMs <= back)];
+        const gap = around.some((r, i) => i > 0 && r.atMs - around[i - 1].atMs > this.o.follow.maxGapMs);
         this.set({
-            phase: 'stopped', releasedBy: rung, releasedAfterMs: after, releasedRungMs: Math.max(0, back - rungAt),
+            phase: 'stopped', releasedBy: rung, releasedAcrossGap: gap, releasedAfterMs: after, releasedRungMs: Math.max(0, back - rungAt),
             releasedOverrideMs: Math.max(0, Math.min(gone, back) - rungAt), sent: { intake: null, exhaust: null },
             message: `${why}。カムは DME のマップに戻りました（${rung === 'keepAliveStopped' ? 'キープアライブを止めて' : '診断モードを終えて'}、`
                 + `${(after / 1000).toFixed(1)} 秒で確かめました）。`,
@@ -1263,7 +1322,10 @@ export class CamTestController {
             void this.d.link.keepAlive().catch(() => false);
             // Nobody is watching the stop conditions when the samples stop: do not go on holding blind.
             const blind = (this.s.phase === 'holding' || this.s.phase === 'following') && this.latest !== null && this.d.now() - this.latest.atMs > this.o.blindMs;
-            if (blind) void this.stop('noSamples');
+            // A follow plan lets go and waits, as at a lift: a page that stood still for two seconds (the
+            // owner's head unit, 2026-12-31) is not the end of the run. `letGo` ends it if none come.
+            if (blind && this.s.phase === 'following') this.letGo('noSamples');
+            else if (blind) void this.stop('noSamples');
         }, this.o.keepAliveMs);
         this.set({ keepAliveOn: true });
     }
@@ -1272,6 +1334,11 @@ export class CamTestController {
         if (this.keepAliveHandle !== null) this.d.clearInterval(this.keepAliveHandle);
         this.keepAliveHandle = null;
         if (this.s.keepAliveOn) this.set({ keepAliveOn: false });
+    }
+
+    private clearSilence() {
+        if (this.silenceHandle !== null) this.d.clearInterval(this.silenceHandle);
+        this.silenceHandle = null;
     }
 
     private startFollow() {

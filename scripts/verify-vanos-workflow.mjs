@@ -475,9 +475,48 @@ await clock.advance(12000);
     const re = await w.voice.call('tuner_connect');
     await clock.advance(12000);
     const stA = await w.voice.call('tuner_status');
-    check('2.9b', 'ケーブルを 1 分より長く抜いたままにすると、記録は終わるが、確認は待ち続ける。挿し直して「挿した」と言うと、AI が接続し直し、アプリが記録を始めて判定する',
-        t1.start?.passed === true && c1.start?.started === true && waiting && re.connected === true && w.page.cam.idle?.unplug?.released === true && stA.vanos?.flow?.last?.ok === true && !!w.page.recording,
+    check('2.9b', 'ケーブルを 1 分より長く抜いたままにすると、記録は終わるが、確認は待ち続ける。挿し直して「挿した」と言うと、AI が接続し直し、アプリが記録を始めて判定し、その記録は自分で終える',
+        t1.start?.passed === true && c1.start?.started === true && waiting && re.connected === true && w.page.cam.idle?.unplug?.released === true && stA.vanos?.flow?.last?.ok === true && !w.page.recording,
         `待っていた：${waiting}、接続：${re.connected}、「${stA.vanos?.flow?.last?.said}」`);
+    w.page.dispose?.();
+}
+{
+    // Pulled at the car's end: the samples stop first, and the link reports its loss seconds later.
+    const w = world({ sessionId: 'sim-silent-pull' });
+    await withEstimate(w.page);
+    await sayYes(w, { what: 'parked_test' });
+    await sayYes(w, { what: 'cable_check' });
+    w.car.faults.silent = true;
+    await clock.advance(4500);
+    const why = w.page.cam.controller.state.stopReason, before = w.page.flow.unplug;
+    w.page.linkLost();
+    await clock.advance(5000);
+    const told = w.page.flow.unplug;
+    w.car.faults.silent = false; w.car.linkUp = true;
+    await clock.advance(15000);
+    check('2.9d', '車の側でケーブルを抜き、サンプルが先に途切れて、接続が切れた知らせが後から来ても、画面は「挿し直して」に進み、挿し直すと判定する',
+        why === 'noSamples' && before === 'pull' && told === 'replug' && w.page.cam.idle?.unplug?.released === true,
+        `止まった理由 ${why}、${before} のあと ${told}、「${w.page.flow.last?.message}」`);
+    w.page.dispose?.();
+}
+{
+    // The page stands still while it waits for the pull, and lets the cam go.
+    const w = world({ sessionId: 'sim-stall-pull' });
+    await withEstimate(w.page);
+    await sayYes(w, { what: 'parked_test' });
+    await sayYes(w, { what: 'cable_check' });
+    w.car.faults.silent = true;
+    await clock.advance(4500);
+    const letGo = w.page.cam.controller.state.stopReason;
+    w.car.faults.silent = false;
+    await clock.advance(8000);
+    const again = w.car.overridden('intake') && w.page.flow.unplug === 'pull';
+    w.page.linkLost();
+    await clock.advance(5000);
+    w.car.linkUp = true;
+    await clock.advance(15000);
+    check('2.9e', 'ケーブルを抜くのを待つ間に端末が固まってカムが戻ったら、アプリが自分でもう一度カムを動かし、抜いた時の判定ができる',
+        letGo === 'noSamples' && again && w.page.cam.idle?.unplug?.released === true, `止まった理由 ${letGo}、もう一度指令中 ${again}、「${w.page.flow.last?.message}」`);
     w.page.dispose?.();
 }
 {
@@ -903,9 +942,11 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     const w = await testWorld();
     const at = clock.now;
     w.car.faults.silent = true;                 // the record goes quiet while a cam is commanded
-    await keepFoot(w, 4); await w.dr.lift(6);
+    await keepFoot(w, 4);
+    const let_go = w.page.cam.controller.state;            // the command is off; the run waits for samples
+    await w.dr.lift(12);
     const s = w.page.cam.controller.state;
-    check('4.4b', '追従させている最中にサンプルが止まると、見えないまま指令を続けず、2 秒ほどで止める（ひとりでに）。古いサンプルからマップの角度を送ることもせず、戻ったと確かめていないと言う', w.wasFollowing && s.stopReason === 'noSamples' && s.phase === 'stopped' && !s.releasedBy && !w.car.overridden('intake') && w.car.sent.every(x => x.t <= at + 2600),
+    check('4.4b', '追従させている最中にサンプルが止まると、見えないまま指令を続けず、2 秒ほどで指令をやめる（ひとりでに）。少しの途切れならテストは続き、届かないままならテストを終える。古いサンプルからマップの角度を送ることもせず、戻ったと確かめていないと言う', w.wasFollowing && let_go.phase === 'releasing' && let_go.command === null && s.stopReason === 'noSamples' && s.phase === 'stopped' && !s.releasedBy && !w.car.overridden('intake') && w.car.sent.every(x => x.t <= at + 2600),
         `${st4(w)}／サンプルが止まってから最後の電文まで ${r1((Math.max(at, ...w.car.sent.map(x => x.t)) - at) / 1000)} 秒`);
     w.car.faults.silent = false;
     stopOff(w);
@@ -958,6 +999,24 @@ const st4 = (w) => { const s = w.page.cam.controller.state; return `${s.phase}${
     const s = w.page.cam.controller.state;
     check('4.9', '指令の途中で例外が起きると止め、マップへ戻ったことを確かめる', s.stopReason === 'exception' && s.phase === 'stopped' && !!s.releasedBy && !w.car.overridden('intake'), st4(w));
     stopOff(w);
+}
+{
+    const w = await testWorld();
+    w.car.faults.answerLostMs = 2500;
+    await keepFoot(w, 12);
+    const s = w.page.cam.controller.state;
+    check('4.9b', '走行中、指令の答えを待つ間に端末が 2.5 秒固まっても、カムを DME に戻して待ち、テストは続く',
+        s.phase !== 'stopped' && s.stopReason === null && !w.car.faults.answerLostMs, `${s.phase}、${st4(w)}`);
+    stopOff(w);
+}
+{
+    const w = world({ sessionId: 'sim-parked-lost-answer' });
+    await withEstimate(w.page);
+    w.car.faults.answerLostMs = 2500;
+    const t = await sayYes(w, { what: 'parked_test' });
+    check('4.9c', '停車中、指令の答えを待つ間に端末が 2.5 秒固まっても、アプリが自分で送り直し、最初のテストは一回押すだけで合格する',
+        t.start?.passed === true && w.page.cam.idleState === 'passed' && w.car.sent.length >= 2, `「${t.start?.said ?? w.page.flow.last?.message}」、送った回数 ${w.car.sent.length}`);
+    w.page.dispose?.();
 }
 {
     const w = await testWorld();

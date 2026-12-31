@@ -730,8 +730,10 @@ export function useDmeLink() {
         // The gap, said on the notice line while it lasts and after it closes. 'warn' and not an
         // error: the run is still recording, and red is for the thing that stops it — which, if the
         // reconnect gives up, arrives through setError below like every other ending.
+        let gapSaid = false;
         const sayGap = (event: LinkGapEvent) => {
             const t = dialogText();
+            gapSaid = event.kind === 'lost' || event.kind === 'retrying';
             if (event.kind === 'gaveUp') return;
             setWarningKind('warn');
             if (event.kind === 'lost') setWarning(t.linkLost());
@@ -763,6 +765,8 @@ export function useDmeLink() {
                 failure = e instanceof Error ? e.message : String(e);
             }
             try {
+                // Stopped with the gap still open: "still trying, the log has not stopped" is over.
+                if (gapSaid) setWarning(null);
                 if (failure !== null) {
                     setError(failure);
                     pollingRef.current = false;

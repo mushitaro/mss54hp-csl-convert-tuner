@@ -72,10 +72,9 @@ function Screen(p: ScreenProps) {
     switch (view.screen) {
         case 'bin': return <Heading {...t.bin} />;
         case 'mismatch': return <MismatchScreen {...p} />;
-        case 'patch': return <Heading {...t.patch(view.flow.facts.patchesMissing)} />;
         case 'record': return <><Heading {...t.record} />{est && <MapBox><Grid est={est} t={t} cam={camOf(view.choice)} cell={() => ({ kind: 'driven', quiet: true })} /></MapBox>}</>;
         case 'recording': return <RecordingScreen {...p} />;
-        case 'idleTest': case 'idleRetry': case 'releaseSlow': case 'unplugCheck': case 'followCheck': return <CheckScreen {...p} />;
+        case 'idleTest': case 'idleRetry': case 'releaseSlow': case 'unplugCheck': case 'patch': case 'followCheck': return <CheckScreen {...p} />;
         case 'starting': return <DrivingHeading over={t.starting.over} mark="measuring" title={t.starting.title}><Sub>{t.starting.sub}</Sub></DrivingHeading>;
         case 'unplugPull': case 'unplugReplug': case 'unplugLooking': return <UnplugScreen {...p} />;
         case 'unplugFailed': return <DrivingHeading over={<><TriangleAlert className="size-3.5" />{t.unplug.failed.over}</>} overTone="red" title={t.unplug.failed.title}><Sub>{t.unplug.failed.sub}</Sub></DrivingHeading>;
@@ -149,6 +148,12 @@ function CheckScreen({ view, t }: ScreenProps) {
                 <CheckList rows={rows} />
             </>
         );
+    }
+    // One WRITE, and what each item in it is for: nothing else, so that the head unit shows them all.
+    if (screen === 'patch') {
+        const parked = flow.facts.idle === 'passed';
+        const rows = flow.facts.patchesMissing.map(n => ({ state: 'now' as const, text: t.patch.what[n] ?? n, value: '' }));
+        return <><Heading over={parked ? t.patch.over : t.patch.first} title={t.patch.title} sub={t.patch.sub} /><CheckList rows={rows} /></>;
     }
     const first = screen === 'idleTest', pull = screen === 'unplugCheck';
     // A log still runs after a parked test, and the ring is its STOP: the word would name nothing there.
@@ -383,7 +388,7 @@ function DrivingScreen({ view, tabs, camTest, est, t }: ScreenProps) {
     const undone = view.flow.undone;
     const letGo = st.follow?.lastLetGo?.reason;
     const measuredTo = [...changes.slice(0, at - 1)].reverse().find(c => c !== null);
-    const backOn = st.releasedBy !== null && st.releasedBy !== 'none';
+    const backOn = (st.releasedBy !== null && st.releasedBy !== 'none') || st.seenLater === 'back' || st.seenLater === 'heldThenBack';
     const check = isFollowCheck(plan);
 
     const heading = (() => {

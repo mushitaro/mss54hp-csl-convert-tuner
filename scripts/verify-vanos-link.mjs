@@ -180,5 +180,24 @@ for (const busy of ['queue', 'drop']) for (const by of [300, 1200, 1900, 2100, 2
     await run.link.disconnect().catch(() => { });
 }
 
+// 7. The page stands still for three seconds inside an answer (the owner's head unit, 2026-12-31): the deadline is
+//    noticed late, before the bytes that came meanwhile are handed over. A DME that says nothing is still silent.
+{
+    class Pipe extends BufferedByteTransport { }
+    const clock = Date.now;
+    const stalled = async (bytes) => {
+        const pipe = new Pipe(), from = now();
+        const got = settled(pipe.readExact(4, 500));
+        setTimeout(() => { Date.now = () => clock() + 3000; }, 100);
+        if (bytes) setTimeout(() => pipe.receive(Uint8Array.from([1, 2, 3, 4])), 520);
+        const out = await got;
+        Date.now = clock;
+        return { ...out, took: now() - from };
+    };
+    const come = await stalled(true), silent = await stalled(false);
+    check('a page that stood still takes the answer that was already there', come.value?.length === 4, come.error?.message ?? `${come.took} ms`);
+    check('and a silent DME is still reported', !!silent.error && silent.took < 1000, `${silent.error?.message}, ${silent.took} ms`);
+}
+
 console.log(failed ? `FAIL: ${failed}` : 'verify:vanos-link: all passed');
 process.exit(failed ? 1 : 0);

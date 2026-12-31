@@ -29,7 +29,16 @@ const ja = {
 
     bin: { over: '準備', title: '車のデータを読み込みます', sub: 'READ で DME のデータを読み込むか、保存した BIN を開きます。' },
     noSimulation: 'シミュレーションがありません',
-    patch: (missing: readonly string[]) => ({ over: '準備', title: `${missing.join('、')} を車に書き込みます`, sub: missing.join() === 'DS2 VMAX' ? '純正の DME は、20 km/h を超えるとカム角の指令を断ります。STARTUP の PATCH で DS2 VMAX をオンにして、WRITE を押すと、走行中のテストができるようになります。AI に頼むと、WRITE の画面まで用意します。' : 'VANOS のテストに必要な項目が、車に入っていません。STARTUP の PATCH で項目をオンにして、WRITE を押します。AI に頼むと、WRITE の画面まで用意します。' }),
+    patch: {
+        over: '走行中のテストの準備', first: '準備', title: '車に 1 回書き込みます',
+        sub: 'WRITE を押すと、下の項目をオンにして、書き込みの確認を出します。測定が終わったら、FINALIZE で元に戻せます。',
+        what: {
+            PATCH: 'PATCH：MAP の補正と長期の学習を止め、燃料補正の変化だけを記録する',
+            'TANK VENT': 'TANK VENT：タンクからの蒸気を止め、燃料補正に混ぜない',
+            'WOT TH': 'WOT TH：全開でも、λ で燃料を合わせ続ける',
+            'DS2 VMAX': 'DS2 VMAX：20 km/h を超えても、カム角の指令を受ける（純正は断る）',
+        } as Record<string, string>,
+    },
     record: { over: '走行データの記録', title: 'はじめに、走行データを記録します', sub: 'いつもの道を走ったデータから、測定するセルを決めます。' },
     recording: { over: '走行データの記録', title: 'いつもの道を、いつもどおりに走る', sub: 'カム角は変更しません。走行したセルに、回数が入ります。', legend: 'アクセル一定で走った回数' },
 
@@ -84,7 +93,7 @@ const ja = {
 
     step: (cam: string, change: string, n: number, of: number) => `${cam} ${change}　ステップ ${n} / ${of}`,
     measuring: '測定中',
-    waiting: { title: '測定待ち', first: 'アクセルが一定になると、測定を始めます。', pedal: 'アクセル開度が変わりました。一定になると測定を再開します。', outside: '測定するセルの外を走っています。セルに入ると測定を再開します。', behind: 'カムが指令に追いつきませんでした。アクセルが一定になると測定を再開します。' },
+    waiting: { title: '測定待ち', first: 'アクセルが一定になると、測定を始めます。', pedal: 'アクセル開度が変わりました。一定になると測定を再開します。', outside: '測定するセルの外を走っています。セルに入ると測定を再開します。', behind: 'カムが指令に追いつきませんでした。アクセルが一定になると測定を再開します。', noSamples: '車からのデータが途切れました。アクセルが一定になると測定を再開します。' },
     enough: { title: (c: string) => `${c}${c.endsWith('°') ? ' ' : ''}の測定が完了しました`, next: (c: string) => `「次へ」と言うと、${c}${c.endsWith('°') ? ' ' : ''}の測定に進みます。`, last: 'すべてのステップの測定が完了しました。停車して STOP を押してください。' },
     undone: (rpm: string, ro: string) => `直前の測定を取り消しました（${rpm} rpm、RO ${ro}）`,
     legendDone: (n: number) => `${n} 回測定済み`,
@@ -110,7 +119,7 @@ const ja = {
         camGap: { title: 'カム角が指令値からずれました', what: `カム角が指令値から ${L.camGapDeg}° ずれました。`, because: 'カム角が指令値からずれたため、' },
         overrideLost: { title: 'DME がカム角の指令を解除しました', what: '', because: 'DME が指令を解除したため、' },
         rpmLimit: { title: '回転数が上がりすぎました', what: '回転数が、このステップの上限を超えました。', because: '回転数が上がりすぎたため、' },
-        notReleased: { title: 'カム角が DME の制御に戻りません', what: '指令を解除しても、カムが元の角度に戻りませんでした。', because: 'カムが戻らないため、' },
+        notReleased: { title: 'カム角が DME の制御に戻りません', what: '指令を解除しても、すぐにはカムが元の角度に戻りませんでした。', because: 'カムが戻らないため、' },
         noSamples: { title: 'データが届かなくなりました', what: '', because: 'データが届かなくなったため、' },
         linkLost: { title: '通信が切れました', what: '', because: '通信が切れたため、' },
         recordEnded: { title: '記録が終わりました', what: '', because: '記録が終わったため、' },
@@ -177,7 +186,16 @@ const en: typeof ja = {
 
     bin: { over: 'Setup', title: 'Load the car\'s data', sub: 'READ the DME, or open a BIN you saved.' },
     noSimulation: 'No simulation yet',
-    patch: (missing: readonly string[]) => ({ over: 'Setup', title: `Write ${missing.join(', ')} to the car`, sub: missing.join() === 'DS2 VMAX' ? 'As delivered the DME refuses a cam angle above 20 km/h. Turn DS2 VMAX on under PATCH in STARTUP and press WRITE, and the road test can run. The assistant can get the WRITE screen ready for you.' : 'The car does not carry what the VANOS test needs. Turn the items on under PATCH in STARTUP and press WRITE. The assistant can get the WRITE screen ready for you.' }),
+    patch: {
+        over: 'Before the road test', first: 'Setup', title: 'One write to the car',
+        sub: 'WRITE turns on the items below and asks before it writes. FINALIZE puts them back when the measuring is done.',
+        what: {
+            PATCH: 'PATCH: no MAP correction or long-term learning, so the log shows only the fuel trim',
+            'TANK VENT': 'TANK VENT: no tank vapour in the fuel trim',
+            'WOT TH': 'WOT TH: fuel stays on λ at full load',
+            'DS2 VMAX': 'DS2 VMAX: takes a cam angle above 20 km/h (refused as delivered)',
+        },
+    },
     record: { over: 'Driving data', title: 'First, record a drive', sub: 'Your usual road decides which cells are measured.' },
     recording: { over: 'Driving data', title: 'Drive your usual road as usual', sub: 'The cam angles are not changed. Each cell you drive through gets a count.', legend: 'Passes with a steady throttle' },
 
@@ -232,7 +250,7 @@ const en: typeof ja = {
 
     step: (cam: string, change: string, n: number, of: number) => `${cam} ${change}　Step ${n} / ${of}`,
     measuring: 'Measuring',
-    waiting: { title: 'Waiting', first: 'Measuring starts when the throttle is steady.', pedal: 'The throttle moved. Measuring resumes when it is steady.', outside: 'Outside the cells to measure. Measuring resumes inside them.', behind: 'The cam could not keep up. Measuring resumes when the throttle is steady.' },
+    waiting: { title: 'Waiting', first: 'Measuring starts when the throttle is steady.', pedal: 'The throttle moved. Measuring resumes when it is steady.', outside: 'Outside the cells to measure. Measuring resumes inside them.', behind: 'The cam could not keep up. Measuring resumes when the throttle is steady.', noSamples: 'Data from the car stopped for a moment. Measuring resumes when the throttle is steady.' },
     enough: { title: (c: string) => `${c} is done`, next: (c: string) => `Say "next" to go on to ${c}.`, last: 'Every step is done. Park and press STOP.' },
     undone: (rpm: string, ro: string) => `Last pass removed (${rpm} rpm, RO ${ro})`,
     legendDone: (n: number) => `Measured ${n} times`,
@@ -258,7 +276,7 @@ const en: typeof ja = {
         camGap: { title: 'The cam left the commanded angle', what: `The cam was ${L.camGapDeg}° off the command.`, because: 'The cam left the commanded angle, so ' },
         overrideLost: { title: 'The DME ended the cam command', what: '', because: 'The DME ended it, so ' },
         rpmLimit: { title: 'Engine speed too high', what: 'Engine speed went over this step\'s limit.', because: 'Engine speed was too high, so ' },
-        notReleased: { title: 'The cam is not back under DME control', what: 'The cam did not return after the command ended.', because: 'The cam did not return, so ' },
+        notReleased: { title: 'The cam is not back under DME control', what: 'The cam did not return right after the command ended.', because: 'The cam did not return, so ' },
         noSamples: { title: 'No more data from the car', what: '', because: 'Data stopped arriving, so ' },
         linkLost: { title: 'Connection lost', what: '', because: 'The connection was lost, so ' },
         recordEnded: { title: 'The log ended', what: '', because: 'The log ended, so ' },

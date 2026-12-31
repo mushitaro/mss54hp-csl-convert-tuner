@@ -1,6 +1,11 @@
 import { DmeLinkError } from './types';
 import type { TransferTiming } from './transferTiming';
 
+/** A deadline seen this much too late: the page stood still, and the time says nothing about the wire. */
+const STALLED_MS = 100;
+/** What a page that stood still gets to hand over the bytes that came meanwhile. */
+const AFTER_STALL_MS = 300;
+
 /**
  * The receive buffer, the parked waiter, and `readExact` — everything a byte transport does *after*
  * bytes have arrived, independent of how they arrived.
@@ -122,16 +127,25 @@ export abstract class BufferedByteTransport {
     /**
      * Reads exactly `length` bytes, waiting up to `timeoutMs`. Surplus bytes received alongside are
      * retained in the buffer for the next call — never dropped.
+     *
+     * A page can stand still for seconds (the owner's head unit, 2026-12-31: 2.9 s inside one answer).
+     * The timer then fires before the pump has handed over an answer that is already in the cable, so a
+     * deadline noticed late is not taken for a silent DME until the pump has had its turn.
      */
     async readExact(length: number, timeoutMs: number): Promise<Uint8Array> {
-        const deadline = Date.now() + timeoutMs;
+        let deadline = Date.now() + timeoutMs, stalled = false;
         while (this.buffer.length < length) {
             // Name the error class too: a BreakError/FramingError (recoverable, and the signature of a
             // disturbed K-line) and a NetworkError (device gone) otherwise read identically.
             if (this.pumpError) {
                 throw new DmeLinkError(`Serial read failed: ${this.pumpError.name} (${this.pumpError.message})`);
             }
-            const remaining = deadline - Date.now();
+            let remaining = deadline - Date.now();
+            if (remaining < -STALLED_MS && !stalled) {
+                stalled = true;         // once: a page in the background has every timer late
+                deadline = Date.now() + AFTER_STALL_MS;
+                remaining = AFTER_STALL_MS;
+            }
             if (remaining <= 0) {
                 throw new DmeLinkError(`Timed out waiting for ${length} byte(s) (received ${this.buffer.length})`);
             }

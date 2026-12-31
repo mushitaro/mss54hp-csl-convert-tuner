@@ -3,9 +3,10 @@
  *
  *   npm run build:preview && node scripts/ui/vanos-test.mjs [folder for screenshots]
  *
- * A stock car is read; PATCH and WOT TH are turned on and written; the parked test moves a cam 5 degrees and
- * lets go; the cable is pulled once; then the car drives and the app follows the map at 55 – 78 km/h. Everything
- * is pressed on the screen. The cable, the DME and the road are simulated. Needs a browser; see recovery.mjs
+ * The car is the owner's of 2026-12-31: PATCH and TANK VENT in, WOT TH and DS2 VMAX not. It is read and driven;
+ * the parked test moves a cam 5 degrees and lets go; the cable is pulled once; what the road needs is written
+ * from the ring; then the car drives and the app follows the map at 55 – 78 km/h. Everything is pressed on the
+ * screen. The cable, the DME and the road are simulated. Needs a browser; see recovery.mjs
  * for how Playwright is found.
  */
 import { createServer } from 'node:http';
@@ -25,6 +26,8 @@ const load = () => {
 const { chromium } = load();
 const root = path.resolve(import.meta.dirname, '../..');
 const shots = process.argv[2];
+/** STALL=2500: from the parked test on the page stands still that long, again and again, as the head unit's does. */
+const STALL = Number(process.env.STALL ?? 0);
 let failed = 0;
 const check = (name, ok, detail = '') => {
     if (!ok) failed++;
@@ -44,7 +47,7 @@ const TUNE = readFileSync(path.join(root, 'public/mock/csl-0401-community-patch-
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2, locale: 'ja-JP', serviceWorkers: 'block' });
-page.setDefaultTimeout(15_000);
+page.setDefaultTimeout(STALL ? 60_000 : 15_000);
 const said = [];
 page.on('dialog', d => { said.push(d.message()); void d.accept(); });
 const errors = new Set();
@@ -54,10 +57,6 @@ await page.addInitScript(cable);
 const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `vanos-${name}.png`) }); };
 const drive = (mode) => page.evaluate(m => window.simCar.drive(m), mode);
-/** The switch on a row of the open sheet: the first checkbox after the row's name. */
-const switchOf = (row) => page.getByText(row, { exact: true }).last().locator('xpath=following::label[1]');
-const toggle = (row) => switchOf(row).click();
-const toggled = (row) => switchOf(row).locator('input').isChecked();
 const step = async (name, fn) => { console.log(`\n[${name}]`); await fn(); };
 
 const screen = (text) => page.getByText(text).first().waitFor();
@@ -72,7 +71,7 @@ const commands = (from = 0) => page.evaluate((from) => {
 }, from);
 
 try {
-    await step('a VANOS session on a stock car', async () => {
+    await step('a VANOS session on a car with PATCH in and WOT TH not', async () => {
         await page.goto(`http://localhost:${server.address().port}/?transport=webusb`);
         await button(/同意して続ける/).click();
         await page.waitForTimeout(500);
@@ -84,32 +83,10 @@ try {
         await button('READ').click();
         await screen('START TUNE');
         await button('FIELD TEST').click();
-        await screen(/を車に書き込みます/);
-        const asked = await page.getByText(/を車に書き込みます/).first().innerText();
-        check('FIELD TEST asks for the patch and names DS2 VMAX', asked.includes('DS2 VMAX'), asked);
-        await shot('1-asks');
-    });
-    await step('PATCH and WOT TH on, WRITE', async () => {
-        await drive('key');
-        await button('STARTUP').click();
-        await button(/^PATCH/).click();
-        await toggle('PATCH');
-        await toggle('WOT TH');
-        check('PATCH turns DS2 VMAX on with it', await toggled('DS2 VMAX'));
-        await page.waitForTimeout(400);     // the knobs slide
-        await shot('2-patch');
-        await page.mouse.click(5, 700);
-        await button('WRITE PATCH-ON').click();
-        await button('書き込む').click();
-        await button('CONNECTION').waitFor({ timeout: 30_000 });
-        const limits = await page.evaluate(() => window.simCar.limits());
-        check('both limits are 255 in the car after WRITE', limits.every(x => x === 255), limits.join(' / '));
+        await screen('はじめに、走行データを記録します');
+        check('no write is asked for before a drive', await button('LOG').isVisible() && !await button('WRITE').isVisible());
     });
     await step('the ordinary drive', async () => {
-        await drive('park');
-        await button('FIELD TEST').click();
-        await button('CONNECTION').click();
-        await screen('LIVE · CONNECTED');
         await page.evaluate(() => { window.simCar.lineTime = true; });
         await button('LOG').click();
         await drive('road');
@@ -119,19 +96,24 @@ try {
         check('nothing is sent while only recording', (await commands()).taken === 0);
         await button('STOP').click();
         await button('CHECK').waitFor();
+        check('after STOP the ring is the parked test, not WRITE', !await button('WRITE').isVisible());
+        await shot('1-after-stop');
     });
     await step('parked: the cam moves 5 degrees and comes back', async () => {
+        if (STALL) await page.evaluate(ms => setInterval(() => { const to = performance.now() + ms; while (performance.now() < to); }, ms * 2.5), STALL);
         await button('CHECK').click();
         await button('開始').click();
         await screen('カムを 5° 動かしています');
         await page.waitForTimeout(1500);
-        await shot('3-parked');
+        await shot('2-parked');
         await screen('ケーブルを抜いてカムが戻るか確認');
         const n = await commands();
         check('the DME took every command', n.taken > 0 && n.refused === 0, JSON.stringify(n));
+        await button('CHECK').waitFor();
+        check('the record the test started has ended with it', !await button('STOP').isVisible());
+        await shot('3-parked-done');
     });
     await step('parked: the cable is pulled once', async () => {
-        await button('STOP').click();
         await button('CHECK').click();
         await button('開始').click();
         await screen('ケーブルを抜いてください');
@@ -139,23 +121,51 @@ try {
         await screen(/挿し直してください/);
         await page.waitForTimeout(3000);
         await page.evaluate(() => { window.simCar.dme.cut = false; });
-        await screen('次の走行では、カム角を変更しません');
+        await screen('車に 1 回書き込みます');
         check('the cam came back while the cable was out', await page.evaluate(() => window.simCar.dme.releases.at(-1)?.by === 'silence'));
     });
+    await step('one WRITE before the road, from the ring', async () => {
+        const text = await page.locator('body').innerText();
+        check('the screen says what each item is for', /WOT TH：/.test(text) && /DS2 VMAX：20 km\/h/.test(text) && !/TANK VENT：/.test(text));
+        await button('WRITE').waitFor();
+        await shot('4-write');
+        // The head unit's page: every item and the ring are in sight without scrolling.
+        if (!STALL) {
+            await page.setViewportSize({ width: 683, height: 400 });
+            await page.waitForTimeout(500);
+            const seen = await page.evaluate(() => [...document.querySelectorAll('*')].filter(e => !e.children.length && /^(WOT TH|DS2 VMAX)：/.test(e.textContent)).map(e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.bottom < 340; }));
+            check('both items are in sight on the head unit', seen.length === 2 && seen.every(Boolean), JSON.stringify(seen));
+            await shot('4-write-head-unit');
+            await page.setViewportSize({ width: 1400, height: 900 });
+            for (let i = 0; i < 40 && await button('WRITE').count() !== 1; i++) await page.waitForTimeout(100);
+        }
+        await page.evaluate(() => { window.simCar.lineTime = false; });
+        await drive('key');
+        await button('WRITE').click();
+        await button('書き込む').waitFor();
+        await shot('5-confirm');
+        await button('書き込む').click();
+        await button('CONNECTION').waitFor({ timeout: 30_000 });
+        const limits = await page.evaluate(() => window.simCar.limits());
+        check('both limits are 255 in the car after WRITE', limits.every(x => x === 255), limits.join(' / '));
+        await drive('park');
+        await button('CONNECTION').click();
+        await button('START').waitFor();
+        await page.evaluate(() => { window.simCar.lineTime = true; });
+    });
     await step('driving: the cam follows the map', async () => {
-        await button('STOP').click();
         const from = await page.evaluate(() => window.simCar.dme.commands.length);
         await button('START').click();
         await button('開始').click();
         await screen('追従を確認中');
         await drive('road');
         await page.waitForTimeout(12_000);
-        await shot('4-road');
+        await shot('6-road');
         const done = await screen('カムは指令に追従しています').then(() => true, () => false);
         const n = await commands(from);
         check('the DME took every command, all of them above 20 km/h', n.takenFast > 0 && n.takenFast === n.taken && n.refused === 0, JSON.stringify(n));
         check('the screen says the cam follows', done);
-        await shot('5-followed');
+        await shot('7-followed');
     });
 } catch (e) {
     check('the walk reached its end', false, e.message);

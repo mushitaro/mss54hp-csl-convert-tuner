@@ -35,10 +35,12 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CamTest, IdleRecord, IdleTry, UndoneStretch } from '@/hooks/useCamTest';
+import type { StopReason } from '@/lib/vanos/camCommand';
+import type { CamState } from '@/lib/vanos/camController';
 import { idleStateOf } from '@/hooks/useCamTest';
 import type { VanosTabs } from '@/hooks/useVanosTabs';
 import type { LiveMeasurement } from '@/lib/dme-link/types';
-import { CAM_CONTROLLER_DEFAULTS, type CamPlan } from '@/lib/vanos/camController';
+import { CAM_CONTROLLER_DEFAULTS, type CamPlan, type Outcome } from '@/lib/vanos/camController';
 import { isStorable, STOP_LIMITS, type Cam } from '@/lib/vanos/camCommand';
 import { degKwToDisplay } from '@/lib/vanos/estimate';
 import { DRIVEN_SEARCH } from '@/lib/vanos/drivenCells';
@@ -123,6 +125,8 @@ export interface FlowArgs {
         refusal(): string | null;
         /** Starts the record (the page's START). */
         start(): void;
+        /** Ends it (the page's STOP). Called only for a record a test started here. */
+        stop(): Promise<void>;
     };
     /** What the car's BIN carries of the patches the VANOS test needs; null when no BIN is read. */
     patches: { patch: boolean; tankVent: boolean; wotTh: boolean; ds2Vmax: boolean } | null;
@@ -132,6 +136,14 @@ interface View { prepared: Prepared | null; running: FlowKind | null; unplug: Un
 
 const IDLE_STEP_DEG = 5;
 const IDLE_HOLD_MS = 2000;
+/** The parked test ended before its own release, or across a gap in the samples (the page stood still): the car was not timed. */
+export const notTimed = (s: CamState): boolean => s.releasedBy !== null && (!!s.releasedAcrossGap || s.stopReason === 'noSamples' || s.stopReason === 'overrideLost');
+/** Ends of a parked command that a page standing still can cause by itself. */
+const LOST: readonly StopReason[] = ['exception', 'noSamples', 'overrideLost', 'arrivalTimeout'];
+/** How many times a parked command is sent again after one of them. */
+const PARKED_AGAIN = 2;
+/** How many times one press runs the parked test when the page stands still in the middle of it. */
+const PARKED_ROUNDS = 5;
 const SAMPLES_WAIT_MS = 10000;
 const UNPLUG_WAIT_MS = 60000;
 const UNPLUG_LOOK_MS = 8000;
@@ -158,14 +170,16 @@ const roadNext = (t: Pick<FlowArgs['camTest'], 'idleState' | 'needsUnplugCheck' 
 /**
  * The manifest's names of the patches the car does not carry (PATCH writes TANK VENT with it).
  *
- * DS2 VMAX is asked for when the road test is next: the DME refuses a cam command above 20 km/h
- * without it, and the parked test does not need it. It is named with the others when they have to be
- * written anyway, so that one WRITE covers both.
+ * WOT TH and DS2 VMAX are asked for when the road test is next: the first keeps λ regulated at full
+ * load, the second lets the DME take a cam command above 20 km/h, and a parked cam needs neither.
+ * Until 2026-12-31 WOT TH was asked for before everything, so a car without it (the owner's) could
+ * not make the parked test at all: the record ran, no command went out, and the ring said WRITE.
+ * They are named with the others when those have to be written anyway, so that one WRITE covers all.
  */
 export function patchesMissing(p: FlowArgs['patches'], road: boolean): string[] {
     if (!p) return [];
-    const base = [...(p.patch ? [] : ['PATCH']), ...(p.tankVent ? [] : ['TANK VENT']), ...(p.wotTh ? [] : ['WOT TH'])];
-    return p.ds2Vmax || (!base.length && !road) ? base : [...base, 'DS2 VMAX'];
+    const base = [...(p.patch ? [] : ['PATCH']), ...(p.tankVent ? [] : ['TANK VENT'])];
+    return !base.length && !road ? [] : [...base, ...(p.wotTh ? [] : ['WOT TH']), ...(p.ds2Vmax ? [] : ['DS2 VMAX'])];
 }
 
 /** The ones it does carry, in the same names. */
@@ -177,8 +191,12 @@ export function patchWords(p: FlowArgs['patches'], road: boolean): string {
     if (!p) return '';
     const missing = patchesMissing(p, road), inCar = patchesIn(p);
     if (!missing.length) return `${inCar.join('、')} は、車に入っています。`;
-    if (missing.join() === 'DS2 VMAX') return 'DS2 VMAX が車に入っていません。このままでは、20 km/h を超えると DME がカム角の指令を断ります。走行中のテストの前に、オンにして書き込みます。書き込むのは、画面の WRITE を押す人です。';
-    return `${missing.join('、')} が車に入っていません${inCar.length ? `（${inCar.join('、')} は入っています）` : ''}。VANOS のテストの前に、オンにして書き込みます。書き込むのは、画面の WRITE を押す人です。`;
+    // Each new switch with what it is for (the owner, 2026-12-31: nothing starts without an explanation).
+    const because = [
+        ...(missing.includes('WOT TH') ? ['WOT TH が無いと、全開のときに λ で燃料を合わせなくなり、空気量の変化を比べられません。'] : []),
+        ...(missing.includes('DS2 VMAX') ? ['DS2 VMAX が無いと、20 km/h を超えると DME がカム角の指令を断ります。'] : []),
+    ].join('');
+    return `${missing.join('、')} が車に入っていません${inCar.length ? `（${inCar.join('、')} は入っています）` : ''}。${because}${missing.includes('PATCH') || missing.includes('TANK VENT') ? 'VANOS' : '走行中'}のテストの前に、オンにして 1 回書き込みます。FINALIZE で元に戻せます。書き込むのは、画面の WRITE を押す人です。`;
 }
 
 /** Why nothing can be prepared at a step that is not a test, in the screen's words. */
@@ -389,7 +407,10 @@ class FlowHost {
         this.put({ running: p.kind, prepared: null });
         try {
             const out = p.kind === 'idleTest' ? await this.runIdle(p) : p.kind === 'unplugCheck' ? await this.runUnplug() : await this.runRoad(p);
-            return this.done(out, { running: this.view.unplug ? p.kind : null });
+            // The driving goes on in the record its test started; every other test ends with it.
+            const said = this.done(out, { running: this.view.unplug ? p.kind : null });
+            if (!this.view.unplug && !(out.ok && (p.kind === 'followCheck' || p.kind === 'measure'))) await this.endOwnRecord();
+            return said;
         } catch (e) {
             this.a?.camTest.beginIdle(null);
             return this.no(`テストを始められませんでした（${e instanceof Error ? e.message : String(e)}）。`, { running: null, unplug: null });
@@ -399,6 +420,7 @@ class FlowHost {
     /** A record giving samples: started when none runs, then waited for. Null when it is, else why not. */
     private async samples(): Promise<string | null> {
         const a = this.a!;
+        this.ownRecord = false;
         // A record started here has given nothing yet: the page's last sample is the previous
         // record's, and for a second it still looks fresh. The plan is taken on a sample of THIS
         // record (found by the screens, 2026-12-23: 「カム角の読みが古くなっています」 right after a record).
@@ -408,6 +430,7 @@ class FlowHost {
             const why = a.record.refusal();
             if (why) { this.detail = why; return '記録を始められません。画面で、接続と PATCH の状態を確かめてください。'; }
             old = this.lastSample;
+            this.ownRecord = true;
             a.record.start();
         }
         const until = performance.now() + SAMPLES_WAIT_MS;
@@ -417,6 +440,41 @@ class FlowHost {
             await this.sleep(200);
         }
         return '記録を始めましたが、車からの値が届きません。接続を確かめてください。';
+    }
+
+    /** The record running now was started by the test, not by a person. */
+    private ownRecord = false;
+    /** Ends the record the test started, once nothing is commanded: a person who pressed CHECK did not
+     *  start a log, and is not left with one to stop. */
+    private async endOwnRecord() {
+        const own = this.ownRecord;
+        this.ownRecord = false;
+        if (own && this.a!.record.running && ['idle', 'armed', 'stopped'].includes(this.a!.camTest.controller.state.phase)) await this.a!.record.stop();
+    }
+
+    /**
+     * Sets the plan and sends its first step on a sample that has just come. The head unit's page can
+     * stand still for seconds while it draws, and the first look after that finds a reading older than
+     * the gate takes; the next sample is a fraction of a second away, so it is waited for.
+     */
+    private async armAndSend(make: () => CamPlan | null, none: string, go: () => boolean = () => true): Promise<Outcome> {
+        const c = this.a!.camTest.controller;
+        const until = performance.now() + SAMPLES_WAIT_MS;
+        let again = 0;
+        for (;;) {
+            if (!go()) return { ok: false, message: '' };
+            const plan = make();
+            if (!plan) return { ok: false, message: none };
+            const armed = c.arm(plan);
+            const out = armed.ok ? await c.next(1) : armed;
+            // Parked, and the answer or the arrival was lost: sent again once the cam is seen back.
+            if (!out.ok && plan.kind === 'idle' && again < PARKED_AGAIN) {
+                while (c.state.phase === 'stopping') await this.sleep(100);
+                if (c.state.phase === 'stopped' && LOST.includes(c.state.stopReason!) && c.state.releasedBy !== null) { again++; continue; }
+            }
+            if (out.ok || out.refusal !== 'staleCams' || performance.now() > until) return out;
+            await this.sleep(50);
+        }
     }
 
     /** The parked plan: the intake cam 5° from where the map has it now (the other way when that
@@ -434,17 +492,24 @@ class FlowHost {
         const cam = a.camTest;
         const why = await this.samples();
         if (why) return { ok: false, message: why };
-        const plan = this.parkedPlan();
-        if (!plan) return { ok: false, message: 'いまのカム角が読めません。テストは始めていません。' };
         const before = this.a!.camTest.idle;
-        cam.beginIdle(p.way ?? 'keepAliveStopped');
-        const armed = cam.controller.arm(plan);
-        if (!armed.ok) { cam.beginIdle(null); return armed; }
-        const moved = await cam.controller.next(1);
-        if (!moved.ok) { cam.beginIdle(null); return { ok: false, message: `${moved.message} 動作テストは完了していません。` }; }
-        await this.sleep(IDLE_HOLD_MS);
-        const end = await cam.controller.stop('testEnd');
-        const t = cam.lastIdleTry();
+        let end: CamState, t: IdleTry | null;
+        // A page that stood still while the cam went back has not timed the car: again, by itself.
+        for (let k = 1; ; k++) {
+            cam.beginIdle(p.way ?? 'keepAliveStopped');
+            const moved = await this.armAndSend(() => this.parkedPlan(), 'いまのカム角が読めません。');
+            if (!moved.ok) { cam.beginIdle(null); return { ok: false, message: `${moved.message} 動作テストは完了していません。` }; }
+            // The cam has arrived; the hold is for the eye, and only once: it is where a standing page gets in.
+            if (k === 1) await this.sleep(IDLE_HOLD_MS);
+            // Let go while samples are coming, so that the way back is seen.
+            await cam.controller.waitFlow();
+            end = await cam.controller.stop('testEnd');
+            // A stop the controller made by itself just before may still be looking at the way back.
+            while (end.phase === 'stopping') { await this.sleep(100); end = cam.controller.state; }
+            t = cam.lastIdleTry();
+            if (t || !notTimed(end)) break;
+            if (k === PARKED_ROUNDS) return { ok: false, message: end.stopReason === 'overrideLost' ? end.message : 'カムは動き、元の角度に戻りました。ただし、この端末の画面が途中で止まり、戻るまでの秒数を測れませんでした。もう一度、同じテストを始めてください。' };
+        }
         if (!t) return { ok: false, message: end.message };
         // The record the try was just kept in, worked out here: the kept one re-renders a moment later.
         const series = idleStateOf(before) === 'slowOnce' ? [...(before?.tries ?? []), t] : [t];
@@ -463,29 +528,48 @@ class FlowHost {
         const cam = this.a!.camTest;
         const why = await this.samples();
         if (why) return { ok: false, message: why };
-        const plan = this.parkedPlan();
-        if (!plan) return { ok: false, message: 'いまのカム角が読めません。確認は始めていません。' };
         cam.beginIdle('unplug');
-        const armed = cam.controller.arm(plan);
-        if (!armed.ok) { cam.beginIdle(null); return armed; }
-        const moved = await cam.controller.next(1);
+        const moved = await this.armAndSend(() => this.parkedPlan(), 'いまのカム角が読めません。');
         if (!moved.ok) { cam.beginIdle(null); return { ok: false, message: `${moved.message} 確認は完了していません。` }; }
         const seq = ++this.seq;
         this.unplugSince = performance.now();
         this.put({ unplug: 'pull' });
-        // Nobody pulled it: the cam is not left held.
-        void this.sleep(UNPLUG_WAIT_MS).then(async () => {
-            if (seq !== this.seq || this.view.unplug !== 'pull') return;
+        void (async () => {
+            const until = performance.now() + UNPLUG_WAIT_MS;
+            const waiting = () => seq === this.seq && this.view.unplug === 'pull';
+            // A page that stood still let the cam go, and the car says so: it is moved again, so that
+            // the pull asked for on the screen finds it held.
+            while (waiting() && performance.now() < until) {
+                await this.sleep(200);
+                const s = cam.controller.state;
+                if (waiting() && s.phase === 'stopped' && (s.stopReason === 'noSamples' || s.stopReason === 'overrideLost') && !this.unconfirmed(s)) {
+                    cam.beginIdle('unplug');
+                    await this.armAndSend(() => this.parkedPlan(), '', waiting);
+                }
+            }
+            // Nobody pulled it: the cam is not left held.
+            if (!waiting()) return;
             await cam.controller.stop('testEnd');
             cam.beginIdle(null);
             this.no('ケーブルが抜かれなかったので、確認をやめました。カムは元の角度に戻しました。', { unplug: null, running: null });
-        });
+            await this.endOwnRecord();
+        })();
         return { ok: true, message: `吸気カムを ${IDLE_STEP_DEG}° 動かしました。ケーブルを抜き、5 秒待って、挿し直したら教えてください。` };
     }
 
-    /** The page says the link dropped while the cam was held for the pull. */
+    /** Not one look since has said the car let go. */
+    private unconfirmed(s: CamState): boolean { return s.releasedBy === null && s.seenLater === null; }
+
+    /** The cam was held when the link dropped: only then does the pull say what the car does. */
+    private heldAtPull = false;
+
+    /**
+     * The page says the link dropped. Whatever the run was stopped for: a cable pulled at the car's
+     * end gives silence first and the loss a moment later, and the run has then ended for the silence.
+     */
     linkLost() {
         if (this.view.unplug !== 'pull') return;
+        this.heldAtPull = this.unconfirmed(this.a!.camTest.controller.state);
         this.unplugSince = performance.now();
         this.put({ unplug: 'replug' });
     }
@@ -502,6 +586,11 @@ class FlowHost {
      * again, which then starts a record itself.
      */
     async reconnected(): Promise<FlowOutcome | null> {
+        const out = await this.afterReplug();
+        if (out) await this.endOwnRecord();
+        return out;
+    }
+    private async afterReplug(): Promise<FlowOutcome | null> {
         if (this.view.unplug !== 'replug' || this.replugWait) return null;
         const seq = ++this.seq;
         const cam = this.a!.camTest;
@@ -524,13 +613,19 @@ class FlowHost {
         } finally { this.replugWait = false; }
         if (seq !== this.seq) return null;
         this.put({ unplug: 'looking' });
-        if (why) return this.no(`${why} ケーブルを抜いたときの確認は、完了していません。`, { unplug: null, running: null });
+        if (!why && !this.heldAtPull) why = 'ケーブルが抜けたとき、カムはもう元の角度に戻っていました。もう一度行ってください。';
+        if (why) { cam.beginIdle(null); return this.no(`${why} ケーブルを抜いたときの確認は、完了していません。`, { unplug: null, running: null }); }
         // The controller looks at the samples that come after a stop it could not confirm (two in a
         // row, like every return) and, when the DME still holds the cam, ends the diagnostic mode.
-        const since = performance.now();
+        // Only the time samples were coming counts: the last one before the pull can reach the page
+        // late, and end the wait above with the cable still out.
+        const giveUp = performance.now() + UNPLUG_REPLUG_MS;
+        let left = UNPLUG_LOOK_MS;
         let seen = cam.controller.state.seenLater;
-        while (seen === null && performance.now() - since < UNPLUG_LOOK_MS) {
+        while (seen === null && left > 0 && seq === this.seq && this.a!.record.running && performance.now() < giveUp) {
             await this.sleep(200);
+            this.tick();
+            if (this.fresh()) left -= 200;
             seen = this.a!.camTest.controller.state.seenLater;
         }
         if (seq !== this.seq) return null;
@@ -552,9 +647,7 @@ class FlowHost {
         const cam = this.a!.camTest;
         const why = await this.samples();
         if (why) return { ok: false, message: why };
-        const armed = cam.controller.arm(p.plan!);
-        if (!armed.ok) return armed;
-        const first = await cam.controller.next(1);
+        const first = await this.armAndSend(() => p.plan, '');
         if (!first.ok) return first;
         return {
             ok: true,
@@ -586,6 +679,7 @@ export function useVanosFlow(args: FlowArgs) {
     const prepare = useCallback((kind?: FlowKind, choice?: CamChoice) => host.prepare(kind, choice), [host]);
     const start = useCallback(() => host.start(), [host]);
     const cancel = useCallback(() => host.cancel(), [host]);
+    const linkLost = useCallback(() => host.linkLost(), [host]);
     const live = useMemo<FlowLive>(() => ({
         step: () => flowStep(host.facts()), facts: () => host.facts(),
         prepared: () => host.state.prepared, running: () => host.state.running, unplug: () => host.state.unplug,
@@ -612,6 +706,8 @@ export function useVanosFlow(args: FlowArgs) {
         /** What the last prepare / start / cancel said. */
         last: view.last,
         prepare, start, cancel,
+        /** The link event 'lost', from the page. */
+        linkLost,
         /** The same, for the assistant's bridge: read as the page is now. */
         live,
         idleTries: camTest.idle?.tries ?? NO_TRIES,

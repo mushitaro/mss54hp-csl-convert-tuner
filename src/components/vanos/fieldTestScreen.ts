@@ -32,7 +32,7 @@ export interface ScreenFacts {
     connected: boolean;
     /** The workspace holds a run that is not saved. */
     unsaved: boolean;
-    cam: Pick<CamState, 'phase' | 'plan' | 'step' | 'stopReason' | 'releasedBy'>;
+    cam: Pick<CamState, 'phase' | 'plan' | 'step' | 'stopReason' | 'releasedBy'> & Partial<Pick<CamState, 'seenLater'>>;
     /** Every place of the stage has the visits it needs. */
     enough: boolean;
 }
@@ -53,6 +53,8 @@ export const endedByLink = (r: StopReason | null) => r === 'linkLost' || r === '
 export function fieldTestScreen(f: ScreenFacts): FieldTestScreen {
     const { phase, plan, stopReason, releasedBy } = f.cam;
     const commanded = phase !== 'idle' && phase !== 'armed';
+    // Confirmed at the stop, or by the samples that came again after it.
+    const seenBack = releasedBy !== null || f.cam.seenLater === 'back' || f.cam.seenLater === 'heldThenBack';
 
     if (f.unplug) return f.unplug === 'pull' ? 'unplugPull' : f.unplug === 'replug' ? 'unplugReplug' : 'unplugLooking';
     if (f.starting && (!commanded || phase === 'stopped')) return 'starting';
@@ -60,7 +62,7 @@ export function fieldTestScreen(f: ScreenFacts): FieldTestScreen {
     if (f.recording && plan && commanded) {
         if (plan.kind === 'idle') return phase === 'stopped' ? f.step : 'idleMoving';
         if (phase === 'stopping' || phase === 'mapFollow') return 'returning';
-        if (phase === 'stopped') return endedByLink(stopReason) ? 'lost' : isFollowCheck(plan) && endedByPerson(stopReason) ? 'following' : endedByPerson(stopReason) ? 'finished' : 'stopped';
+        if (phase === 'stopped') return endedByLink(stopReason) && !seenBack ? 'lost' : isFollowCheck(plan) && endedByPerson(stopReason) ? 'following' : endedByPerson(stopReason) ? 'finished' : 'stopped';
         if (isFollowCheck(plan)) return 'following';
         if (plan.kind === 'drive') return 'fullLoad';
         if (f.enough) return 'enough';
