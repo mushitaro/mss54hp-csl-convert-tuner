@@ -153,12 +153,13 @@ export const FOLLOW_DEFAULTS: FollowOptions = {
 };
 
 /** Why the app stopped following (it then waits for the next steady stretch). */
-export type LetGoReason = 'outside' | 'pedal' | 'behind';
+export type LetGoReason = 'outside' | 'pedal' | 'behind' | 'noSamples';
 
 export const LET_GO_WORDS: Record<LetGoReason, string> = {
     outside: '範囲を出ました',
     pedal: 'アクセルが動きました',
     behind: 'カムが試験用マップの角度に追いつけませんでした',
+    noSamples: '車からのサンプルが途切れました',
 };
 
 function bracket(axis: readonly number[], v: number): [number, number, number] {

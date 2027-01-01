@@ -151,6 +151,7 @@ export class SimPage {
     linkLost() {
         this.car.linkUp = false;
         this.cam.onLinkLost();
+        this.flow.linkLost();
         if (this.recording) this.gap = { since: this.clock.now, tries: 0, next: this.clock.now + LINK_RETRY_MS[0] };
         else this.connected = false;
         this.schedule();
@@ -186,7 +187,7 @@ export class SimPage {
     renderFlow() {
         this.flowHost.render({
             camTest: this.cam, tabs: this.tabs, hasBin: !!(this.carImage ?? this.binaryBuffer), connected: this.connected,
-            record: { running: !!this.recording, refusal: () => this.startRefusal(), start: () => { this.startRecord(); } },
+            record: { running: !!this.recording, refusal: () => this.startRefusal(), start: () => { this.startRecord(); }, stop: async () => { this.stopRecord(); } },
             patches: this.patchesInCar(),
         });
     }

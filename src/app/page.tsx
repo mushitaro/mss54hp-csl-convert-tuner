@@ -4032,7 +4032,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         // A link lost in the middle of a record lets go of a held cam (the DME drops the override
         // when the keep-alive stops arriving). The controller is told at once, so it does not go on
         // counting samples as "held" after the link comes back (independent review, 2026-12-21).
-        if (event.kind === 'lost') { camTest.onLinkLost(); playLinkCue('lost'); }
+        if (event.kind === 'lost') { camTest.onLinkLost(); vanosFlow.linkLost(); playLinkCue('lost'); }
         else if (event.kind === 'resumed') playLinkCue('back');
         else if (event.kind === 'gaveUp') playLinkCue('gaveUp');
       },
@@ -4353,6 +4353,13 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         // The toggle IS what this buffer carries: buildPatchedBuffer writes the hold exactly when it
         // is on and the stock floor otherwise, so the warning appears for a held BIN and no other.
         kHold: applyRfKorrHold,
+        // What this write switches on that the car does not have yet, each with what it is for.
+        newItems: claimsTune || !patchStatus ? [] : [
+          applyPatch && !bytesPatched && 'PATCH',
+          applyTankVentDisable && !bytesTankVentShut && 'TANK VENT',
+          applyWotDisable && !patchStatus.wotDisabled && 'WOT TH',
+          applyDs2Vmax && !patchStatus.ds2VmaxRaised && 'DS2 VMAX',
+        ].flatMap(x => (x ? [vanosText.patch.what[x]] : [])),
         // Which campaign shape this write is part of. Stated here rather than left to the hub
         // because this is the dialog whose job is the consequence of the thing about to happen.
         route: writeRoute,
@@ -4478,7 +4485,9 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
       }
 
       // Post-write instruction: the DME must be power-cycled to reinitialize with the new data.
-      alert(claimsTune ? dialogText().writeDone(verification) : dialogText().patchWriteDone(verification));
+      // The items a VANOS road test needs went in: the person goes on with the test they came from.
+      const backToFieldTest = !claimsTune && logProcess === 'VANOS' && applyPatch;
+      alert(claimsTune ? dialogText().writeDone(verification) : dialogText().patchWriteDone(verification, backToFieldTest));
       await dmeLink.disconnect();
 
       // NEXT, offered at the moment it is decided: the next session starts from exactly the bytes
@@ -4489,7 +4498,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         await handleNext({ ...target, status: 'archived' }, { carImage: patchedBuffer });
         return;
       }
-      goToTab(claimsTune ? 'startup' : 'current');
+      goToTab(claimsTune ? 'startup' : backToFieldTest ? 'vanostest' : 'current');
+      if (backToFieldTest) setNarrowPane('map');
     } else {
       // A failed write used to show nothing at all — no alert, no dialog — leaving only the small red
       // notice line and a WRITE button that still looked ready. That is the most consequential moment
@@ -4508,9 +4518,9 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     }
   };
 
-  /** WRITE on DIFFERENCE sets its write up first; the bytes and the plan are the next render's, and
+  /** WRITE on DIFFERENCE, and FIELD TEST's for its patches, sets its write up first; the bytes and the plan are the next render's, and
    *  this effect is that render. */
-  const [vanosWanted, setVanosWanted] = useState<'change' | 'alphaN' | null>(null);
+  const [vanosWanted, setVanosWanted] = useState<'change' | 'alphaN' | 'patch' | null>(null);
   useEffect(() => {
     if (!vanosWanted) return;
     setVanosWanted(null);
@@ -4889,7 +4899,14 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   // to see THIS render's state, and the bridge must not be torn down because the page re-rendered.
   // Every method reads what the page already holds; none of them touches the link, and none of them
   // can reach CONNECTION, WRITE or a flash — a person does those on the screen.
-  const startRefusal = (): string | null => {
+  /** Sets one of the switches a drive needs for the next write. */
+  const setPatchOn = (id: 'patch' | 'wot_th') => {
+    if (id === 'wot_th') { setApplyWotDisable(true); return; }
+    if (logProcess === 'VANOS') setApplyDs2Vmax(true);
+    // A car that has PATCH keeps its K HOLD as the person set it.
+    if (!(bytesPatched && bytesTankVentShut)) { setApplyPatch(true); setApplyTankVentDisable(true); setApplyRfKorrHold(true); }
+  };
+  const startRefusal = (forTest = false): string | null => {
     if (dmeLink.state === 'tuning') return 'A log is already recording.';
     if (dmeLink.state !== 'connected') return 'The cable link is not connected. Connecting is done by a person on the screen (CONNECTION).';
     if (logProcess === 'INERTIA' || logProcess === 'IDLE') return `${logProcess} records from its own panel on the screen, not from START TUNE.`;
@@ -4899,7 +4916,8 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
     }
     // The hub's own answer, so the assistant can never start a log the screen would not offer:
     // an armed write outranks a new run there, and does here.
-    if (idleAction !== 'tune') {
+    // A VANOS test is not one of those: its own ring offers it with a write set and not sent.
+    if (idleAction !== 'tune' && !(forTest && idleAction !== 'read')) {
       const next = idleAction === 'read' ? 'READ' : idleAction === 'write' ? 'WRITE' : 'WRITE PATCH';
       return `The screen offers ${next} next, not START TUNE. That step is done by a person on the screen.`;
     }
@@ -4913,7 +4931,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
   const vanosFlow = useVanosFlow({
     camTest, tabs: vanosTabs, hasBin: !!vanosCarBytes,
     connected: dmeLink.state === 'connected' || dmeLink.state === 'tuning',
-    record: { running: dmeLink.state === 'tuning', refusal: startRefusal, start: () => { void handleStartTune(); } },
+    record: { running: dmeLink.state === 'tuning', refusal: () => startRefusal(true), start: () => { void handleStartTune(); }, stop: handleStopTune },
     // What the car's bytes carry of the patches the VANOS test needs (Motion design §3.9.1).
     patches: patchStatus && vanosCarBytes ? { patch: bytesPatched, tankVent: bytesTankVentShut, wotTh: patchStatus.wotDisabled, ds2Vmax: patchStatus.ds2VmaxRaised } : null,
   });
@@ -5095,12 +5113,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
           { id: 'wot_th' as const, on: applyWotDisable, inCar: patchStatus.wotDisabled, needed: logProcess === 'VANOS' && !patchStatus.wotDisabled },
         ];
       },
-      setPatchOn: (id) => {
-        if (id === 'wot_th') { setApplyWotDisable(true); return; }
-        if (logProcess === 'VANOS') setApplyDs2Vmax(true);
-        // A car that has PATCH keeps its K HOLD as the person set it.
-        if (!(bytesPatched && bytesTankVentShut)) { setApplyPatch(true); setApplyTankVentDisable(true); setApplyRfKorrHold(true); }
-      },
+      setPatchOn,
       alphaN: () => (newMap ? { cells: coverage.flat().filter(c => c.state === 'written').length, on: binaryFileState.writeVe } : null),
       setAlphaNOn: () => { setWriteAlphaN(true); },
       showWrite: () => { setNarrowPane('dash'); },
@@ -6516,6 +6529,7 @@ function Home({ guideDue = false }: { guideDue?: boolean }) {
         // A restore that is switched on, or a write the assistant made ready, goes as it stands;
         // otherwise the press sets the write up.
         if (vanosArmed) return runDmeWrite(false);
+        if (vanosView.screen === 'patch' && activeTab === 'vanostest') { setPatchOn('patch'); setPatchOn('wot_th'); setVanosWanted('patch'); return; }
         if (vanosDiff.writable > 0) { vanosDiff.prepare(); setVanosWanted('change'); return; }
         if (vanosDiff.screen === 'after') { setWriteAlphaN(true); setVanosWanted('alphaN'); return; }
         return handleDmeWrite();

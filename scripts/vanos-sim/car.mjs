@@ -273,6 +273,8 @@ export class SimCar {
                 car.lastTraffic = car.t;
                 // With what the car was doing then (its own truth): the road speed and where its map had the cam.
                 car.sent.push({ t: car.t, cam, angle, kmh: car.speed, map: car.target(cam) });
+                // The page stood still over the answer.
+                if (car.faults.answerLostMs) { const ms = car.faults.answerLostMs; car.faults.answerLostMs = 0; await new Promise(r => setTimeout(r, ms)); throw new Error('Timed out waiting for 7 byte(s) (received 0)'); }
                 if (car.faults.throwOnSend && car.sent.length >= car.faults.throwOnSend) { car.faults.throwOnSend = 0; throw new Error('echo mismatch'); }
                 // Either processor of the car's own program refuses above its limit (DS2_VMAX), before anything else.
                 if (car.speed > Math.min(...DS2_VMAX.ADDRESSES.map(a => car.image[a]))) return CAM_COMMAND_REJECTED;

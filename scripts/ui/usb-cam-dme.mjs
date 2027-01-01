@@ -10,11 +10,15 @@
  */
 import { CamDme } from '../sim/cam-dme.mjs';
 import { healthyPair } from '../sim/sim-dme.mjs';
+import { patchOnImage } from '../../src/lib/binary-engine/patcher.ts';
 import { DS2_VMAX } from '../../src/config/constants.ts';
 import { readVanosMap, vanosMapTarget } from '../../src/lib/vanos/vanosMaps.ts';
 import { plugIn } from './fake-cable.mjs';
 
-const dme = new CamDme({ pair: healthyPair('TESTTAAAA0001'), tune: Uint8Array.from(atob(window.simTune), c => c.charCodeAt(0)) });
+// The car's calibration with what the owner's has in it: PATCH, TANK VENT and K HOLD, and not WOT TH or DS2 VMAX.
+const tune = new Uint8Array(patchOnImage(Uint8Array.from(atob(window.simTune), c => c.charCodeAt(0)).buffer,
+    { applyPatch: true, applyTankVentDisable: true, applyRfKorrHold: true, applyWotDisable: false, applyDs2Vmax: false }));
+const dme = new CamDme({ pair: healthyPair('TESTTAAAA0001'), tune });
 let maps = null;
 dme.map = ({ rpm, ro }) => {
     // Read again after a write; while the partition is erased the cams stay where they were.

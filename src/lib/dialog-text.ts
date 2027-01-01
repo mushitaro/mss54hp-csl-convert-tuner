@@ -177,12 +177,13 @@ const JA = {
         'このランは書き込むものを作りません。名前は、何と一緒に動いたかを見て、あとで付けます。',
 
     // --- flashing the DME ---
-    writeConfirm: (a: { tuned: boolean; patchOn: boolean; drift: string[]; android: boolean; verifyMode: 'quick' | 'full'; boostBaud: number | null; tankVentOff: boolean; kHold: boolean; route: RouteId }) =>
+    writeConfirm: (a: { tuned: boolean; patchOn: boolean; drift: string[]; android: boolean; verifyMode: 'quick' | 'full'; boostBaud: number | null; tankVentOff: boolean; kHold: boolean; route: RouteId; newItems: string[] }) =>
         'DMEへ書き込みます。\n\n' +
         ROUTE_TEXT.ja[a.route] +
         `書き込む内容: ${a.tuned
             ? 'チューニング済みマップ'
             : `⚠ マップは変更しません(パッチのみ) — ${a.patchOn ? 'PATCH ON' : 'PATCH OFF'}`}\n` +
+        (a.newItems.length ? `新しくオンにする項目:\n  ${a.newItems.join('\n  ')}\n` : '') +
         // 検証方式は「何を証明したことになるか」を変える。ダイアログが「検証OK」と言う意味が
         // モードによって違う以上、消去の前にどちらで走るかを明示しないと約束が曖昧になる。
         `検証方式: ${a.verifyMode === 'full'
@@ -336,10 +337,10 @@ const JA = {
                 ? 'DMEのチェックサム照合OK(リードバックは実施していません)'
                 : '検証は完了しましたが、実施内容を特定できませんでした',
 
-    patchWriteDone: (v: { mode: 'quick' | 'full'; readBack: boolean }) =>
+    patchWriteDone: (v: { mode: 'quick' | 'full'; readBack: boolean }, fieldTest = false) =>
         `✅ パッチの書き込みが完了しました(${JA.writeVerifiedBy(v)})。\n\n` +
         KEY_CYCLE_JA + '\n\n' +
-        'その後 CONNECTION で接続し直すと、START TUNE でデータログを開始できます。',
+        (fieldTest ? 'その後 CONNECTION で接続し直すと、FIELD TEST の続きを始められます。' : 'その後 CONNECTION で接続し直すと、START TUNE でデータログを開始できます。'),
 
     writeDone: (v: { mode: 'quick' | 'full'; readBack: boolean }) =>
         `✅ 書き込みが完了しました(${JA.writeVerifiedBy(v)})。\n\n` + KEY_CYCLE_JA,
@@ -526,12 +527,13 @@ Send over it?`,
         'What it saw is under BYTES on the OBSERVE tab, and in the log\'s Watch and Mark columns.\n' +
         'This run makes nothing to write. The names come afterwards, from what moved with what.',
 
-    writeConfirm: (a: { tuned: boolean; patchOn: boolean; drift: string[]; android: boolean; verifyMode: 'quick' | 'full'; boostBaud: number | null; tankVentOff: boolean; kHold: boolean; route: RouteId }) =>
+    writeConfirm: (a: { tuned: boolean; patchOn: boolean; drift: string[]; android: boolean; verifyMode: 'quick' | 'full'; boostBaud: number | null; tankVentOff: boolean; kHold: boolean; route: RouteId; newItems: string[] }) =>
         'Writing to the DME.\n\n' +
         ROUTE_TEXT.en[a.route] +
         `What will be written: ${a.tuned
             ? 'the tuned map'
             : `⚠ the map is NOT changed (patches only) — ${a.patchOn ? 'PATCH ON' : 'PATCH OFF'}`}\n` +
+        (a.newItems.length ? `Switched on by this write:\n  ${a.newItems.join('\n  ')}\n` : '') +
         `Verification: ${a.verifyMode === 'full'
             ? "FULL — the DME's own checksum, plus all 65536 bytes read back and compared byte for byte."
             : "QUICK — the DME's own encoding checksum (DS2 0x0A), one exchange against the CRCs the ECU stores in its own flash."}\n` +
@@ -636,10 +638,10 @@ Send over it?`,
                 ? "the DME's own checksum — no read-back was performed"
                 : 'verified, but the checks that ran could not be identified',
 
-    patchWriteDone: (v: { mode: 'quick' | 'full'; readBack: boolean }) =>
+    patchWriteDone: (v: { mode: 'quick' | 'full'; readBack: boolean }, fieldTest = false) =>
         `✅ The patch write is complete (${EN.writeVerifiedBy(v)}).\n\n` +
         KEY_CYCLE_EN + '\n\n' +
-        'Reconnect with CONNECTION afterwards, then START TUNE begins the data log.',
+        (fieldTest ? 'Reconnect with CONNECTION afterwards, and FIELD TEST goes on from where it was.' : 'Reconnect with CONNECTION afterwards, then START TUNE begins the data log.'),
 
     writeDone: (v: { mode: 'quick' | 'full'; readBack: boolean }) =>
         `✅ The write is complete (${EN.writeVerifiedBy(v)}).\n\n` + KEY_CYCLE_EN,

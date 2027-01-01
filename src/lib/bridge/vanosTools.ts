@@ -170,9 +170,9 @@ export function vanosStatus(v: VanosBridge): Record<string, unknown> {
 const STEP_DO: Record<FlowStep, string> = {
     bin: 'No BIN yet: connect (tuner_connect); reading the BIN is on the screen.',
     mismatch: 'The simulation is not this car\'s. Say what differs (flow.mismatch.words). No test can be started.',
-    patch: 'A patch the VANOS test needs is not in the car. Read flow.patches.words aloud (it names what is in and what is missing) and ask once whether to turn the missing ones on and show WRITE. After a yes, call tuner_prepare_write with confirmed: true for each missing one: what "patch" for PATCH, TANK VENT or DS2 VMAX (one switch turns on what is missing of them), what "wot_th" for WOT TH. A person presses WRITE. After the write: key off, 10 s, key on, tuner_connect.',
-    record: 'No driving recorded yet: propose recording an ordinary drive (tuner_start_log), then tuner_vanos_coverage.',
-    idleTest: 'Propose the parked test: tuner_vanos_prepare, read `readOut` and `ask` aloud, wait for a yes, then tuner_vanos_start with confirmed: true.',
+    patch: 'A patch the next step needs is not in the car (the parked test needs only PATCH and TANK VENT). Read flow.patches.words aloud (it names what is in and what is missing) and ask once whether to turn the missing ones on and show WRITE. After a yes, call tuner_prepare_write with confirmed: true for each missing one: what "patch" for PATCH, TANK VENT or DS2 VMAX (one switch turns on what is missing of them), what "wot_th" for WOT TH. A person presses WRITE. After the write: key off, 10 s, key on, tuner_connect.',
+    record: 'Say flow.patches.words once (which patches are in, and which will be written before the road test). No driving recorded yet: propose recording an ordinary drive (tuner_start_log), then tuner_vanos_coverage.',
+    idleTest: 'Say flow.patches.words if you have not yet. Propose the parked test: tuner_vanos_prepare, read `readOut` and `ask` aloud, wait for a yes, then tuner_vanos_start with confirmed: true.',
     idleRetry: 'The parked test was slow once. tuner_vanos_prepare makes the second try (the other way of letting go); read it out and wait for a yes.',
     releaseSlow: 'Slow both ways: no road test on this car. Offer to save and to note what to look at at the desk.',
     unplugCheck: 'One more check while parked: tuner_vanos_prepare, read it out, wait for a yes, tuner_vanos_start. Then the driver pulls the cable, waits 5 s, puts it back and says so; call tuner_connect.',
@@ -212,7 +212,8 @@ function flowOf(v: VanosBridge): Record<string, unknown> {
         flow: {
             step, do: STEP_DO[step], facts: f.facts(),
             // Which patches the car carries. Say `words` once at the start of the VANOS work, also
-            // when nothing is missing (owner, 2026-12-26: the patch state was never said).
+            // when nothing is missing (owner, 2026-12-26: the patch state was never said). `beforeRoad`:
+            // not needed yet, and written once before the road test.
             ...(patches ? { patches } : {}),
             ...(m ? {
                 // Same / different / not known only: the VIN itself never leaves the tab.

@@ -272,6 +272,8 @@ class CamTestHost {
                         camMoveS: back && next.releasedRungMs !== null && next.releasedOverrideMs !== null ? (next.releasedRungMs - next.releasedOverrideMs) / 1000 : null,
                     };
                     this.idleRun = null;
+                    // Timed across a gap in the samples, it is not a try of the car (useVanosFlow does it again).
+                    if (back && (next.releasedAcrossGap || next.stopReason === 'noSamples' || next.stopReason === 'overrideLost')) { prev = next; this.listeners.forEach(f => f(next)); return; }
                     this.lastTry = t;
                     this.idleTryListeners.forEach(f => f(t));
                 }
